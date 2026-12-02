@@ -1,5 +1,5 @@
 {
-  "scraped_at": "2026-11-30T22:59:56Z",
+  "scraped_at": "2026-12-02T07:23:29Z",
   "source": "onefc.com",
   "event_count": 6,
   "events": [
@@ -10,7 +10,7 @@
       "venue": "Yokohama Buntai, Yokohama",
       "url": "https://www.onefc.com/events/one-samurai-6/",
       "status": "upcoming",
-      "fight_count": 9,
+      "fight_count": 7,
       "fights": [
         {
           "id": 1,
@@ -159,8 +159,8 @@
         },
         {
           "id": 6,
-          "label": "Atomweight Kickboxing",
-          "discipline": "kb",
+          "label": "Lightweight MMA",
+          "discipline": "mma",
           "fighter_a": {
             "name": "Misaki",
             "country": "Japan",
@@ -188,8 +188,8 @@
         },
         {
           "id": 7,
-          "label": "Bantamweight MMA",
-          "discipline": "mma",
+          "label": "Bout 7",
+          "discipline": "unknown",
           "fighter_a": {
             "name": "Taiga Orii",
             "country": "Japan",
@@ -213,63 +213,6 @@
           "odds": [
             1.41,
             2.85
-          ]
-        },
-        {
-          "id": 8,
-          "label": "Strawweight Kickboxing",
-          "discipline": "kb",
-          "fighter_a": {
-            "name": "Sora Tanazawa",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "profile": "https://www.onefc.com/athletes/sora-tanazawa/",
-            "record": "1-0-0",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Shosuke Iwanaga",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "profile": "https://www.onefc.com/athletes/shosuke-iwanaga/",
-            "record": "1-0-0",
-            "finish_rate": 100,
-            "country_src": "profile"
-          },
-          "result": null,
-          "p_a": 0.5,
-          "odds": [
-            1.89,
-            1.89
-          ]
-        },
-        {
-          "id": 9,
-          "label": "Strawweight Kickboxing",
-          "discipline": "kb",
-          "fighter_a": {
-            "name": "Kojiro Shiba",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "profile": "https://www.onefc.com/athletes/kojiro-shiba/",
-            "record": "3-1-0",
-            "finish_rate": 100,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "King Rikuto",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "profile": "https://www.onefc.com/athletes/king-rikuto/",
-            "record": "",
-            "country_src": "profile"
-          },
-          "result": null,
-          "p_a": 0.507,
-          "odds": [
-            1.86,
-            1.91
           ]
         }
       ]
@@ -552,7 +495,7 @@
             "country_src": "profile"
           },
           "fighter_b": {
-            "name": "Lamnamoonlek TDet99",
+            "name": "Lamnamoonlek TDed99",
             "country": "Thailand",
             "flag": "🇹🇭",
             "profile": "https://www.onefc.com/athletes/lamnamoonlek-tded99/",
@@ -581,7 +524,7 @@
             "country_src": "profile"
           },
           "fighter_b": {
-            "name": "Petmuangsri TDet99",
+            "name": "Petmuangsri TDed99",
             "country": "Thailand",
             "flag": "🇹🇭",
             "profile": "https://www.onefc.com/athletes/petmuangsri/",
