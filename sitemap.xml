@@ -26,11 +26,6 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/one-samurai-6.html</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://pickafight.now/previews/one-friday-fights-181-the-inner-circle-41.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
@@ -51,6 +46,16 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://pickafight.now/previews/one-friday-fights-183-the-inner-circle-43.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/one-samurai-6.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://pickafight.now/previews/one-friday-fights-180-the-inner-circle-40.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
@@ -66,24 +71,9 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/one-samurai-5.html</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://pickafight.now/previews/ufc-334-gane-vs-hokit.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://pickafight.now/previews/fights/hiromi-wajima-vs-mohammad-siasarani-prediction.html</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://pickafight.now/previews/fights/taiju-shiratori-vs-shota-tezuka-prediction.html</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
   </url>
   <url>
     <loc>https://pickafight.now/previews/fights/petsangwan-sor-samarngarment-vs-jomhod-por-amornlada-prediction.html</loc>
@@ -91,7 +81,7 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/fights/kumanthong-jitmuangnon-vs-berkbarn-lookmuangpet-prediction.html</loc>
+    <loc>https://pickafight.now/previews/fights/anusorn-jitmuangnon-vs-petsuphan-lookmuangpet-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
@@ -106,12 +96,12 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/fights/songchainoi-kiatsongrit-vs-rifdean-masdor-prediction.html</loc>
+    <loc>https://pickafight.now/previews/fights/tang-kai-vs-enkh-orgil-baatarkhuu-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/fights/johan-ghazali-vs-johan-estupinan-prediction.html</loc>
+    <loc>https://pickafight.now/previews/fights/jonathan-di-bella-vs-wang-junguang-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
@@ -122,6 +112,16 @@
   </url>
   <url>
     <loc>https://pickafight.now/previews/fights/kyler-phillips-vs-ethyn-ewing-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/nico-carrillo-vs-nabil-anane-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/prajanchai-pongsuphan-pk-vs-aliff-sor-dechapan-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
