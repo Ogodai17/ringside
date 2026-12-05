@@ -1,5 +1,5 @@
 {
-  "scraped_at": "2026-12-05T01:10:47Z",
+  "scraped_at": "2026-12-05T15:00:47Z",
   "source": "espn.com",
   "promotion": "UFC",
   "event_count": 4,
@@ -10,7 +10,7 @@
       "date": "2026-12-05",
       "start": "2026-12-05T15:00:00Z",
       "venue": "ANB Arena, Riyadh, Saudi Arabia",
-      "url": "https://www.espn.com/mma/fightcenter/_/id/600062700/league/ufc",
+      "url": "https://www.espn.com/mma/fightcenter/_/id/600062700",
       "status": "upcoming",
       "promotion": "UFC",
       "fight_count": 14,
@@ -377,7 +377,7 @@
       "url": "https://www.espn.com/mma/fightcenter/_/id/600061401/league/ufc",
       "status": "upcoming",
       "promotion": "UFC",
-      "fight_count": 9,
+      "fight_count": 10,
       "fights": [
         {
           "id": 1,
@@ -432,6 +432,31 @@
         },
         {
           "id": 3,
+          "label": "Middleweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Damian Pinas",
+            "country": "Aruba",
+            "flag": "",
+            "record": "11-1-0",
+            "profile": ""
+          },
+          "fighter_b": {
+            "name": "Chris Ewert",
+            "country": "Chile",
+            "flag": "🇨🇱",
+            "record": "7-1-0",
+            "profile": ""
+          },
+          "result": null,
+          "p_a": 0.608,
+          "odds": [
+            1.55,
+            2.4
+          ]
+        },
+        {
+          "id": 4,
           "label": "Flyweight",
           "discipline": "mma",
           "fighter_a": {
@@ -456,7 +481,7 @@
           ]
         },
         {
-          "id": 4,
+          "id": 5,
           "label": "Heavyweight (5 rds)",
           "discipline": "mma",
           "fighter_a": {
@@ -481,7 +506,7 @@
           ]
         },
         {
-          "id": 5,
+          "id": 6,
           "label": "Light Heavyweight",
           "discipline": "mma",
           "fighter_a": {
@@ -506,7 +531,7 @@
           ]
         },
         {
-          "id": 6,
+          "id": 7,
           "label": "Bantamweight",
           "discipline": "mma",
           "fighter_a": {
@@ -531,7 +556,7 @@
           ]
         },
         {
-          "id": 7,
+          "id": 8,
           "label": "Lightweight",
           "discipline": "mma",
           "fighter_a": {
@@ -556,7 +581,7 @@
           ]
         },
         {
-          "id": 8,
+          "id": 9,
           "label": "Flyweight",
           "discipline": "mma",
           "fighter_a": {
@@ -581,7 +606,7 @@
           ]
         },
         {
-          "id": 9,
+          "id": 10,
           "label": "Women's Bantamweight",
           "discipline": "mma",
           "fighter_a": {
