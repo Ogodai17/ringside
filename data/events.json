@@ -1,5 +1,5 @@
 {
-  "scraped_at": "2026-12-06T18:22:50Z",
+  "scraped_at": "2026-12-07T23:28:00Z",
   "source": "onefc.com",
   "event_count": 6,
   "events": [
@@ -10,10 +10,268 @@
       "venue": "Lumpinee Stadium, Bangkok",
       "url": "https://www.onefc.com/events/one-friday-fights-182/",
       "status": "upcoming",
-      "fight_count": 4,
+      "fight_count": 14,
       "fights": [
         {
           "id": 1,
+          "label": "Bantamweight Muay Thai",
+          "discipline": "mt",
+          "fighter_a": {
+            "name": "Dedduanglek Torfunfarm",
+            "country": "Thailand",
+            "flag": "🇹🇭",
+            "profile": "https://www.onefc.com/athletes/dedduanglek/",
+            "record": "10-6-0",
+            "finish_rate": 10,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Denis Dotsenko",
+            "country": "Ukraine",
+            "flag": "🇺🇦",
+            "profile": "https://www.onefc.com/athletes/denis-dotsenko/",
+            "record": "3-1-0",
+            "finish_rate": 100,
+            "country_src": "profile"
+          },
+          "main_event": true,
+          "result": null,
+          "p_a": 0.606,
+          "odds": [
+            1.56,
+            2.39
+          ]
+        },
+        {
+          "id": 2,
+          "label": "Bantamweight Muay Thai",
+          "discipline": "mt",
+          "fighter_a": {
+            "name": "Sonrak Fairtex",
+            "country": "Myanmar [Burma]",
+            "flag": "🇲🇲",
+            "profile": "https://www.onefc.com/athletes/sonrak-fairtex/",
+            "record": "9-8-0",
+            "finish_rate": 33,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Korpai Sor Yingcharoenkarnchang",
+            "country": "Thailand",
+            "flag": "🇹🇭",
+            "profile": "https://www.onefc.com/athletes/korpai-sor-yingcharoenkarnchang/",
+            "record": "3-0-0",
+            "finish_rate": 100,
+            "country_src": "profile"
+          },
+          "result": null,
+          "p_a": 0.515,
+          "odds": [
+            1.83,
+            1.95
+          ]
+        },
+        {
+          "id": 3,
+          "label": "Flyweight Muay Thai",
+          "discipline": "mt",
+          "fighter_a": {
+            "name": "Khunponnoi Sor Sommai",
+            "country": "Thailand",
+            "flag": "🇹🇭",
+            "profile": "https://www.onefc.com/athletes/khunponnoi-sor-sommai/",
+            "record": "10-4-0",
+            "finish_rate": 40,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Saw Min Min",
+            "country": "Myanmar [Burma]",
+            "flag": "🇲🇲",
+            "profile": "https://www.onefc.com/athletes/saw-min-min/",
+            "record": "3-4-0",
+            "finish_rate": 100,
+            "country_src": "profile"
+          },
+          "result": null,
+          "p_a": 0.711,
+          "odds": [
+            1.33,
+            3.26
+          ]
+        },
+        {
+          "id": 4,
+          "label": "Strawweight Kickboxing",
+          "discipline": "kb",
+          "fighter_a": {
+            "name": "Petsiam T2A Waterubon",
+            "country": "Thailand",
+            "flag": "🇹🇭",
+            "profile": "https://www.onefc.com/athletes/petsiam-jor-patreeyakelasiamsurin/",
+            "record": "3-0-0",
+            "finish_rate": 33,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Jung Hyun Woo",
+            "country": "South Korea",
+            "flag": "🇰🇷",
+            "profile": "https://www.onefc.com/athletes/jung-hyun-woo/",
+            "record": "0-1-0",
+            "finish_rate": 0,
+            "country_src": "profile"
+          },
+          "result": null,
+          "p_a": 0.72,
+          "odds": [
+            1.31,
+            3.37
+          ]
+        },
+        {
+          "id": 5,
+          "label": "Bantamweight MMA",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Rasul Rahimov",
+            "country": "Azerbaijan / Turkey",
+            "flag": "🇦🇿",
+            "profile": "https://www.onefc.com/athletes/rasul-rahimov/",
+            "record": "1-0-0",
+            "finish_rate": 0,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Moses Mokharidx",
+            "country": "South Africa",
+            "flag": "🇿🇦",
+            "profile": "https://www.onefc.com/athletes/moses-mokharidx/",
+            "record": "",
+            "country_src": "profile"
+          },
+          "result": null,
+          "p_a": 0.455,
+          "odds": [
+            2.07,
+            1.73
+          ]
+        },
+        {
+          "id": 6,
+          "label": "Bantamweight Muay Thai",
+          "discipline": "mt",
+          "fighter_a": {
+            "name": "Jordan Wilson",
+            "country": "United States",
+            "flag": "🇺🇸",
+            "profile": "https://www.onefc.com/athletes/jordan-wilson/",
+            "record": "",
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Chalamkhao Sitkhunma",
+            "country": "Thailand",
+            "flag": "🇹🇭",
+            "profile": "https://www.onefc.com/athletes/chalamkhao-sitkhunma/",
+            "record": "1-0-0",
+            "finish_rate": 100,
+            "country_src": "profile"
+          },
+          "result": null,
+          "p_a": 0.545,
+          "odds": [
+            1.73,
+            2.07
+          ]
+        },
+        {
+          "id": 7,
+          "label": "Strawweight Muay Thai",
+          "discipline": "mt",
+          "fighter_a": {
+            "name": "Bakjo Sitkhunma",
+            "country": "Thailand",
+            "flag": "🇹🇭",
+            "profile": "https://www.onefc.com/athletes/bakjo-sitkhunma/",
+            "record": "2-1-0",
+            "finish_rate": 50,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Fergus Smith",
+            "country": "United Kingdom",
+            "flag": "🇬🇧",
+            "profile": "https://www.onefc.com/athletes/fergus-smith/",
+            "record": "1-0-0",
+            "finish_rate": 100,
+            "country_src": "profile"
+          },
+          "result": null,
+          "p_a": 0.549,
+          "odds": [
+            1.72,
+            2.09
+          ]
+        },
+        {
+          "id": 8,
+          "label": "Featherweight MMA",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "A’Keitheon Whitner",
+            "country": "United States",
+            "flag": "🇺🇸",
+            "profile": "https://www.onefc.com/athletes/akeitheon-whitner/",
+            "record": "",
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Go Todoroki",
+            "country": "Japan",
+            "flag": "🇯🇵",
+            "profile": "https://www.onefc.com/athletes/go-todoroki/",
+            "record": "1-0-0",
+            "finish_rate": 100,
+            "country_src": "profile"
+          },
+          "result": null,
+          "p_a": 0.545,
+          "odds": [
+            1.73,
+            2.07
+          ]
+        },
+        {
+          "id": 9,
+          "label": "Flyweight Muay Thai",
+          "discipline": "mt",
+          "fighter_a": {
+            "name": "Doniyor Akhmatov",
+            "country": "Uzbekistan",
+            "flag": "🇺🇿",
+            "profile": "https://www.onefc.com/athletes/doniyor-akhmatov/",
+            "record": "",
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Tomoki Sato",
+            "country": "Japan",
+            "flag": "🇯🇵",
+            "profile": "https://www.onefc.com/athletes/tomoki-sato/",
+            "record": "2-2-0",
+            "finish_rate": 50,
+            "country_src": "profile"
+          },
+          "result": null,
+          "p_a": 0.532,
+          "odds": [
+            1.77,
+            2.02
+          ]
+        },
+        {
+          "id": 10,
           "label": "Featherweight MMA World Championship",
           "discipline": "mma",
           "fighter_a": {
@@ -34,7 +292,6 @@
             "finish_rate": 71,
             "country_src": "profile"
           },
-          "main_event": true,
           "result": null,
           "p_a": 0.592,
           "odds": [
@@ -43,7 +300,7 @@
           ]
         },
         {
-          "id": 2,
+          "id": 11,
           "label": "Strawweight Kickboxing World Championship",
           "discipline": "kb",
           "fighter_a": {
@@ -72,7 +329,35 @@
           ]
         },
         {
-          "id": 3,
+          "id": 12,
+          "label": "Strawweight Kickboxing",
+          "discipline": "kb",
+          "fighter_a": {
+            "name": "Aziz Calim",
+            "country": "Indonesia / Philippines",
+            "flag": "🇮🇩",
+            "profile": "https://www.onefc.com/athletes/aziz-calim/",
+            "record": "1-3-0",
+            "finish_rate": 100,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Iszham Ramlan",
+            "country": "Malaysia",
+            "flag": "🇲🇾",
+            "profile": "https://www.onefc.com/athletes/iszham-ramlan/",
+            "record": "",
+            "country_src": "profile"
+          },
+          "result": null,
+          "p_a": 0.428,
+          "odds": [
+            2.2,
+            1.65
+          ]
+        },
+        {
+          "id": 13,
           "label": "Atomweight Muay Thai",
           "discipline": "mt",
           "fighter_a": {
@@ -101,7 +386,7 @@
           ]
         },
         {
-          "id": 4,
+          "id": 14,
           "label": "Flyweight Muay Thai",
           "discipline": "mt",
           "fighter_a": {
@@ -138,7 +423,7 @@
       "venue": "Lumpinee Stadium, Bangkok",
       "url": "https://www.onefc.com/events/one-friday-fights-183/",
       "status": "upcoming",
-      "fight_count": 2,
+      "fight_count": 4,
       "fights": [
         {
           "id": 1,
@@ -197,6 +482,63 @@
           "odds": [
             2.42,
             1.55
+          ]
+        },
+        {
+          "id": 3,
+          "label": "Bantamweight Kickboxing",
+          "discipline": "kb",
+          "fighter_a": {
+            "name": "Sangarthit Looksaikongdin",
+            "country": "Thailand",
+            "flag": "🇹🇭",
+            "profile": "https://www.onefc.com/athletes/sangarthit-looksaikongdin/",
+            "record": "3-2-0",
+            "finish_rate": 0,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Zhao Chongyang",
+            "country": "China",
+            "flag": "🇨🇳",
+            "profile": "https://www.onefc.com/athletes/zhao-chongyang/",
+            "record": "1-1-0",
+            "finish_rate": 100,
+            "country_src": "profile"
+          },
+          "result": null,
+          "p_a": 0.593,
+          "odds": [
+            1.59,
+            2.32
+          ]
+        },
+        {
+          "id": 4,
+          "label": "Bout 4",
+          "discipline": "unknown",
+          "fighter_a": {
+            "name": "Olivia Bahsous",
+            "country": "Canada",
+            "flag": "🇨🇦",
+            "profile": "https://www.onefc.com/athletes/olivia-bahsous/",
+            "record": "3-0-0",
+            "finish_rate": 100,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Rabiatul Yunus",
+            "country": "Malaysia",
+            "flag": "🇲🇾",
+            "profile": "https://www.onefc.com/athletes/rabiatul-yunus/",
+            "record": "",
+            "country_src": "profile"
+          },
+          "result": null,
+          "p_a": 0.523,
+          "odds": [
+            1.8,
+            1.98
           ]
         }
       ]
