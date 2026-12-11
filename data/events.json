@@ -1,5 +1,5 @@
 {
-  "scraped_at": "2026-12-10T00:27:23Z",
+  "scraped_at": "2026-12-11T02:58:33Z",
   "source": "onefc.com",
   "event_count": 6,
   "events": [
@@ -135,7 +135,7 @@
           "discipline": "mma",
           "fighter_a": {
             "name": "Rasul Rahimov",
-            "country": "Azerbaijan / Turkey",
+            "country": "Azerbaijan",
             "flag": "🇦🇿",
             "profile": "https://www.onefc.com/athletes/rasul-rahimov/",
             "record": "1-0-0",
@@ -162,14 +162,6 @@
           "label": "Bantamweight Muay Thai",
           "discipline": "mt",
           "fighter_a": {
-            "name": "Jordan Wilson",
-            "country": "United States",
-            "flag": "🇺🇸",
-            "profile": "https://www.onefc.com/athletes/jordan-wilson/",
-            "record": "",
-            "country_src": "profile"
-          },
-          "fighter_b": {
             "name": "Chalamkhao Sitkhunma",
             "country": "Thailand",
             "flag": "🇹🇭",
@@ -178,11 +170,20 @@
             "finish_rate": 100,
             "country_src": "profile"
           },
+          "fighter_b": {
+            "name": "Slatan Jitmuangnon",
+            "country": "Thailand",
+            "flag": "🇹🇭",
+            "profile": "https://www.onefc.com/athletes/slatan-jitmuangnon/",
+            "record": "1-2-0",
+            "finish_rate": 100,
+            "country_src": "profile"
+          },
           "result": null,
-          "p_a": 0.545,
+          "p_a": 0.535,
           "odds": [
-            1.73,
-            2.07
+            1.76,
+            2.03
           ]
         },
         {
