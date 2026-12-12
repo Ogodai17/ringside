@@ -26,11 +26,6 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/one-friday-fights-182-the-inner-circle-42.html</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://pickafight.now/previews/ufc-335-oliveira-vs-lopes.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
@@ -42,6 +37,16 @@
   </url>
   <url>
     <loc>https://pickafight.now/previews/one-fight-night-50.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/one-samurai-7.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/one-friday-fights-182-the-inner-circle-42.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -61,24 +66,9 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/one-friday-fights-180-the-inner-circle-40.html</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://pickafight.now/previews/ufc-fight-night-prochazka-vs-stirling.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://pickafight.now/previews/fights/dedduanglek-torfunfarm-vs-denis-dotsenko-prediction.html</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://pickafight.now/previews/fights/sonrak-fairtex-vs-korpai-sor-yingcharoenkarnchang-prediction.html</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
   </url>
   <url>
     <loc>https://pickafight.now/previews/fights/charles-oliveira-vs-diego-lopes-prediction.html</loc>
@@ -107,6 +97,16 @@
   </url>
   <url>
     <loc>https://pickafight.now/previews/fights/diogo-reis-vs-bebeto-oliveira-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/avazbek-kholmirzaev-vs-yuya-wakamatsu-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/hyu-vs-kongthoranee-sor-sommai-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
