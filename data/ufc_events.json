@@ -1,5 +1,5 @@
 {
-  "scraped_at": "2026-12-12T21:25:11Z",
+  "scraped_at": "2026-12-13T01:39:59Z",
   "source": "espn.com",
   "promotion": "UFC",
   "event_count": 3,
@@ -10,7 +10,7 @@
       "date": "2026-12-12",
       "start": "2026-12-12T22:00:00Z",
       "venue": "T-Mobile Arena, Las Vegas, USA",
-      "url": "https://www.espn.com/mma/fightcenter/_/id/600061401/league/ufc",
+      "url": "https://www.espn.com/mma/fightcenter/_/id/600061401",
       "status": "upcoming",
       "promotion": "UFC",
       "fight_count": 13,
@@ -35,10 +35,15 @@
           },
           "result": null,
           "main_event": true,
-          "p_a": 0.532,
+          "p_a": 0.58,
           "odds": [
-            1.77,
-            2.02
+            1.63,
+            2.25
+          ],
+          "odds_src": "market",
+          "market_for": [
+            "Charles Oliveira",
+            "Diego Lopes"
           ]
         },
         {
@@ -60,10 +65,15 @@
             "profile": ""
           },
           "result": null,
-          "p_a": 0.585,
+          "p_a": 0.877,
           "odds": [
-            1.61,
-            2.27
+            1.09,
+            7.74
+          ],
+          "odds_src": "market",
+          "market_for": [
+            "Damian Pinas",
+            "Chris Ewert"
           ]
         },
         {
@@ -85,10 +95,15 @@
             "profile": ""
           },
           "result": null,
-          "p_a": 0.554,
+          "p_a": 0.667,
           "odds": [
-            1.7,
-            2.11
+            1.42,
+            2.84
+          ],
+          "odds_src": "market",
+          "market_for": [
+            "King Green",
+            "Jared Gordon"
           ]
         },
         {
@@ -110,10 +125,15 @@
             "profile": ""
           },
           "result": null,
-          "p_a": 0.539,
+          "p_a": 0.686,
           "odds": [
-            1.75,
-            2.05
+            1.38,
+            3.02
+          ],
+          "odds_src": "market",
+          "market_for": [
+            "Brandon Moreno",
+            "Charles Johnson"
           ]
         },
         {
@@ -135,10 +155,15 @@
             "profile": ""
           },
           "result": null,
-          "p_a": 0.345,
+          "p_a": 0.391,
           "odds": [
-            2.74,
-            1.44
+            2.43,
+            1.56
+          ],
+          "odds_src": "market",
+          "market_for": [
+            "Alex Pereira",
+            "Sergei Pavlovich"
           ]
         },
         {
@@ -149,21 +174,26 @@
             "name": "Quentin Pasley",
             "country": "USA",
             "flag": "🇺🇸",
-            "record": "4-0-0",
+            "record": "4-1-0",
             "profile": ""
           },
           "fighter_b": {
             "name": "Junior Tafa",
             "country": "Australia",
             "flag": "🇦🇺",
-            "record": "7-6-0",
+            "record": "8-6-0",
             "profile": ""
           },
-          "result": null,
-          "p_a": 0.553,
+          "result": {
+            "winner": "b",
+            "method": null,
+            "round": 1,
+            "finish": true
+          },
+          "p_a": 0.49,
           "odds": [
-            1.71,
-            2.11
+            1.93,
+            1.85
           ]
         },
         {
@@ -174,21 +204,26 @@
             "name": "Chris Gutierrez",
             "country": "USA",
             "flag": "🇺🇸",
-            "record": "22-7-2",
+            "record": "22-8-2",
             "profile": ""
           },
           "fighter_b": {
             "name": "Cody Haddon",
             "country": "Australia",
             "flag": "🇦🇺",
-            "record": "9-1-0",
+            "record": "10-1-0",
             "profile": ""
           },
-          "result": null,
-          "p_a": 0.577,
+          "result": {
+            "winner": "b",
+            "method": null,
+            "round": 2,
+            "finish": true
+          },
+          "p_a": 0.532,
           "odds": [
-            1.63,
-            2.23
+            1.77,
+            2.02
           ]
         },
         {
@@ -210,10 +245,15 @@
             "profile": ""
           },
           "result": null,
-          "p_a": 0.507,
+          "p_a": 0.508,
           "odds": [
-            1.86,
-            1.92
+            1.88,
+            1.94
+          ],
+          "odds_src": "market",
+          "market_for": [
+            "Chase Hooper",
+            "Chris Padilla"
           ]
         },
         {
@@ -235,10 +275,15 @@
             "profile": ""
           },
           "result": null,
-          "p_a": 0.463,
+          "p_a": 0.305,
           "odds": [
-            2.04,
-            1.76
+            3.1,
+            1.36
+          ],
+          "odds_src": "market",
+          "market_for": [
+            "Kyler Phillips",
+            "Ethyn Ewing"
           ]
         },
         {
@@ -249,21 +294,26 @@
             "name": "Roque Conceição",
             "country": "Brazil",
             "flag": "🇧🇷",
-            "record": "12-3-0",
+            "record": "13-3-0",
             "profile": ""
           },
           "fighter_b": {
             "name": "Nilson Rojas",
             "country": "Chile",
             "flag": "🇨🇱",
-            "record": "9-1-0",
+            "record": "9-2-0",
             "profile": ""
           },
-          "result": null,
-          "p_a": 0.505,
+          "result": {
+            "winner": "a",
+            "method": "Decision",
+            "round": null,
+            "finish": false
+          },
+          "p_a": 0.561,
           "odds": [
-            1.87,
-            1.91
+            1.68,
+            2.15
           ]
         },
         {
@@ -274,21 +324,26 @@
             "name": "Angela Hill",
             "country": "USA",
             "flag": "🇺🇸",
-            "record": "19-16-0",
+            "record": "20-16-0",
             "profile": ""
           },
           "fighter_b": {
             "name": "Shanelle Dyer",
             "country": "England",
             "flag": "🇬🇧",
-            "record": "8-1-0",
+            "record": "8-2-0",
             "profile": ""
           },
-          "result": null,
-          "p_a": 0.43,
+          "result": {
+            "winner": "a",
+            "method": "Decision",
+            "round": null,
+            "finish": false
+          },
+          "p_a": 0.478,
           "odds": [
-            2.19,
-            1.66
+            1.97,
+            1.81
           ]
         },
         {
@@ -299,21 +354,26 @@
             "name": "Malcolm Wellmaker",
             "country": "USA",
             "flag": "🇺🇸",
-            "record": "10-3-0",
+            "record": "10-4-0",
             "profile": ""
           },
           "fighter_b": {
             "name": "John Yannis",
             "country": "USA",
             "flag": "🇺🇸",
-            "record": "10-5-0",
+            "record": "11-5-0",
             "profile": ""
           },
-          "result": null,
-          "p_a": 0.55,
+          "result": {
+            "winner": "b",
+            "method": "Decision",
+            "round": null,
+            "finish": false
+          },
+          "p_a": 0.501,
           "odds": [
-            1.71,
-            2.1
+            1.88,
+            1.89
           ]
         },
         {
@@ -324,21 +384,26 @@
             "name": "Jacqueline Cavalcanti",
             "country": "Portugal",
             "flag": "🇵🇹",
-            "record": "10-2-0",
+            "record": "10-3-0",
             "profile": ""
           },
           "fighter_b": {
             "name": "Michelle Montague",
             "country": "New Zealand",
             "flag": "🇳🇿",
-            "record": "8-0-0",
+            "record": "9-0-0",
             "profile": ""
           },
-          "result": null,
-          "p_a": 0.477,
+          "result": {
+            "winner": "b",
+            "method": null,
+            "round": 2,
+            "finish": true
+          },
+          "p_a": 0.418,
           "odds": [
-            1.98,
-            1.8
+            2.26,
+            1.62
           ]
         }
       ]
