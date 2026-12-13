@@ -26,11 +26,6 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/ufc-335-oliveira-vs-lopes.html</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://pickafight.now/previews/one-friday-fights-183-the-inner-circle-43.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
@@ -42,6 +37,11 @@
   </url>
   <url>
     <loc>https://pickafight.now/previews/one-samurai-7.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/ufc-335-oliveira-vs-lopes.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -66,27 +66,12 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/ufc-fight-night-prochazka-vs-stirling.html</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://pickafight.now/previews/fights/charles-oliveira-vs-diego-lopes-prediction.html</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://pickafight.now/previews/fights/damian-pinas-vs-chris-ewert-prediction.html</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
     <loc>https://pickafight.now/previews/fights/nico-carrillo-vs-nabil-anane-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/fights/prajanchai-pongsuphan-pk-vs-aliff-sor-dechapan-prediction.html</loc>
+    <loc>https://pickafight.now/previews/fights/aliff-sor-dechapan-vs-abdallah-ondash-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
