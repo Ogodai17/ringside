@@ -29,6 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scraper"))
+import off_card  # noqa: E402
 import site_config  # noqa: E402
 # The key formula lives in fight_identity.py now; the names are kept here
 # because other scripts and the tests import them from this file.
@@ -46,12 +47,21 @@ def discipline(d: str) -> str:
 
 
 def rows_from_data(seen_at=None):
-    """One row per fight in the data files. Every row carries last_seen_at =
-    seen_at (one timestamp for the whole run, now if not given): settle_all()
-    reads it to tell a bout that dropped off its card from one still listed,
-    and refunds picks stranded on the former (fight_expired() in setup.sql).
-    place_pick() reads it too: a bout whose stamp is older than the newest
-    one was not in the latest run, and takes no new picks."""
+    """One row per fight in the data files. Every row of a bout that is on
+    its card carries last_seen_at = seen_at (one timestamp for the whole run,
+    now if not given): settle_all() reads it to tell a bout that dropped off
+    its card from one still listed, and refunds picks stranded on the former
+    (fight_expired() in setup.sql). place_pick() reads it too: a bout whose
+    stamp is older than the newest one was not on the card in the latest run,
+    and takes no new picks.
+
+    A bout the scrapers keep in the file although the page no longer shows
+    it ("missing", or its whole card "unlisted" — scraper/off_card.py) is
+    still sent, so its names and odds stay current, but WITHOUT the stamp:
+    its old one stays in the database, which is exactly "not on the card in
+    the latest run". So the database turns new picks on it away, and if the
+    scrapers never get to cancel it, the database's own safety net refunds
+    it after the card."""
     seen_at = seen_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = []
     for name, default_promo in (("events.json", "ONE"), ("ufc_events.json", "UFC")):
@@ -76,8 +86,9 @@ def rows_from_data(seen_at=None):
                     "discipline": discipline(f.get("discipline", "mma")),
                     "rounds": 5 if re.search(r"5 rds|world champ|title", f.get("label") or "", re.I) else 3,
                     "odds_a": round(odds[0], 2), "odds_b": round(odds[1], 2),
-                    "last_seen_at": seen_at,
                 }
+                if not off_card.is_off(ev, f):
+                    row["last_seen_at"] = seen_at
                 r = f.get("result")
                 if r and r.get("winner") == "void":
                     # Bout cancelled: settle_all refunds every pick on it
@@ -114,19 +125,24 @@ def call(url, key, path, body, prefer=None):
 def push_fights(url, key, rows, send=call):
     """Upsert the rows; returns how many carried a result."""
     with_result = [r for r in rows if "result_winner" in r]
-    without = [r for r in rows if "result_winner" not in r]
+    without = [r for r in rows if "result_winner" not in r and "last_seen_at" in r]
+    # Open bouts that are off their card for now: sent without the stamp, so
+    # the one already stored stays (see rows_from_data).
+    off = [r for r in rows if "result_winner" not in r and "last_seen_at" not in r]
     upsert = "resolution=merge-duplicates,return=minimal"
 
     def push(batches):
-        # Two batches: rows without a result never overwrite a stored result with null.
+        # Separate batches (the API wants every row of a batch to have the
+        # same columns): rows without a result never overwrite a stored result
+        # with null, and rows without a stamp never touch a stored stamp.
         # Open bouts go first so they are never behind the newest last_seen_at,
-        # not even between the two requests (place_pick() would turn them away).
+        # not even between the requests (place_pick() would turn them away).
         for batch in batches:
             if batch:
                 send(url, key, "/rest/v1/fights?on_conflict=fight_key", batch, prefer=upsert)
 
     try:
-        push((without, with_result))
+        push((without, off, with_result))
     except urllib.error.HTTPError as e:
         # A database still on an older supabase/setup.sql has no last_seen_at
         # column and refuses the whole upsert. Results and settlement matter
@@ -142,7 +158,7 @@ def push_fights(url, key, rows, send=call):
               "(its new settle_all() refunds picks left on old bouts, and the remap can't move a refunded pick). "
               "Synced without the column this time.")
         strip = lambda batch: [{k: v for k, v in r.items() if k != "last_seen_at"} for r in batch]
-        push((strip(without), strip(with_result)))
+        push((strip(without) + off, strip(with_result)))
     return len(with_result)
 
 
