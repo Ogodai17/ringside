@@ -467,7 +467,21 @@ function genOdds(a,b){
   const dog=+(4.5-fav*1.05).toFixed(2);  // roughly inverse
   return seed%2===0?[+fav.toFixed(2),dog]:[dog,+fav.toFixed(2)];
 }
+/* A fight's key is saved with the fight in the data file ("key") and never
+   changes, whatever the fighters are called later. This formula is only the
+   fallback for a data file written before keys were saved — it must never be
+   used for a fight that has a key. (scraper/fight_identity.py) */
 function fightKey(ev,f){return 'f'+hashName(`${ev.promotion||'ONE'}|${ev.name}|${f.fighter_a.name}|${f.fighter_b.name}`).toString(36);}
+/* Which fighter a winner pick is on: 'a', 'b', or null when it can't be told.
+   New picks remember the side. Older picks only hold the name as it was shown
+   then; "was" lists a fighter's earlier spellings, so a pick made before a
+   name was corrected still finds its fighter. */
+function pickSide(bet,fight){
+  if(bet.side==='a'||bet.side==='b') return bet.side;
+  const is=(x)=>bet.pick===x.name||(x.was||[]).includes(bet.pick);
+  const a=is(fight.a), b=is(fight.b);
+  return a&&!b?'a':b&&!a?'b':null;
+}
 function mapFight(f,ev){
   const disc = f.discipline==='mt'?'mt':f.discipline==='kb'||f.discipline==='kickboxing'?'kb':f.discipline==='grappling'?'grappling':'mma';
   const isMMA = disc==='mma'||disc==='grappling';
@@ -479,11 +493,11 @@ function mapFight(f,ev){
   const rounds = Array.from({length:maxRd},(_,i)=>`Rd ${i+1}`);
   const methods = isMMA?["KO/TKO","Submission","Decision"]:["KO/TKO","Decision"];
   return {
-    id: fightKey(ev,f),
+    id: (typeof f.key==='string'&&f.key) ? f.key : fightKey(ev,f),
     label: esc(f.label||`Bout ${f.id}`),
     disc,
-    a:{ name:esc(f.fighter_a.name), record:esc(f.fighter_a.record), flag:esc(f.fighter_a.flag) },
-    b:{ name:esc(f.fighter_b.name), record:esc(f.fighter_b.record), flag:esc(f.fighter_b.flag) },
+    a:{ name:esc(f.fighter_a.name), record:esc(f.fighter_a.record), flag:esc(f.fighter_a.flag), was:(Array.isArray(f.fighter_a.was)?f.fighter_a.was:[]).map(esc) },
+    b:{ name:esc(f.fighter_b.name), record:esc(f.fighter_b.record), flag:esc(f.fighter_b.flag), was:(Array.isArray(f.fighter_b.was)?f.fighter_b.was:[]).map(esc) },
     oddsA, oddsB,
     market: f.odds_src==='market',
     methods, rounds,
@@ -543,7 +557,11 @@ function resolveResults(){
     }
     let won = false;
     if(market==='winner'){
-      won = (bet.pick===fight.a.name && r.winner==='a') || (bet.pick===fight.b.name && r.winner==='b');
+      // Not on either fighter by any name we know: leave it open rather
+      // than call it lost on a guess.
+      const side = pickSide(bet,fight);
+      if(!side) return;
+      won = r.winner===side;
     } else if(market==='method'){
       won = bet.pick===r.method;
     } else if(market==='round'){
@@ -885,7 +903,7 @@ async function refreshAccount(){
 }
 function toServerPick(p){
   const f=findFight(p.fightId); if(!f) return null;
-  if(p.type==='winner') return {market:'winner', selection: p.pick===f.a.name?'a':'b'};
+  if(p.type==='winner'){ const side=pickSide(p,f); return side ? {market:'winner', selection:side} : null; }
   if(p.type==='method') return {market:'method', selection:p.pick};
   if(p.type==='round') return {market:'round', selection:String(p.pick).replace(/\D/g,'')};
   if(p.type==='distance') return {market:'distance', selection: p.pick==='Goes the distance'?'yes':'no'};
@@ -1281,7 +1299,7 @@ function findFight(id){for(const ev of events)for(const f of ev.fights)if(f.id==
 function selectWinner(fightId,side){
   const f=findFight(fightId);if(!f)return;
   const fighter=side==='A'?f.a:f.b;
-  selectedPick={fightId,type:'winner',pick:fighter.name,odds:side==='A'?f.oddsA:f.oddsB,label:`${f.a.name} vs ${f.b.name}`};
+  selectedPick={fightId,type:'winner',pick:fighter.name,side:side==='A'?'a':'b',odds:side==='A'?f.oddsA:f.oddsB,label:`${f.a.name} vs ${f.b.name}`};
   openBetSlip();
 }
 function selectMarket(fightId,type,pick,odds){
