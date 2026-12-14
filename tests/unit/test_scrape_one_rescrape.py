@@ -652,3 +652,20 @@ def test_main_first_run_without_a_saved_file(tmp_path, monkeypatch, pages, one_t
     assert out["events"][0]["fights"][0]["fighter_a"] == {
         "name": "Jaradchai Maxjandee", "country": "", "flag": "",
         "profile": "https://www.onefc.com/athletes/jaradchai-maxjandee/"}
+
+
+def test_a_key_already_used_in_the_ufc_file_is_not_given_to_a_one_bout(tmp_path, monkeypatch, pages, one_today, capsys):
+    """Both scrapers look at BOTH data files before giving a new key (the
+    database keeps ONE and UFC fights in one table, so a key must not be in
+    use twice across the two). The mirror image of the UFC test
+    test_a_key_already_used_in_the_one_file_is_not_given_to_a_ufc_bout."""
+    main_event = truth.BOUTS["onefightnight50"][0]
+    taken = sync_db.fight_key("ONE", "ONE Fight Night 50", main_event[1], main_event[3])
+    (tmp_path / "ufc_events.json").write_text(json.dumps({"promotion": "UFC", "events": [{"name": "UFC 335", "fights": [
+        {"fighter_a": {"name": "A"}, "fighter_b": {"name": "B"}, "key": taken}]}]}), encoding="utf-8")
+    out, _ = run_main(tmp_path, monkeypatch, pages, one_today, saved_events=None)
+    card = out["events"][1]
+    assert card["name"] == "ONE Fight Night 50" and pairs(card)[0] == (main_event[1], main_event[3])
+    assert card["fights"][0]["key"] == sync_db.fight_key("ONE", "ONE Fight Night 50", main_event[1], main_event[3], again=2) != taken
+    assert keys(card)[1:] == first_keys(card)[1:]                 # every other bout: the usual key
+    assert capsys.readouterr().out.count("::warning title=ONE fight key already in use::") == 1
