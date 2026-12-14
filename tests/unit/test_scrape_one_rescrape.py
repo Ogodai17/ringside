@@ -2,9 +2,11 @@
 What happens to a saved ONE card when its page is read again:
 merge_previous(), mark_cancelled(), recheck_recent_events() and main().
 
-Picks are stored against a key built from the event name and both fighter
-names in A-then-B order, so a re-read must never rename or flip a bout
-players have already picked on.
+Picks are stored against a bout's fight key, and a winner pick says "a" or
+"b". So a re-read must never give a bout players have already picked on
+another key, or turn its two fighters round. The key is given once and saved
+with the bout (scraper/fight_identity.py); the names on screen follow the
+page, with the earlier spellings remembered in "was".
 
 Nothing here touches the network: scrape.fetch is replaced by a function
 that hands back the saved pages from tests/_fixtures/.
@@ -15,6 +17,7 @@ import pytest
 from bs4 import BeautifulSoup
 
 import scrape
+import sync_db
 import truth_one as truth
 from saved import ONE_URL, load_one_html, one_html_mid_card
 
@@ -38,6 +41,28 @@ def event(fights, **extra):
 
 def pairs(ev):
     return [(f["fighter_a"]["name"], f["fighter_b"]["name"]) for f in ev["fights"]]
+
+
+def first_keys(ev):
+    """The key each bout of a card gets the first time it is seen: the old
+    formula on the names as they stand — what the database holds for a card
+    saved before keys were kept in the file."""
+    return [sync_db.fight_key("ONE", ev["name"], a, b) for a, b in pairs(ev)]
+
+
+def keys(ev):
+    return [f.get("key") for f in ev["fights"]]
+
+
+def stamped(ev):
+    """A card saved before keys were kept, as the first run with keys hands it
+    on when it changes nothing else: every bout with its key (from the saved
+    names) and the event with its source id (the end of its address)."""
+    ev = json.loads(json.dumps(ev))
+    ev["source_id"] = ev["url"].rstrip("/").split("/")[-1]
+    for f, key in zip(ev["fights"], first_keys(ev)):
+        f["key"] = key
+    return ev
 
 
 def saved_card(slug, **event_extra):
@@ -111,21 +136,52 @@ def test_merge_flips_a_reversed_bout_back_and_swaps_the_winner():
 
 
 def test_merge_matches_by_profile_link_when_a_name_is_respelled():
-    """Real case: 'Lamnamoonlek TDet99' became 'Lamnamoonlek TDed99' on the page."""
-    old = event([bout("Panpayak Jitmuangnon", "panpayak", "Lamnamoonlek TDet99", "lamnamoonlek-tded99")])
+    """Real case: 'Lamnamoonlek TDet99' became 'Lamnamoonlek TDed99' on the
+    page. Same bout, same key; the page's spelling is shown, and the earlier
+    one is remembered for visitors whose pick was saved under it."""
+    old = stamped(event([bout("Panpayak Jitmuangnon", "panpayak", "Lamnamoonlek TDet99", "lamnamoonlek-tded99")]))
     new = event([bout("Panpayak Jitmuangnon", "panpayak", "Lamnamoonlek TDed99", "lamnamoonlek-tded99")])
     merged, missing = scrape.merge_previous(new, old)
-    assert pairs(merged) == [("Panpayak Jitmuangnon", "Lamnamoonlek TDet99")]
     assert missing == []
+    assert keys(merged) == keys(old) == first_keys(old)           # the key of the OLD spelling
+    assert pairs(merged) == [("Panpayak Jitmuangnon", "Lamnamoonlek TDed99")]
+    assert merged["fights"][0]["fighter_b"]["was"] == ["Lamnamoonlek TDet99"]
+    assert "was" not in merged["fights"][0]["fighter_a"]
 
 
 def test_merge_matches_a_reversed_and_respelled_bout_by_profile_link():
-    old = event([bout("Panpayak Jitmuangnon", "panpayak", "Lamnamoonlek TDet99", "lamnamoonlek-tded99")])
+    old = stamped(event([bout("Panpayak Jitmuangnon", "panpayak", "Lamnamoonlek TDet99", "lamnamoonlek-tded99")]))
     new = event([bout("Lamnamoonlek TDed99", "lamnamoonlek-tded99", "Panpayak Jitmuangnon", "panpayak",
                       result={"winner": "b", "method": "Decision", "round": 3})])
     merged, _ = scrape.merge_previous(new, old)
-    assert pairs(merged) == [("Panpayak Jitmuangnon", "Lamnamoonlek TDet99")]
+    assert keys(merged) == keys(old)
+    assert pairs(merged) == [("Panpayak Jitmuangnon", "Lamnamoonlek TDed99")]     # saved order, page's spelling
+    assert merged["fights"][0]["fighter_b"]["was"] == ["Lamnamoonlek TDet99"]
     assert merged["fights"][0]["result"]["winner"] == "a"
+
+
+def test_merge_remembers_every_earlier_spelling_and_drops_one_that_is_current_again():
+    """Real case: Lamnamoonlek was 'Torfunfarm', then 'TDet99', then 'TDed99'."""
+    old = stamped(event([bout("Panpayak Jitmuangnon", "panpayak", "Lamnamoonlek Torfunfarm", "lamnamoonlek-tded99")]))
+    for spelling in ("Lamnamoonlek TDet99", "Lamnamoonlek TDed99"):
+        old, _ = scrape.merge_previous(event([bout("Panpayak Jitmuangnon", "panpayak", spelling, "lamnamoonlek-tded99")]), old)
+    assert old["fights"][0]["fighter_b"]["was"] == ["Lamnamoonlek Torfunfarm", "Lamnamoonlek TDet99"]
+    assert keys(old) == [sync_db.fight_key("ONE", old["name"], "Panpayak Jitmuangnon", "Lamnamoonlek Torfunfarm")]
+    back, _ = scrape.merge_previous(event([bout("Panpayak Jitmuangnon", "panpayak", "Lamnamoonlek TDet99", "lamnamoonlek-tded99")]), old)
+    assert back["fights"][0]["fighter_b"]["was"] == ["Lamnamoonlek Torfunfarm", "Lamnamoonlek TDed99"]
+
+
+def test_merge_gives_a_bout_with_a_replaced_opponent_no_saved_key():
+    """Real case from FF179: Miriyev's opponent Britez was replaced by
+    Sohibnazarov. A different fight: the picks on the old one must not move
+    to it. It gets its own key later (fight_identity.give_first_keys)."""
+    gone = bout("Mirmehti Miriyev", "mirmehti-miriyev", "Waldimir Britez", "waldimir-britez")
+    old = stamped(event([gone]))
+    new = event([bout("Mirmehti Miriyev", "mirmehti-miriyev", "Lutfullo Sohibnazarov", "lutfullo-sohibnazarov")])
+    merged, missing = scrape.merge_previous(new, old)
+    assert [f["fighter_b"]["name"] for f in missing] == ["Waldimir Britez"]
+    assert "key" not in merged["fights"][0]
+    assert merged["fights"][1]["key"] == first_keys(old)[0]        # the saved bout, kept as it was
 
 
 def test_merge_never_un_cancels_a_bout():
@@ -220,9 +276,11 @@ def test_recheck_reads_results_onto_the_saved_card(tmp_path, pages, one_today):
     assert ev["fights"][3]["odds"] == [1.72, 2.09]
 
 
-def test_recheck_keeps_saved_order_and_names_when_the_results_page_differs(tmp_path, pages, one_today):
+def test_recheck_keeps_saved_order_and_key_when_the_results_page_differs(tmp_path, pages, one_today):
     """FF181 as it really happened: saved as 'Panpayak Jitmuangnon v Lamnamoonlek
-    TDet99'; the results page shows 'Lamnamoonlek TDed99' first and Panpayak winning."""
+    TDet99'; the results page shows 'Lamnamoonlek TDed99' first and Panpayak winning.
+    The bout stays Panpayak-first under the key it always had, so a pick on
+    "a" is still a pick on Panpayak; the spelling shown is the page's."""
     slug = "one-friday-fights-181"
     saved = saved_card(slug)
     f = saved["fights"][8]
@@ -232,9 +290,11 @@ def test_recheck_keeps_saved_order_and_names_when_the_results_page_differs(tmp_p
     one_today("2026-12-05")
     ev = scrape.recheck_recent_events(write_saved(tmp_path, saved), scraped_urls=set())[0]
     got = ev["fights"][8]
-    assert (got["fighter_a"]["name"], got["fighter_b"]["name"]) == ("Panpayak Jitmuangnon", "Lamnamoonlek TDet99")
+    assert (got["fighter_a"]["name"], got["fighter_b"]["name"]) == ("Panpayak Jitmuangnon", "Lamnamoonlek TDed99")
+    assert got["fighter_b"]["was"] == ["Lamnamoonlek TDet99"]
     assert got["result"] == {"winner": "a", "method": "Decision", "round": 3, "finish": False}
-    assert pairs(ev) == pairs(saved)
+    assert keys(ev) == first_keys(saved)                       # every bout under the key it was saved with
+    assert pairs(ev)[:8] + pairs(ev)[9:] == pairs(saved)[:8] + pairs(saved)[9:]
 
 
 def test_recheck_gives_the_no_contest_bout_its_result_under_its_saved_names(tmp_path, pages, one_today):
@@ -353,7 +413,7 @@ def test_recheck_windows(tmp_path, pages, one_today):
     kept = scrape.recheck_recent_events(out, scraped_urls={listed["url"]})
     assert [e["name"] for e in kept] == [fresh["name"], settled["name"]]
     assert asked == [fresh["url"]]                 # only the recent one is fetched
-    assert kept[1] == settled                      # older one is passed through untouched
+    assert kept[1] == stamped(settled)             # older one is passed through, each bout with its key
 
 
 def test_recheck_with_no_saved_file_returns_nothing(tmp_path):
@@ -396,6 +456,10 @@ def test_main_writes_listed_events_then_recent_finished_ones(tmp_path, monkeypat
     ]
     assert sum(1 for f in out["events"][2]["fights"] if f["result"]) == 14
     assert ONE_URL.format(slug="one-friday-fights-181") not in asked   # 10 days old: not re-read
+    # every bout in the file has a key, and no two share one (the database
+    # takes the whole file in one go and refuses a key that comes twice)
+    all_keys = [k for e in out["events"] for k in keys(e)]
+    assert all(all_keys) and len(set(all_keys)) == len(all_keys) == 50
 
 
 def test_main_keeps_the_old_file_when_nothing_could_be_scraped(tmp_path, monkeypatch, pages, one_today):
@@ -424,7 +488,7 @@ def test_main_keeps_the_saved_upcoming_card_when_its_page_is_given_up(tmp_path, 
     scrape.main()
     out = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
     assert [e["name"] for e in out["events"]] == ["ONE Fight Night 50", "ONE Friday Fights 183 & The Inner Circle 43"]
-    assert out["events"][1] == saved183
+    assert out["events"][1] == stamped(saved183)
     assert asked.count(saved183["url"]) == 1               # not fetched a second time
     said = capsys.readouterr().out
     assert "::warning title=ONE page not readable::" in said      # why...
@@ -440,7 +504,7 @@ def test_main_keeps_the_saved_upcoming_card_when_its_page_does_not_load(tmp_path
     scrape.main()
     out = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
     assert [e["name"] for e in out["events"]] == ["ONE Fight Night 50", "ONE Friday Fights 183 & The Inner Circle 43"]
-    assert out["events"][1] == saved183
+    assert out["events"][1] == stamped(saved183)
 
 
 def test_upcoming_card_that_is_no_longer_listed_is_still_dropped(tmp_path, pages, one_today):
@@ -453,7 +517,7 @@ def test_upcoming_card_that_is_no_longer_listed_is_still_dropped(tmp_path, pages
     out = write_saved(tmp_path, saved)
     assert scrape.recheck_recent_events(out, scraped_urls=set()) == []
     assert scrape.recheck_recent_events(out, scraped_urls=set(), unread_urls={"https://www.onefc.com/events/other/"}) == []
-    assert scrape.recheck_recent_events(out, scraped_urls=set(), unread_urls={saved["url"]}) == [saved]
+    assert scrape.recheck_recent_events(out, scraped_urls=set(), unread_urls={saved["url"]}) == [stamped(saved)]
     assert scrape.recheck_recent_events(out, scraped_urls={saved["url"]}, unread_urls={saved["url"]}) == []
 
 
@@ -466,7 +530,7 @@ def test_unread_card_saved_without_a_date_is_kept_too(tmp_path, pages, one_today
     asked = pages({})
     one_today("2026-12-14")
     out = write_saved(tmp_path, saved)
-    assert scrape.recheck_recent_events(out, scraped_urls=set(), unread_urls={saved["url"]}) == [saved]
+    assert scrape.recheck_recent_events(out, scraped_urls=set(), unread_urls={saved["url"]}) == [stamped(saved)]
     assert "::warning title=ONE card not updated::" in capsys.readouterr().out
     assert scrape.recheck_recent_events(out, scraped_urls=set()) == []
     assert scrape.recheck_recent_events(out, scraped_urls={saved["url"]}, unread_urls={saved["url"]}) == []
@@ -483,7 +547,7 @@ def test_main_keeps_an_undated_saved_card_when_its_page_is_given_up(tmp_path, mo
     monkeypatch.setattr("sys.argv", ["scrape.py", "--out", str(tmp_path), "--max", "4"])
     scrape.main()
     out = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
-    assert saved183 in out["events"]
+    assert stamped(saved183) in out["events"]
 
 
 def test_main_on_fight_day_reads_results_from_a_card_still_on_the_upcoming_list(tmp_path, monkeypatch, pages, one_today):
@@ -501,12 +565,11 @@ def test_main_on_fight_day_reads_results_from_a_card_still_on_the_upcoming_list(
     assert sum(1 for f in ev["fights"] if f["result"]) == 14
 
 
-A1 = ("A1: main() only merges with the saved card for events that have LEFT the upcoming list "
-      "(recheck_recent_events); an event still listed is written straight from the page, so a flipped "
-      "or respelled bout gets a new fight key and the picks on the old key are orphaned")
+# ── A1: an event still on the upcoming list is merged with its saved card ───
+# main() used to merge only events that had LEFT the upcoming list; a listed
+# event was written straight from the page, so a flipped or respelled bout
+# got a new fight key and the picks on the old key were orphaned.
 
-
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=A1)
 def test_main_keeps_saved_order_for_an_event_still_on_the_upcoming_list(tmp_path, monkeypatch, pages, one_today):
     saved = saved_card("one-friday-fights-183")
     f = saved["fights"][0]                       # saved as Bosi v Maxjandee; page says Maxjandee v Bosi
@@ -514,16 +577,72 @@ def test_main_keeps_saved_order_for_an_event_still_on_the_upcoming_list(tmp_path
     out, _ = run_main(tmp_path, monkeypatch, pages, one_today, [saved])
     assert pairs(out["events"][0])[0] == ("Sandro Bosi", "Jaradchai Maxjandee")
     assert pairs(out["events"][0])[1:] == pairs(saved)[1:]
+    assert keys(out["events"][0]) == first_keys(saved)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=A1)
-def test_main_keeps_saved_names_for_an_event_still_on_the_upcoming_list(tmp_path, monkeypatch, pages, one_today):
+def test_main_keeps_the_fight_key_when_a_name_is_respelled_on_an_event_still_on_the_upcoming_list(
+        tmp_path, monkeypatch, pages, one_today):
     saved = saved_card("one-friday-fights-183")
     # Same athlete (same profile link), earlier spelling of the name
     saved["fights"][4]["fighter_a"]["name"] = "Sunday Boomdeksean"
     out, _ = run_main(tmp_path, monkeypatch, pages, one_today, [saved])
-    assert pairs(out["events"][0])[4] == ("Sunday Boomdeksean", "Alex Usieto")
-    assert pairs(out["events"][0]) == pairs(saved)
+    card = out["events"][0]
+    # The key is the one the bout had under the earlier spelling — the one
+    # the picks are on — and no other bout's key moved either.
+    assert keys(card) == first_keys(saved)
+    assert card["fights"][4]["key"] == sync_db.fight_key("ONE", saved["name"], "Sunday Boomdeksean", "Alex Usieto")
+    # The page's spelling is what is shown now; the earlier one is remembered.
+    assert card["fights"][4]["fighter_a"]["name"] == truth.BOUTS["one-friday-fights-183"][4][1] != "Sunday Boomdeksean"
+    assert card["fights"][4]["fighter_a"]["was"] == ["Sunday Boomdeksean"]
+    assert pairs(card)[:4] + pairs(card)[5:] == pairs(saved)[:4] + pairs(saved)[5:]
+
+
+def test_main_keeps_details_odds_and_a_saved_result_for_an_event_still_on_the_upcoming_list(
+        tmp_path, monkeypatch, pages, one_today):
+    saved = saved_card("one-friday-fights-183")
+    saved["fights"][2]["result"] = dict(scrape.CANCELLED)          # called off earlier; picks refunded
+    out, _ = run_main(tmp_path, monkeypatch, pages, one_today, [saved])
+    card = out["events"][0]
+    assert card["fights"][2]["result"] == {"winner": "void", "method": "Cancelled", "round": None}
+    assert card["fights"][0]["fighter_a"]["record"] == "3-1-0"      # no --enrich in this run: kept from the saved card
+    assert card["fights"][3]["odds"] == [1.72, 2.09]
+    assert [bool(f.get("main_event")) for f in card["fights"]] == [True] + [False] * 13
+
+
+def test_main_leaves_a_bout_off_a_listed_card_when_the_page_no_longer_shows_it(tmp_path, monkeypatch, pages, one_today, capsys):
+    """Unchanged by the stable keys: a bout that leaves a card that is still
+    on the upcoming list is not written any more (the run's log names it)."""
+    saved = saved_card("one-friday-fights-183")
+    saved["fights"].append(bout("Jordan Wilson", "jordan-wilson", "Chalamkhao Sitkhunma", "chalamkhao-sitkhunma", id=15))
+    out, _ = run_main(tmp_path, monkeypatch, pages, one_today, [saved])
+    assert pairs(out["events"][0]) == pairs(saved)[:14]
+    assert "[no longer on the page] Jordan Wilson v Chalamkhao Sitkhunma" in capsys.readouterr().out
+
+
+def test_main_gives_an_event_renamed_by_the_site_its_new_name_and_its_old_keys(tmp_path, monkeypatch, pages, one_today):
+    """onefc.com adds "& The Inner Circle 43" to a Friday Fights card some
+    days after listing it. The address stays, so it is the same event: the
+    new name is shown and every bout keeps the key it got under the old one."""
+    saved = saved_card("one-friday-fights-183", name="ONE Friday Fights 183")
+    out, _ = run_main(tmp_path, monkeypatch, pages, one_today, [saved])
+    card = out["events"][0]
+    assert card["name"] == "ONE Friday Fights 183 & The Inner Circle 43"
+    assert card["source_id"] == "one-friday-fights-183"
+    assert keys(card) == first_keys(saved)
+    assert keys(card) != first_keys(card)
+
+
+def test_main_gives_new_bouts_the_key_the_formula_always_gave(tmp_path, monkeypatch, pages, one_today):
+    out, _ = run_main(tmp_path, monkeypatch, pages, one_today, saved_events=None)
+    for ev in out["events"]:
+        assert keys(ev) == first_keys(ev)
+    assert [ev["source_id"] for ev in out["events"]] == ["one-friday-fights-183", "onefightnight50"]
+
+
+def test_main_twice_changes_nothing_the_second_time(tmp_path, monkeypatch, pages, one_today):
+    first, _ = run_main(tmp_path, monkeypatch, pages, one_today, saved_events=None)
+    second, _ = run_main(tmp_path, monkeypatch, pages, one_today, saved_events=None)
+    assert second["events"] == first["events"]
 
 
 def test_main_first_run_without_a_saved_file(tmp_path, monkeypatch, pages, one_today):
