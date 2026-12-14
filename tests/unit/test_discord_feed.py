@@ -384,7 +384,11 @@ def test_the_same_webhook_written_twice_is_posted_to_once(run, discord):
     f"HTTP://discord.com/api/webhooks/444444444444444444/{TOKEN_C}",
     f"ftp://discord.com/api/webhooks/444444444444444444/{TOKEN_C}",
     f"discord.com/api/webhooks/444444444444444444/{TOKEN_C}",
-], ids=["http discord", "http elsewhere", "HTTP in capitals", "ftp", "no scheme"])
+    f"http://127.0.0.1.example.com/hook/{TOKEN_C}",                        # only looks like this computer
+    f"http://localhost.example.com/hook/{TOKEN_C}",
+    f"http://127.0.0.10:8123/hook/{TOKEN_C}",
+], ids=["http discord", "http elsewhere", "HTTP in capitals", "ftp", "no scheme",
+        "127.0.0.1 as the start of another name", "localhost as the start of another name", "another number"])
 def test_a_webhook_that_is_not_https_is_ignored_not_posted_to(run, discord, address):
     """Over plain http the address — which works like a password — and the
     post would cross the internet readable by anyone on the way. Such an

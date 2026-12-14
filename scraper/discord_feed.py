@@ -632,8 +632,10 @@ def webhooks_from_env() -> list[Hook]:
     entries = [u.strip() for part in raw.splitlines() for u in part.split(",") if u.strip()]
     hooks, seen = [], set()
     for number, url in enumerate(entries, 1):
-        # Real webhooks are https; plain http is only accepted for a local test server.
-        if not (url.startswith("https://") or url.startswith(("http://127.0.0.1", "http://localhost"))):
+        # Real webhooks are https; plain http is only accepted for a test
+        # server on this same computer (the name must end right there, so
+        # "http://127.0.0.1.example.com" does not pass for local).
+        if not (url.startswith("https://") or re.match(r"http://(127\.0\.0\.1|localhost)(?=[:/]|$)", url)):
             # Say which entry, never what it says: it may be most of a real address.
             print(f"::warning title=Discord webhook ignored::Entry {number} of the DISCORD_WEBHOOKS secret does not "
                   f"start with https:// so it was ignored. Copy the webhook URL from Discord again.")
