@@ -30,6 +30,7 @@ handled in steps:
          among them: it was not fought.
      Between the card's start and its results nothing is cancelled: on fight
      day the pages change by the hour.
+     And never on a read that is hard to believe (see below).
   A refund can't be taken back, so every rule here leans towards waiting.
 
 What counts as a read
@@ -49,11 +50,13 @@ A cancelled bout that comes back
 Whole cards
   A card that hasn't started and that the source no longer lists is kept
   too, and looked up directly (ONE: its own page; UFC: ESPN's scoreboard for
-  its day). Found there: nothing changes. Not found: the card is marked
-  "unlisted": {"since": …, "reads": n}, takes no new picks, and is declared
-  cancelled (every open bout void) after EVENT_READS such reads in a row
-  spanning at least EVENT_HOURS hours — more than a single bout needs,
-  because a whole card's worth of refunds is at stake.
+  its day). Found there: nothing changes. The source answers and the card
+  is not there: the card is marked "unlisted": {"since": …, "reads": n},
+  takes no new picks, and is declared cancelled (every open bout void)
+  after EVENT_READS such reads in a row spanning at least EVENT_HOURS hours
+  — more than a single bout needs, because a whole card's worth of refunds
+  is at stake. No answer (the page didn't load, ESPN didn't reply) counts
+  for nothing, and nothing is counted once the card should have started.
 
 No network in here. The clock is always handed in (`now`), never read.
 """
