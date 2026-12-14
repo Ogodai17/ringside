@@ -42,6 +42,17 @@ EVENTS = {
     },
 }
 FINISHED = ("one-friday-fights-181", "one-friday-fights-182", "one-samurai-6")
+# How often each event's artwork date code (the YYMMDD in ".../261204-BKK-...jpg")
+# appears in a page's <meta>/<img>/<source> tags. Every page also carries the
+# two upcoming events' artwork, 7 codes each, from the menu's
+# <template id="events-upcoming">.
+ARTWORK_DATES = {
+    "one-friday-fights-181": {"2026-12-04": 16, "2026-12-18": 7, "2026-12-19": 7},
+    "one-friday-fights-182": {"2026-12-11": 16, "2026-12-18": 7, "2026-12-19": 7},
+    "one-samurai-6": {"2026-12-02": 16, "2026-12-18": 7, "2026-12-19": 7},
+    "one-friday-fights-183": {"2026-12-18": 23, "2026-12-19": 7},
+    "onefightnight50": {"2026-12-19": 23, "2026-12-18": 7},
+}
 UPCOMING = ("one-friday-fights-183", "onefightnight50")
 
 BOUTS = {

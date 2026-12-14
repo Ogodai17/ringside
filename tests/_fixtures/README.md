@@ -19,11 +19,11 @@ repo without moving these first (`tests/unit/test_fixtures.py` checks both).
 | `one_one-friday-fights-183.html` | `https://www.onefc.com/events/one-friday-fights-183/` | upcoming 2026-12-18, 14 bouts, one catchweight ("102 LBS Muay Thai") |
 | `one_onefightnight50.html` | `https://www.onefc.com/events/onefightnight50/` | upcoming 2026-12-19, 9 bouts |
 
-These are **trimmed** to keep the repo small (about 100 KB each instead of
-170–290 KB). `tests/trim_onefc_fixture.py` removed only:
+These are **trimmed** to keep the repo small (85–170 KB each instead of
+175–290 KB). `tests/trim_onefc_fixture.py` removed only:
 
 - `<script>` blocks, except `type="application/ld+json"` (kept: it holds the event's start time)
-- `<style>`, `<svg>`, `<noscript>`, `<template>`
+- `<style>`, `<svg>`, `<noscript>`
 - HTML comments
 
 Everything else is byte for byte what the site served, including the bout
@@ -32,6 +32,18 @@ blocks (`<div class="event-matchup">` with `.title`, `a.face.face1` /
 were discarded, each trimmed page was checked to parse to exactly the same
 result as its original with `scraper/scrape.py`, and to have the same tags,
 attributes and text once the removed elements are taken out of the original.
+
+`<template>` elements are kept on purpose. Python's `html.parser` reads into
+them like any other element, and two kinds matter to a parser:
+
+- `<template id="events-upcoming">` (the main menu's "upcoming events" strip)
+  holds the artwork of the next two events, 7 date codes each. So every page
+  carries date codes of events other than its own, and on four of the five
+  pages the first `<img>` with a date code belongs to another event. The
+  page's own code appears 16 times (23 when the page is itself one of the two
+  upcoming events).
+- `<template id="matchup-…">` inside each finished bout's block holds an
+  Instagram embed: links and text that are not fighters.
 
 To add a page: save it, then
 

@@ -79,9 +79,33 @@ def test_page_was_trimmed_as_documented(slug):
     page = soup(slug)
     scripts = page.find_all("script")
     assert scripts and all(s.get("type") == "application/ld+json" for s in scripts)
-    for name in ("style", "svg", "noscript", "template"):
+    for name in ("style", "svg", "noscript"):
         assert page.find_all(name) == [], name
     assert page.find_all(string=lambda s: isinstance(s, Comment)) == []
+
+
+@pytest.mark.parametrize("slug", ONE_PAGES)
+def test_templates_were_kept(slug):
+    """html.parser reads into <template>, so what's inside is part of what a
+    parser sees on the live page: the menu's upcoming-events strip (other
+    events' artwork and links) and, in finished bout blocks, Instagram embeds."""
+    page = soup(slug)
+    strip = page.find_all("template", id="events-upcoming")
+    assert len(strip) == 1
+    assert [a["href"] for a in strip[0].find_all("a")] == [
+        "https://www.onefc.com/events/one-friday-fights-183/", "https://www.onefc.com/events/onefightnight50/"]
+    assert len(strip[0].find_all("img")) == 2
+    embeds = [t for t in page.find_all("template") if t.get("id") != "events-upcoming"]
+    assert len(embeds) == EMBEDS[slug]
+    for t in embeds:
+        assert t["id"].startswith("matchup-") and t.find_parent("div", class_="event-matchup") is not None
+        links = [a["href"] for a in t.find_all("a")]
+        assert links and all(h.startswith("https://www.instagram.com/") for h in links)
+
+
+# Instagram embeds (<template id="matchup-…">) per page: one in most finished bout blocks
+EMBEDS = {"one-friday-fights-181": 11, "one-friday-fights-182": 12, "one-samurai-6": 6,
+          "one-friday-fights-183": 0, "onefightnight50": 0}
 
 
 def test_saved_pages_are_not_published_with_the_site():
@@ -103,7 +127,7 @@ def test_saved_pages_are_not_published_with_the_site():
 def test_fixture_sizes_stay_small():
     """A guard against committing an untrimmed page by accident."""
     for path in FIXTURES.glob("one_*.html"):
-        assert path.stat().st_size < 150_000, path.name
+        assert path.stat().st_size < 200_000, path.name
 
 
 def test_no_contest_sticker_markup():

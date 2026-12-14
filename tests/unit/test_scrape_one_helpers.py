@@ -1,4 +1,6 @@
 """Small pure helpers in scraper/scrape.py, on hand-written input."""
+import re
+from collections import Counter
 from datetime import date
 
 import pytest
@@ -14,14 +16,51 @@ def soup(html: str) -> BeautifulSoup:
 
 # ── detect_event_date ───────────────────────────────────────────────────────
 
+def artwork_dates(page):
+    """(tag name, date) for every YYMMDD artwork code on the page, in page
+    order — counted here separately from detect_event_date()."""
+    out = []
+    for tag in page.find_all(["meta", "img", "source"]):
+        for attr in ("content", "src", "srcset", "data-src"):
+            for yy, mm, dd in re.findall(r"/(\d{2})(\d{2})(\d{2})-[A-Za-z]", tag.get(attr) or ""):
+                out.append((tag.name, f"20{yy}-{mm}-{dd}"))
+    return out
+
+
 @pytest.mark.parametrize("slug", list(truth.EVENTS))
 def test_date_from_saved_page(one_soup, slug):
     """Every saved page also shows artwork for OTHER events (the "upcoming
-    events" strip), so the date is the most common artwork code, not the first."""
+    events" strip in the menu), so the date is the most common artwork code,
+    not the first one and not the only one."""
     got = scrape.detect_event_date(one_soup(slug), today=date(2026, 12, 14))
     assert got == truth.EVENTS[slug]["date"]
     # ...and it agrees with the local start date in the page's ld+json block
     assert got == truth.EVENTS[slug]["start"][:10]
+
+
+@pytest.mark.parametrize("slug", list(truth.EVENTS))
+def test_saved_page_carries_other_events_artwork(one_soup, slug):
+    """What makes the date hard on a real page — if the saved pages lose
+    this, test_date_from_saved_page stops testing the vote."""
+    own = truth.EVENTS[slug]["date"]
+    counts = Counter(d for _, d in artwork_dates(one_soup(slug)))
+    assert counts == truth.ARTWORK_DATES[slug]
+    others = {d: n for d, n in counts.items() if d != own}
+    assert others and all(d in ("2026-12-18", "2026-12-19") for d in others)
+    assert counts[own] > max(others.values())            # the vote is won...
+    if slug in truth.FINISHED:
+        assert counts[own] - sum(others.values()) == 2    # ...but only just, on a finished event's page
+
+
+@pytest.mark.parametrize("slug", list(truth.EVENTS))
+def test_first_artwork_image_belongs_to_the_next_upcoming_event(one_soup, slug):
+    """The first <img> with a date code is the menu's next upcoming event
+    (FF183, 2026-12-18) — taking it would give four of these five pages the
+    wrong date."""
+    codes = artwork_dates(one_soup(slug))
+    assert next(d for tag, d in codes if tag == "img") == "2026-12-18"
+    assert codes[0] == ("meta", truth.EVENTS[slug]["date"])      # og:image comes first and is the page's own
+    assert scrape.detect_event_date(one_soup(slug), today=date(2026, 12, 14)) == truth.EVENTS[slug]["date"]
 
 
 def test_date_from_artwork_code_beats_page_text():

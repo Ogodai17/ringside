@@ -4,9 +4,15 @@ Shrink a saved onefc.com event page so it can live in tests/_fixtures/.
 
 Removes only what no parser reads: <script> blocks (except the
 application/ld+json ones, which carry the event's start time), <style>,
-<svg>, <noscript>, <template> and HTML comments. Everything else is left
-byte for byte, so the bout markup (.event-matchup, .face, .sticker, .title)
-is exactly what the live site served.
+<svg>, <noscript> and HTML comments. Everything else is left byte for byte,
+so the bout markup (.event-matchup, .face, .sticker, .title) is exactly what
+the live site served.
+
+<template> elements are KEPT. html.parser reads straight into them, and they
+hold things a parser has to cope with: the "upcoming events" menu
+(template#events-upcoming) carries OTHER events' artwork, which is why
+scrape.detect_event_date() has to take a vote, and each finished bout block
+has an Instagram embed (template#matchup-…) with links that aren't fighters.
 
 Usage: python tests/trim_onefc_fixture.py saved_page.html tests/_fixtures/one_<slug>.html
 
@@ -20,7 +26,7 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup, Comment
 
-DROP_TAGS = ("script", "style", "svg", "noscript", "template")
+DROP_TAGS = ("script", "style", "svg", "noscript")
 _BLOCK = re.compile(
     r"<!--.*?-->|<(%s)\b[^>]*>.*?</\1\s*>" % "|".join(DROP_TAGS),
     re.S | re.I)
