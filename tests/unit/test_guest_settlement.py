@@ -1,0 +1,205 @@
+"""
+What a visitor who is NOT signed in gets for their picks: resolveResults() in
+templates/index.html, run as written (see guest_side.py; needs Node).
+
+Picks are settled in two places. Signed-in picks: settle_all() in
+supabase/setup.sql, which gives the stake back on every market when the
+result's winner is 'void' OR 'draw'. Guest picks: the site's own code in the
+browser, which gives it back only for 'void'. So a result the scraper reports
+as a draw or a No Contest is refunded to one kind of player and not the other.
+
+Each pick below stakes 100 from a balance of 5000. Tests marked
+xfail(strict=True) describe what the site SHOULD do for a known bug; the fix
+for that bug removes the marker.
+"""
+import pytest
+
+import scrape_ufc
+import guest_side as guest
+from guest_side import START_BALANCE, STAKE, pick
+from saved import load_espn
+
+A, B = "Tang Kai", "Enkh-Orgil Baatarkhuu"
+LOST_ALL = START_BALANCE - 10 * STAKE        # every_market() makes ten picks
+
+
+def card(result, promotion="ONE", label="Featherweight MMA", odds=(1.59, 2.31)):
+    fight = {"label": label, "discipline": "mma", "fighter_a": {"name": A}, "fighter_b": {"name": B},
+             "odds": list(odds), "result": result}
+    event = {"name": "ONE Friday Fights 182 & The Inner Circle 42", "promotion": promotion, "fights": [fight]}
+    return event, fight
+
+
+def settle_all_markets(result, **card_extra):
+    event, fight = card(result, **card_extra)
+    settled = guest.settle(event, fight, guest.every_market(fight))
+    return guest.outcomes(settled), settled["balance"]
+
+
+# ── results with a winner: how each market settles today ────────────────────
+
+def test_knockout_in_round_two():
+    got, balance = settle_all_markets({"winner": "a", "method": "KO/TKO", "round": 2})
+    assert got == {
+        ("winner", A): "won", ("winner", B): "lost",
+        ("method", "KO/TKO"): "won", ("method", "Submission"): "lost", ("method", "Decision"): "lost",
+        ("round", "Rd 1"): "lost", ("round", "Rd 2"): "won", ("round", "Rd 3"): "lost",
+        ("distance", "Goes the distance"): "lost", ("distance", "Doesn't go the distance"): "won",
+    }
+    assert balance == LOST_ALL + 4 * 200       # four winning picks at odds 2.0
+
+
+def test_decision():
+    got, _ = settle_all_markets({"winner": "b", "method": "Decision", "round": 3})
+    assert got == {
+        ("winner", A): "lost", ("winner", B): "won",
+        ("method", "KO/TKO"): "lost", ("method", "Submission"): "lost", ("method", "Decision"): "won",
+        ("round", "Rd 1"): "lost", ("round", "Rd 2"): "lost", ("round", "Rd 3"): "lost",
+        ("distance", "Goes the distance"): "won", ("distance", "Doesn't go the distance"): "lost",
+    }
+
+
+def test_ufc_decision_has_no_round_and_says_it_was_not_a_finish():
+    got, _ = settle_all_markets({"winner": "a", "method": "Decision", "round": None, "finish": False}, promotion="UFC")
+    assert got[("winner", A)] == "won" and got[("method", "Decision")] == "won"
+    assert got[("distance", "Goes the distance")] == "won"
+    assert [got[("round", f"Rd {n}")] for n in (1, 2, 3)] == ["lost"] * 3
+
+
+def test_ufc_finish_of_unknown_type_refunds_method_picks_only():
+    """What scrape_ufc.py writes for every finish today (bug N1): the round is
+    known, KO or submission is not."""
+    got, balance = settle_all_markets({"winner": "b", "method": None, "round": 1, "finish": True}, promotion="UFC")
+    assert got == {
+        ("winner", A): "lost", ("winner", B): "won",
+        ("method", "KO/TKO"): "void", ("method", "Submission"): "void", ("method", "Decision"): "void",
+        ("round", "Rd 1"): "won", ("round", "Rd 2"): "lost", ("round", "Rd 3"): "lost",
+        ("distance", "Goes the distance"): "lost", ("distance", "Doesn't go the distance"): "won",
+    }
+    assert balance == LOST_ALL + 3 * 200 + 3 * STAKE
+
+
+def test_winner_known_but_nothing_else_settles_winner_picks_only():
+    got, _ = settle_all_markets({"winner": "a", "method": None, "round": None})
+    assert got[("winner", A)] == "won" and got[("winner", B)] == "lost"
+    assert {v for (market, _), v in got.items() if market != "winner"} == {"pending"}
+
+
+def test_a_win_pays_stake_times_odds_rounded_down():
+    event, fight = card({"winner": "a", "method": "Decision", "round": 3})
+    settled = guest.settle(event, fight, [pick("winner", A, odds=1.59), pick("winner", B, odds=2.31)])
+    assert [(b["result"], b["payout"]) for b in settled["bets"]] == [("won", 159), ("lost", 0)]
+    assert settled["balance"] == START_BALANCE - 2 * STAKE + 159
+
+
+# ── no result, cancelled, signed in ─────────────────────────────────────────
+
+def test_bout_without_a_result_stays_pending():
+    got, balance = settle_all_markets(None)
+    assert set(got.values()) == {"pending"} and balance == LOST_ALL
+
+
+def test_cancelled_bout_gives_every_stake_back():
+    """winner 'void' is what scrape.mark_cancelled() writes for a bout that
+    never happened — the one no-winner result both settlement paths refund."""
+    got, balance = settle_all_markets({"winner": "void", "method": "Cancelled", "round": None})
+    assert set(got.values()) == {"void"} and balance == START_BALANCE
+
+
+def test_signed_in_visitors_are_left_to_the_server():
+    event, fight = card({"winner": "a", "method": "KO/TKO", "round": 2})
+    settled = guest.settle(event, fight, guest.every_market(fight), signed_in=True)
+    assert set(guest.outcomes(settled).values()) == {"pending"}
+
+
+# ── G1: a draw or a No Contest must give guests their stake back too ────────
+
+G1 = ("G1 (found in review, not in the original bug list): resolveResults() in templates/index.html "
+      "refunds only winner 'void'. For winner 'draw' — which is how the scrapers report both a draw and a "
+      "No Contest — it marks winner picks lost, and when the method is 'No Contest' or the bout is flagged "
+      "as a finish it pays \"Doesn't go the distance\" / the round as a win. settle_all() refunds every "
+      "market for a draw, so guests and signed-in players are settled differently")
+
+DRAWN = {
+    "ONE draw sticker": {"winner": "draw", "method": "Draw", "round": 3},
+    "ONE NO CONTEST marker": {"winner": "draw", "method": "No Contest", "round": None},
+    "UFC draw": {"winner": "draw", "method": "Draw", "round": 3, "finish": False},
+    "stopped early with no winner": {"winner": "draw", "method": None, "round": 2, "finish": True},
+    "went the distance with no winner": {"winner": "draw", "method": None, "round": None, "finish": False},
+}
+
+
+def test_drawn_shapes_are_what_the_scrapers_write():
+    """The first three DRAWN shapes are how the scrapers report a draw / No
+    Contest today (winner 'draw' plus the method); the last two are what a fix
+    for A4 could write for Hooper v Padilla / Medić v Holland."""
+    import scrape
+
+    def said(result):
+        return result["winner"], result["method"]
+    a, b = {"_slug": "a"}, {"_slug": "b"}
+    for text, shape in (("DRAW Majority Draw (R3) MD (R3)", "ONE draw sticker"), ("NO CONTEST NC", "ONE NO CONTEST marker")):
+        mark = {"outcome": scrape.RESULT_MARK.match(text).group(1), "text": text}
+        assert said(scrape.result_from_marks(a, b, {"a": mark, "b": mark})) == said(DRAWN[shape])
+    comp = next(c for c in load_espn("20261114")["events"][0]["competitions"] if c["id"] == "401922640")
+    comp["status"]["result"] = {"name": "Draw", "displayName": "Draw"}
+    assert said(scrape_ufc.parse_bout(comp, 1)["result"]) == said(DRAWN["UFC draw"])
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=G1)
+@pytest.mark.parametrize("shape", list(DRAWN))
+def test_draw_or_no_contest_gives_guests_every_stake_back(shape):
+    got, balance = settle_all_markets(DRAWN[shape])
+    assert set(got.values()) == {"void"}
+    assert balance == START_BALANCE
+
+
+# ── the real no-winner bouts in the saved pages, start to finish ────────────
+# scraper output -> the site's settlement. These stay red until BOTH the
+# scraper reports the bout (A2 / A4) AND guests are refunded for what it
+# reports (G1, or a result with winner 'void').
+
+def refunded_in_full(event, fight):
+    settled = guest.settle(event, fight, guest.every_market(fight))
+    return set(guest.outcomes(settled).values()) == {"void"} and settled["balance"] == START_BALANCE
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="A2 + G1: FF181's No Contest bout has no result, so guest "
+                   "picks on it stay pending for ever; reported as winner 'draw' they would be marked lost")
+def test_guest_picks_on_the_ff181_no_contest_are_refunded(parse_one):
+    event = parse_one("one-friday-fights-181")
+    assert refunded_in_full(event, event["fights"][5])
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="A4 + G1: a finished UFC bout with no winner has no result, so guest "
+                   "picks on it stay pending for ever; reported as winner 'draw' they would be marked lost")
+@pytest.mark.parametrize("card_key,a,b", [
+    ("20261212", "Chase Hooper", "Chris Padilla"),       # stopped in round 2, no winner
+    ("20261114", "Uroš Medić", "Kevin Holland"),         # three full rounds, no winner
+])
+def test_guest_picks_on_a_ufc_bout_with_no_winner_are_refunded(parse_ufc, card_key, a, b):
+    event = parse_ufc(card_key)
+    fight = next(f for f in event["fights"] if (f["fighter_a"]["name"], f["fighter_b"]["name"]) == (a, b))
+    assert refunded_in_full(event, fight)
+
+
+def test_guest_picks_on_a_real_card_settle_against_the_scraped_result(parse_ufc):
+    """The whole path on a bout that did have a winner: Oliveira v Lopes,
+    UFC 335, Lopes in round 1 (method unknown today, bug N1)."""
+    event = parse_ufc("20261212")
+    fight = event["fights"][0]
+    assert (fight["fighter_a"]["name"], fight["fighter_b"]["name"]) == ("Charles Oliveira", "Diego Lopes")
+    got = guest.outcomes(guest.settle(event, fight, guest.every_market(fight)))
+    assert got[("winner", "Diego Lopes")] == "won" and got[("winner", "Charles Oliveira")] == "lost"
+    assert got[("round", "Rd 1")] == "won" and got[("distance", "Doesn't go the distance")] == "won"
+
+
+# ── the helper itself ───────────────────────────────────────────────────────
+
+def test_site_functions_are_found_in_the_template():
+    source = guest.TEMPLATE.read_text(encoding="utf-8")
+    for name in guest.FUNCTIONS:
+        text = guest.js_function(name, source)
+        assert text.startswith(f"function {name}(") and text.endswith("}")
+    assert "r.winner==='void'" in guest.js_function("resolveResults", source)
+    assert "resolveResults" not in guest.js_function("payoutFor", source)

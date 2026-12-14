@@ -24,6 +24,8 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt -r requirements-dev.txt
 
+      # test_guest_settlement.py runs the site's own JavaScript with the Node
+      # that ships on the runner; it fails (not skips) here if Node is missing.
       - name: Unit tests
         run: python -m pytest tests/unit -q
 

@@ -142,8 +142,10 @@ def test_no_contest_bout_keeps_its_fighters_and_gets_a_result(parse_one):
     f = parse_one("one-friday-fights-181")["fights"][NC_BOUT]
     assert (f["fighter_a"]["name"], f["fighter_b"]["name"]) == ("Kumanthong Jitmuangnon", "Berkbarn Lookmuangpet")
     assert f["result"] is not None
-    # Either spelling refunds the picks: 'draw' (today's convention for a
-    # No Contest marker) or 'void'.
+    # 'draw' is today's convention for a NO CONTEST marker, 'void' the one
+    # for a cancelled bout. settle_all() refunds signed-in players for
+    # either; guests only for 'void' (bug G1) — whether guests get their
+    # stake back for this bout is tested in test_guest_settlement.py.
     assert f["result"]["winner"] in ("draw", "void")
     assert f["result"]["method"] == "No Contest"
 

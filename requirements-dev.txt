@@ -1,3 +1,5 @@
 # Only for running the tests (python -m pytest tests/unit -q). The site and
 # the daily workflow need requirements.txt alone.
+# tests/unit/test_guest_settlement.py also uses Node (any recent version, no
+# packages) when it's installed, as it is on GitHub's runners.
 pytest>=8

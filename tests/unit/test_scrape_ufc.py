@@ -21,7 +21,12 @@ import truth_ufc as truth
 from saved import load_espn
 
 CARDS = list(truth.BOUTS)
-REFUND = ("draw", "void")   # settle_all() gives the stake back for either
+# A result that says "no winner". settle_all() gives signed-in players their
+# stake back for either spelling; the site's own code for guests does so only
+# for 'void' (bug G1, test_guest_settlement.py). So the tests below check that
+# the scraper REPORTED the bout, not that every player was refunded — the
+# guest side of these same bouts is tested in test_guest_settlement.py.
+NO_WINNER = ("draw", "void")
 
 
 def by_names(ev):
@@ -230,7 +235,7 @@ def test_medic_v_holland_went_the_distance_with_no_winner(parse_ufc):
     """UFC 334, bout 401922640: three full rounds, neither fighter flagged the winner — a draw."""
     r = by_names(parse_ufc("20261114"))[("Uroš Medić", "Kevin Holland")]["result"]
     assert r is not None
-    assert r["winner"] in REFUND
+    assert r["winner"] in NO_WINNER
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=A4)
@@ -238,7 +243,7 @@ def test_hooper_v_padilla_ended_early_with_no_winner(parse_ufc):
     """UFC 335, bout 401937587: stopped 1:28 into round 2 after two low-blow pauses, no winner."""
     r = by_names(parse_ufc("20261212"))[("Chase Hooper", "Chris Padilla")]["result"]
     assert r is not None
-    assert r["winner"] in REFUND
+    assert r["winner"] in NO_WINNER
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=A4)
@@ -255,15 +260,15 @@ def no_winner_bout(result_text):
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=A4)
 @pytest.mark.parametrize("text", ["Split Draw", "Majority Draw"])
-def test_bout_called_a_split_or_majority_draw_is_refunded(text):
+def test_bout_called_a_split_or_majority_draw_gets_a_draw_result(text):
     r = no_winner_bout(text)
     assert r is not None and r["winner"] == "draw"
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=A4)
-def test_bout_called_a_no_contest_is_refunded():
+def test_bout_called_a_no_contest_gets_a_no_winner_result():
     r = no_winner_bout("No Contest")
-    assert r is not None and r["winner"] in REFUND
+    assert r is not None and r["winner"] in NO_WINNER
 
 
 def test_bout_called_a_plain_draw_is_a_draw():

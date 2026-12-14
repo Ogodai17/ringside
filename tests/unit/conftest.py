@@ -5,6 +5,9 @@ Everything here runs offline against the saved pages in tests/_fixtures/.
 The scrapers read "today" from the clock, so tests pin it: `one_today`
 swaps the `date` name inside scraper/scrape.py and `ufc_now` swaps
 `datetime` inside scraper/scrape_ufc.py — the scraper code is not touched.
+
+test_guest_settlement.py also runs the site's own JavaScript and needs Node
+for that (see guest_side.py); without Node those tests are skipped locally.
 """
 import socket
 import sys
