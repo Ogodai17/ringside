@@ -21,8 +21,16 @@ TEMPLATES = ROOT / "templates"
 
 def static_fights_html() -> str:
     """Upcoming fights as plain HTML inside #fight-cards. The app replaces it
-    on load; search engines and no-JS visitors see real content + links."""
+    on load; search engines and no-JS visitors see real content + links.
+
+    Only what the preview pages also show as on (scraper/generate_previews.py
+    writes the pages these links go to, and deletes the ones of bouts that
+    are gone): a card with no bout on it right now — off the schedule, or
+    called off (scraper/off_card.py) — is not listed at all, bouts that are
+    off their card or cancelled are not counted, and the "main event" is the
+    first bout that is on the card."""
     import generate_previews as gp  # shared slug/date helpers
+    import off_card
     events = []
     for name in ("events.json", "ufc_events.json"):
         p = ROOT / "data" / name
@@ -31,19 +39,23 @@ def static_fights_html() -> str:
                 events += json.loads(p.read_text(encoding="utf-8")).get("events", [])
             except Exception:
                 pass
-    upcoming = sorted((e for e in events if e.get("status") != "completed" and e.get("fights")),
+    upcoming = sorted((e for e in events if e.get("status") != "completed" and off_card.on_the_card(e)),
                       key=lambda e: e.get("date") or "9999")
     if not upcoming:
         return ""
     items = []
     for e in upcoming:
         title = f"{e.get('name','Event')}: {e['subtitle']}" if e.get("subtitle") else e.get("name", "Event")
-        main = e["fights"][0]
-        vs = f"{main['fighter_a']['name']} vs {main['fighter_b']['name']}"
-        items.append(
-            f'<li><a href="previews/{gp.slugify(title)}.html">{html.escape(title)}</a> — '
-            f'{html.escape(gp.fmt_date(e.get("date","")))} · {len(e["fights"])} bout{"s" if len(e["fights"]) != 1 else ""}. '
-            f'Main event: <a href="previews/fights/{gp.matchup_slug(main)}.html">{html.escape(vs)} prediction</a></li>')
+        on = off_card.on_the_card(e)
+        item = (f'<li><a href="previews/{gp.slugify(title)}.html">{html.escape(title)}</a> — '
+                f'{html.escape(gp.fmt_date(e.get("date","")))} · {len(on)} bout{"s" if len(on) != 1 else ""}.')
+        # A matchup page exists only for the bouts the previews feature
+        featured = gp.featured_fights(e)
+        if featured:
+            main = featured[0]
+            vs = f"{main['fighter_a']['name']} vs {main['fighter_b']['name']}"
+            item += f' Main event: <a href="previews/fights/{gp.matchup_slug(main)}.html">{html.escape(vs)} prediction</a>'
+        items.append(item + '</li>')
     return ('<div class="static-fights"><h2>Upcoming UFC &amp; ONE Championship fights</h2>'
             '<p>Free fight predictions with fake money — pick winners, methods and rounds.</p>'
             f'<ul>{"".join(items)}</ul><p><a href="previews/index.html">All fight previews &rarr;</a></p></div>')
