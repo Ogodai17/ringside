@@ -166,26 +166,65 @@ def test_a_bout_that_reappears_before_it_is_cancelled_is_as_it_was(run, capsys):
     assert bout_of(out[FF183_NAME], MERCERA)["missing"] == {"since": "2026-12-11T10:00:00Z", "reads": 1}
 
 
-def test_half_the_card_gone_is_not_believed(run, capsys):
+def test_half_the_card_gone_is_not_believed_at_first(run, capsys):
     """A page that suddenly shows 7 of 14 bouts is a page that didn't load
     properly far more often than a card that lost half its bouts. The seven
-    are marked (no new picks) but no read counts, however often it repeats."""
+    are marked (no new picks) and nothing is cancelled: not on the first
+    read, not on four reads within two days. Those reads are counted apart
+    ("doubted"). When the page is whole again, nothing happened."""
     seven = [truth.BOUTS[FF183][i][2] for i in range(7, 14)]         # one fighter of each of the last seven bouts
     half = {FF183: page(FF183, without=seven), FN50: page(FN50)}
     first = run("2026-12-08T10:00", FULL)
-    for when in ("2026-12-09T10:00", "2026-12-10T10:00", "2026-12-12T10:00", "2026-12-16T10:00"):
+    for n, when in enumerate(("2026-12-09T10:00", "2026-12-09T12:00", "2026-12-10T10:00", "2026-12-11T09:00"), 1):
         capsys.readouterr()
         out = run(when, half)
         card = out[FF183_NAME]
         assert [f["key"] for f in card["fights"]] == [f["key"] for f in first[FF183_NAME]["fights"]]
         assert all(f["result"] is None for f in card["fights"])
-        assert [f.get("missing") for f in card["fights"]] == [None] * 7 + [{"since": None, "reads": 0}] * 7
+        assert [f.get("missing") for f in card["fights"]] == [None] * 7 + [
+            {"since": None, "reads": 0, "doubted": {"since": "2026-12-09T10:00:00Z", "reads": n}}] * 7
         said = capsys.readouterr().out
         assert said.count(f"::warning title=ONE read not trusted::{FF183_NAME}: 7 of the 14 bouts") == 1
         assert "cancelled, picks refunded" not in said
     # the page is whole again: all marks go
-    out = run("2026-12-17T10:00", FULL)
+    out = run("2026-12-11T10:00", FULL)
     assert out[FF183_NAME] == first[FF183_NAME]
+    # half gone again later: the count starts from nothing
+    out = run("2026-12-12T10:00", half)
+    assert out[FF183_NAME]["fights"][-1]["missing"]["doubted"] == {"since": "2026-12-12T10:00:00Z", "reads": 1}
+
+
+def test_half_the_card_gone_for_good_is_cancelled_on_the_third_read_two_days_on(run, capsys, tmp_path, monkeypatch):
+    """The same seven bouts missing on three reads in a row over 48 hours:
+    the card really was cut down. They are cancelled then — exactly those
+    seven; the seven that stayed are as they were. (Before, they stayed "off
+    the card for now" until two weeks after the card, with a warning on
+    every run, and a visitor's pick on them was never refunded.)"""
+    seven = [truth.BOUTS[FF183][i][2] for i in range(7, 14)]
+    half = {FF183: page(FF183, without=seven), FN50: page(FN50)}
+    first = run("2026-12-08T10:00", FULL)
+    run("2026-12-09T10:00", half)
+    out = run("2026-12-10T10:00", half)
+    assert all(f["result"] is None for f in out[FF183_NAME]["fights"])
+    capsys.readouterr()
+    out = run("2026-12-11T10:00", half)
+    card = out[FF183_NAME]
+    assert [f["key"] for f in card["fights"]] == [f["key"] for f in first[FF183_NAME]["fights"]]
+    assert [plain(f) for f in card["fights"][:7]] == [plain(f) for f in first[FF183_NAME]["fights"][:7]]
+    assert all(f["result"] == VOID and "missing" not in f for f in card["fights"][7:])
+    said = capsys.readouterr().out
+    assert said.count("::notice title=ONE bout cancelled::") == 7 and "read not trusted" not in said
+    assert "has been off the card since 2026-12-09T10:00:00Z (3 reads in a row)" in said
+    assert out[FN50_NAME] == first[FN50_NAME]
+    # nothing more happens on later runs
+    capsys.readouterr()
+    again = run("2026-12-12T10:00", half)
+    assert again[FF183_NAME] == out[FF183_NAME] and "::warning" not in capsys.readouterr().out
+    # and the sync job sends them as cancelled, so signed-in picks are refunded at the next sync
+    odds.main([str(tmp_path / "data" / "events.json")])
+    monkeypatch.setattr(sync_db, "ROOT", tmp_path)
+    rows = {r["fight_key"]: r for r in sync_db.rows_from_data("2026-12-12T10:07:00Z")}
+    assert [rows[f["key"]].get("result_winner") for f in card["fights"]] == [None] * 7 + ["void"] * 7
 
 
 @pytest.mark.parametrize("bad_page", [None, NOT_READABLE, "<html><body>maintenance</body></html>"])

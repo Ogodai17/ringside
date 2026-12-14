@@ -136,22 +136,54 @@ def test_a_bout_that_reappears_before_it_is_cancelled_is_as_it_was(run, capsys):
     assert bout(out)["missing"] == {"since": "2026-12-04T10:00:00Z", "reads": 1}
 
 
-def test_half_the_card_gone_is_not_believed(run, capsys):
+def test_half_the_card_gone_is_not_believed_at_first(run, capsys):
     """ESPN's answer suddenly holds 6 of 13 bouts: more likely a broken
-    answer than seven bouts called off at once. Marked, never counted."""
+    answer than seven bouts called off at once. Marked, nothing cancelled —
+    not on the first read and not on three reads within a day. When the
+    answer is whole again, nothing happened."""
     first = run("2026-12-01T10:00", FULL)[UFC335]
     seven = [c["id"] for c in board()["events"][0]["competitions"]][:7]
-    for when in ("2026-12-02T10:00", "2026-12-03T10:00", "2026-12-06T10:00"):
+    for n, when in enumerate(("2026-12-02T10:00", "2026-12-03T05:30", "2026-12-03T07:30"), 1):
         capsys.readouterr()
         out = run(when, {"20261212": board(without=seven)})[UFC335]
         assert {f["key"] for f in out["fights"]} == {f["key"] for f in first["fights"]}
         assert all(f["result"] is None for f in out["fights"])
         marked = [f for f in out["fights"] if "missing" in f]
-        assert {f["source_id"] for f in marked} == set(seven) and all(f["missing"] == {"since": None, "reads": 0} for f in marked)
+        assert {f["source_id"] for f in marked} == set(seven)
+        assert all(f["missing"] == {"since": None, "reads": 0, "doubted": {"since": "2026-12-02T10:00:00Z", "reads": n}}
+                   for f in marked)
         said = capsys.readouterr().out
         assert said.count("::warning title=UFC read not trusted::UFC 335: 7 of the 13 bouts") == 1
         assert "cancelled, picks refunded" not in said
-    assert {f["key"]: plain(f) for f in run("2026-12-07T10:00", FULL)[UFC335]["fights"]} == {f["key"]: plain(f) for f in first["fights"]}
+    assert {f["key"]: plain(f) for f in run("2026-12-03T10:00", FULL)[UFC335]["fights"]} == {f["key"]: plain(f) for f in first["fights"]}
+
+
+def test_half_of_a_small_card_gone_for_good_is_cancelled_on_the_third_read_two_days_on(run, capsys):
+    """A card announced with four bouts loses two of them together, and they
+    stay away. Half at once is not believed on a single read — but the same
+    two missing on three reads in a row over 48 hours is, and they are
+    cancelled then. (Before, they were never cancelled: 29 daily reads, 29
+    warnings, and the bouts "off the card for now" to the end.)"""
+    ids = [c["id"] for c in board()["events"][0]["competitions"]]
+    four, two = {"20261212": board(without=ids[4:])}, {"20261212": board(without=ids[2:])}
+    first = run("2026-11-01T10:00", four)[UFC335]
+    assert len(first["fights"]) == 4
+    run("2026-11-02T10:00", two)
+    out = run("2026-11-03T10:00", two)[UFC335]
+    assert all(f["result"] is None for f in out["fights"])
+    assert [f.get("missing", {}).get("doubted") for f in out["fights"]] == [None, None] + [{"since": "2026-11-02T10:00:00Z", "reads": 2}] * 2
+    capsys.readouterr()
+    out = run("2026-11-04T10:00", two)[UFC335]
+    assert {f["key"] for f in out["fights"]} == {f["key"] for f in first["fights"]}
+    assert [f["result"] for f in out["fights"]] == [None, None, VOID, VOID]
+    assert not any("missing" in f for f in out["fights"])
+    said = capsys.readouterr().out
+    assert said.count("::notice title=UFC bout cancelled::UFC 335: ") == 2 and "read not trusted" not in said
+    # and every later run is quiet
+    for when in ("2026-11-05T10:00", "2026-11-20T10:00"):
+        capsys.readouterr()
+        assert run(when, two)[UFC335] == out
+        assert "::warning" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("answer", ["nothing", "no bouts"])

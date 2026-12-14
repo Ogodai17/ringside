@@ -41,6 +41,21 @@ What counts as a read
   believable() — but the bouts it doesn't show are still marked, so nobody
   can put new picks on them while it is unclear.
 
+A read that is hard to believe, again and again
+  Half a card gone at once is usually a page that didn't load properly —
+  once. The same bouts missing read after read is something else: the card
+  really was cut down or rebuilt (early cards have two to four bouts, and
+  losing two of four is "half"). So the reads that were not believed are
+  counted too, on each bout, apart from the reads that were:
+         "missing": {"since": null, "reads": 0,
+                     "doubted": {"since": "2026-12-08T10:00:00Z", "reads": 2}}
+  When a bout has been missing on DOUBT_READS such reads in a row over at
+  least DOUBT_HOURS hours — the same patience as for a whole card that
+  disappears — its absence is believed after all: those reads become its
+  count, and the rules of step 3 apply to it like to any other bout. Only
+  for a page that shows at least one bout of the saved card; a page with
+  none of it says nothing about that card, however often it is read.
+
 A cancelled bout that comes back
   Its picks were refunded and that is final. The bout on the page is then a
   NEW bout with a key of its own (scraper/fight_identity.py keeps cancelled
@@ -74,6 +89,8 @@ MISSING_READS = 2     # reads in a row that must miss a bout before it is cancel
 MISSING_HOURS = 20    # …and hours that must have passed since the first of them
 EVENT_READS = 3       # the same for a whole card that is no longer listed anywhere
 EVENT_HOURS = 48
+DOUBT_READS = EVENT_READS   # reads in a row that were NOT believed (half a card gone at once) before the
+DOUBT_HOURS = EVENT_HOURS   # same bouts being missing is believed after all, and the hours they must span
 KEEP_DAYS = 14        # a card stays in the data file this long after its day
 
 # Where a card is in its life when it is read
@@ -104,7 +121,19 @@ def _hours(since, now: datetime) -> float:
 def _mark(thing: dict, name: str) -> dict:
     """The "missing" / "unlisted" mark of a bout / card as {"since", "reads"},
     whatever is in the file (nothing, or something odd, is a mark of 0 reads)."""
-    m = thing.get(name) if isinstance(thing.get(name), dict) else {}
+    return _count(thing.get(name))
+
+
+def _doubt(fight: dict) -> dict:
+    """How often in a row a bout was missing on a read that was not believed,
+    as {"since", "reads"} — kept inside its "missing" mark as "doubted"."""
+    m = fight.get("missing")
+    return _count(m.get("doubted") if isinstance(m, dict) else None)
+
+
+def _count(m) -> dict:
+    """A saved count as {"since", "reads"}, whatever is in the file."""
+    m = m if isinstance(m, dict) else {}
     reads = m.get("reads")
     reads = reads if isinstance(reads, int) and not isinstance(reads, bool) and reads > 0 else 0
     since = m.get("since") if isinstance(m.get("since"), str) and _when(m.get("since")) else None
@@ -174,7 +203,8 @@ def believable(seen: int, newly_gone: int) -> bool:
 
     seen        saved bouts found on the page again
     newly_gone  saved bouts without a result that the page doesn't show and
-                that no earlier read has confirmed as gone
+                that no earlier read has confirmed as gone (nor enough reads
+                in a row that were not believed — see after_reading)
 
     Not when none of the saved card is on the page (a wrong or empty page),
     and not when two or more bouts — half or more of what was on the card —
@@ -245,23 +275,51 @@ def after_reading(event: dict, report: dict, now: datetime, phase: str, promo: s
     known_gone = [s for s in gone if _mark(s, "missing")["reads"] >= 1]     # an earlier read counted already
     newly_gone = [s for s in gone if _mark(s, "missing")["reads"] < 1]
     seen = len(report["pairs"])
+    # Bouts that reads which were not believed have missed often enough and
+    # long enough, this read included: their absence is believed after all,
+    # so they no longer count as "newly gone" (see the top of this file).
+    doubt = {id(s): _doubt(s) for s in newly_gone}
+    long_gone = [s for s in newly_gone if seen >= 1 and doubt[id(s)]["reads"] + 1 >= DOUBT_READS
+                 and _hours(doubt[id(s)]["since"], now) >= DOUBT_HOURS]
+    newly_gone = [s for s in newly_gone if not any(s is x for x in long_gone)]
     believed = believable(seen, len(newly_gone))
 
     if gone and not believed:
+        # the bouts this read is not believed about, and how often that has happened to them (this read included)
+        times = max(doubt[id(s)]["reads"] for s in newly_gone) + 1 if newly_gone and seen >= 1 else 0
         print(f"::warning title={promo} read not trusted::{name}: {len(newly_gone)} of the {seen + len(newly_gone)} "
               f"bouts we had are not on the page — "
               f"{'none of the saved card is there' if seen < 1 else 'too many at once to be believed'}. They are "
               f"shown as \"off the card for now\" and take no new picks; nothing is cancelled or refunded on this "
-              f"read. If the card really changed this much, the picks on them are refunded by the database after "
-              f"the card (see \"When a bout is pulled\" in SETUP.md).")
+              f"read. " + (
+                  f"The scrapers cancel nothing while the page shows none of the card we saved; the picks on these "
+                  f"bouts are refunded by the database after the card. If this note comes again for this card, the "
+                  f"page reader needs a look (see \"When a bout is pulled\" in SETUP.md)." if seen < 1 else
+                  f"Reads in a row like this so far: {times}. If the same bouts are still missing on {DOUBT_READS} "
+                  f"such reads in a row over at least {DOUBT_HOURS} hours, that is believed, and they are cancelled "
+                  f"like any other pulled bout (see \"When a bout is pulled\" in SETUP.md)."))
 
     for s in gone:
         m = _mark(s, "missing")
-        if believed:
+        if believed and any(s is x for x in long_gone):
+            # believed after all: the reads that were not believed become its count
+            d = doubt[id(s)]
+            m = {"since": d["since"], "reads": d["reads"] + 1}
+            print(f"  [missing long enough to be believed] {name}: {vs(s)} (key {s.get('key')}) has not been on the page "
+                  f"since {m['since']} ({m['reads']} reads in a row)")
+        elif believed:
             m = {"since": m["since"] or stamp(now), "reads": m["reads"] + 1}
+        elif id(s) in doubt and seen >= 1:
+            # not believed: counted apart, on the bouts it is not believed about
+            d = doubt[id(s)]
+            m["doubted"] = {"since": d["since"] or stamp(now), "reads": d["reads"] + 1}
+        elif id(s) in doubt and doubt[id(s)]["reads"]:
+            m["doubted"] = doubt[id(s)]         # a page with none of the saved card: nothing counted, nothing forgotten
         if "missing" not in s:
             print(f"  [off the card for now] {name}: {vs(s)} (key {s.get('key')}) is not on the page — kept, no new picks")
         s["missing"] = m
+    if believed:
+        known_gone = known_gone + long_gone
 
     cancelled = []
     if phase == BEFORE and believed:

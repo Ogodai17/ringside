@@ -252,6 +252,11 @@ it. Nothing in the database changed for this, and there is no step by hand.
   above: missing on 2 runs in a row, at least 20 hours apart. Runs in which
   the page couldn't be read don't count. The database never refunds before
   a card starts.
+- **When half or more of a card goes at once** (two of four bouts on an
+  early card, say), the scrapers wait longer, because that is usually a
+  page that didn't load properly: the same bouts must be missing on 3 runs
+  in a row over at least 48 hours. Then they are cancelled like any other
+  pulled bout. Until then they show "Off the card for now".
 - **While the card is on** (ONE: its day; UFC: the first 12 hours): nothing
   is cancelled. The pages change by the hour then.
 - **After the card:** a bout that is not among the results is cancelled on
@@ -289,12 +294,20 @@ or ESPN's results for its day.
   record only.
 - Yellow "read not trusted": half or more of a card's bouts were missing at
   once. That is far more often a page that didn't load properly than a real
-  change, so nothing was counted or cancelled. The missing bouts show "Off
-  the card for now" until a run finds them again. If the card really was
-  rebuilt, the scrapers catch up from the next run on (the new bouts then
-  count as part of the card); if not, the safety net above refunds what is
-  left. The same note for the same card day after day means the page reader
-  needs a look.
+  change, so nothing was cancelled on that run. The missing bouts show "Off
+  the card for now" until a run finds them again. If the same bouts are
+  still missing on 3 runs in a row over at least 48 hours, the scrapers
+  believe it after all and cancel them (blue "bout cancelled"), and the
+  yellow notes stop. So this note for the same card on two or three runs in
+  a row is in order, and there is nothing to do. The note itself says how
+  many runs in a row it has been.
+  A note that says "none of the saved card is there" is a little
+  different: the page showed a card, but not one bout of the card we saved.
+  That run counts for nothing. From the next run on, the bouts the page
+  showed are part of the saved card, and the old ones follow the 3-runs
+  rule above. Only if this very note comes again for the same card does the
+  page reader need a look; the picks are safe meanwhile, and the safety net
+  above refunds what is left after the card.
 - Yellow "bouts not cancelled": after a card, more bouts were missing from
   the results than can be believed (more than 2 and more than a quarter).
   They are left open; the safety net refunds them 3 days after the card.

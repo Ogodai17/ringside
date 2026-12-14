@@ -123,15 +123,176 @@ def test_a_bout_that_is_back_loses_its_mark_and_nothing_happened(capsys):
     assert by_key(ev)["fkey10"]["missing"] == {"since": "2026-12-10T10:00:00Z", "reads": 1}
 
 
-def test_half_the_card_gone_is_not_believed_however_long_it_lasts(capsys):
+def doubted(since, reads):
+    """The mark of a bout that only reads which were not believed have missed."""
+    return {"since": None, "reads": 0, "doubted": {"since": since, "reads": reads}}
+
+
+def test_half_the_card_gone_is_not_believed_on_the_first_reads(capsys):
+    """Five of ten at once: far more often a page that didn't load properly.
+    Marked (no new picks), nothing counted towards cancelling, nothing
+    cancelled — but the reads are counted apart, on the bouts themselves."""
     saved = card(range(1, 11))
-    for hours in (0, 24, 48, 240):
+    for n, hours in enumerate((0, 24), 1):
         saved, said = read(saved, [1, 2, 3, 4, 5], hours=hours)
         assert not said["believed"] and said["cancelled"] == []
         gone = saved["fights"][5:]
         assert [f["key"] for f in gone] == [f"fkey{n}" for n in range(6, 11)]
-        assert all(f["result"] is None and f["missing"] == {"since": None, "reads": 0} for f in gone)   # marked, not counted
-        assert capsys.readouterr().out.count("::warning title=ONE read not trusted::ONE Test Night: 5 of the 10 bouts") == 1
+        assert all(f["result"] is None and f["missing"] == doubted("2026-12-08T10:00:00Z", n) for f in gone)
+        assert all("missing" not in f for f in saved["fights"][:5])
+        out = capsys.readouterr().out
+        assert out.count("::warning title=ONE read not trusted::ONE Test Night: 5 of the 10 bouts") == 1
+        assert f"Reads in a row like this so far: {n}. If the same bouts are still missing on 3 such reads in a row " \
+               f"over at least 48 hours, that is believed" in out
+
+
+@pytest.mark.parametrize("reads_at,cancelled_at", [
+    ((0, 24, 48), 48),              # the daily run: believed, and cancelled, on the third day
+    ((0, 24, 47.9, 48), 48),        # three reads, but not yet 48 hours: one more
+    ((0, 2, 4, 20), None),          # a fight weekend: four reads in 20 hours are not 48 hours
+    ((0, 48), None),                # 48 hours, but only two reads
+    ((0, 48, 480), 480),
+    ((0, 2, 4, 6, 8, 72), 72),
+])
+def test_the_same_bouts_missing_on_three_reads_over_48_hours_are_believed_and_cancelled(reads_at, cancelled_at, capsys):
+    """Half of a small card went at once and stays gone: the card really was
+    cut down. (This used to stay "off the card for now" for good, with a
+    warning on every run and no refund from the scrapers.)"""
+    saved = card(range(1, 5))                               # an early card: four bouts, two of them pulled together
+    for hours in reads_at:
+        capsys.readouterr()
+        saved, said = read(saved, [1, 2], hours=hours)
+        gone = [by_key(saved)["fkey3"], by_key(saved)["fkey4"]]
+        if hours == cancelled_at:
+            assert said["believed"] and said["cancelled"] == gone
+            assert all(f["result"] == VOID and "missing" not in f for f in gone)
+            out = capsys.readouterr().out
+            assert out.count("::notice title=ONE bout cancelled::ONE Test Night: ") == 2
+            assert f"has been off the card since 2026-12-08T10:00:00Z ({reads_at.index(hours) + 1} reads in a row)" in out
+            assert "read not trusted" not in out
+        else:
+            assert not said["believed"] and said["cancelled"] == []
+            assert all(f["result"] is None and f["missing"] == doubted("2026-12-08T10:00:00Z", reads_at.index(hours) + 1)
+                       for f in gone)
+        assert all(f["result"] is None and "missing" not in f for f in saved["fights"][:2])     # the two that stayed
+    # and from then on it is an ordinary card with two cancelled bouts on it
+    if cancelled_at is not None:
+        again, said = read(saved, [1, 2], hours=cancelled_at + 24)
+        assert said["believed"] and said["cancelled"] == [] and again == saved
+
+
+def test_a_card_whose_every_bout_was_replaced_is_cleared_up_too():
+    """Four bouts replaced by four others. The first read shows none of the
+    saved card and says nothing about it. From the second read on the four
+    new bouts are part of the card, and the four old ones are "half the card
+    missing": counted read by read, believed on the third such read, 48 hours
+    after the first of them."""
+    saved, said = read(card(range(1, 5)), [5, 6, 7, 8])
+    assert not said["believed"] and all(f["missing"] == {"since": None, "reads": 0} for f in saved["fights"][4:])
+    saved, said = read(saved, [5, 6, 7, 8], hours=24)
+    assert not said["believed"] and all(f["missing"] == doubted("2026-12-09T10:00:00Z", 1) for f in saved["fights"][4:])
+    saved, said = read(saved, [5, 6, 7, 8], hours=48)
+    assert not said["believed"] and said["cancelled"] == []
+    saved, said = read(saved, [5, 6, 7, 8], hours=72)
+    assert said["believed"] and sorted(f["key"] for f in said["cancelled"]) == ["fkey1", "fkey2", "fkey3", "fkey4"]
+    assert all(f["result"] is None and "missing" not in f for f in saved["fights"][:4])         # the new card is untouched
+
+
+def test_a_bout_that_was_back_in_between_starts_again_from_nothing():
+    """Two reads that weren't believed, then the page is whole again: it was
+    a bad page after all. Missing again later, nothing of the earlier count
+    is left."""
+    saved = card(range(1, 5))
+    for hours in (0, 24):
+        saved, _ = read(saved, [1, 2], hours=hours)
+    saved, said = read(saved, [1, 2, 3, 4], hours=48)
+    assert said["believed"] and len(said["back"]) == 2 and not any("missing" in f for f in saved["fights"])
+    saved, said = read(saved, [1, 2], hours=72)
+    assert not said["believed"] and by_key(saved)["fkey3"]["missing"] == doubted("2026-12-11T10:00:00Z", 1)
+    saved, said = read(saved, [1, 2], hours=96)
+    assert not said["believed"] and said["cancelled"] == []
+
+
+def test_nothing_is_cancelled_while_the_read_is_still_not_believed_about_other_bouts():
+    """Bouts 4, 5 and 6 have been missing long enough to be believed. On the
+    read that would do it, bouts 2 and 3 are gone too — two of the three
+    that were left. That read is not believed, so it decides nothing for
+    anybody; the next one, with 2 and 3 back, does."""
+    saved = card(range(1, 7))
+    for hours in (0, 24):
+        saved, _ = read(saved, [1, 2, 3], hours=hours)
+    saved, said = read(saved, [1], hours=48)
+    assert not said["believed"] and said["cancelled"] == []
+    assert all(by_key(saved)[f"fkey{n}"]["missing"] == doubted("2026-12-08T10:00:00Z", 3) for n in (4, 5, 6))
+    assert all(by_key(saved)[f"fkey{n}"]["missing"] == doubted("2026-12-10T10:00:00Z", 1) for n in (2, 3))
+    saved, said = read(saved, [1, 2, 3], hours=50)
+    assert said["believed"] and sorted(f["key"] for f in said["cancelled"]) == ["fkey4", "fkey5", "fkey6"]
+    assert all("missing" not in by_key(saved)[f"fkey{n}"] and by_key(saved)[f"fkey{n}"]["result"] is None for n in (1, 2, 3))
+
+
+def test_one_more_bout_gone_on_the_read_that_believes_the_others_starts_its_own_count():
+    """3 and 4 are believed gone on the third read. Bout 2 is missing on that
+    read for the first time: one bout of the two that were left is an
+    ordinary pulled bout — marked, counted once, cancelled a day later."""
+    saved = card(range(1, 5))
+    for hours in (0, 24):
+        saved, _ = read(saved, [1, 2], hours=hours)
+    saved, said = read(saved, [1], hours=48)
+    assert said["believed"] and sorted(f["key"] for f in said["cancelled"]) == ["fkey3", "fkey4"]
+    assert by_key(saved)["fkey2"]["missing"] == {"since": "2026-12-10T10:00:00Z", "reads": 1}
+    saved, said = read(saved, [1], hours=72)
+    assert [f["key"] for f in said["cancelled"]] == ["fkey2"]
+
+
+def test_a_page_with_none_of_the_saved_card_neither_counts_nor_forgets():
+    saved = card(range(1, 5))
+    for hours in (0, 24):
+        saved, _ = read(saved, [1, 2], hours=hours)
+    in_file = lambda ev: {f["key"]: f.get("missing") for f in ev["fights"] if f["key"] in ("fkey1", "fkey2", "fkey3", "fkey4")}
+    before = in_file(saved)
+    assert before["fkey3"] == doubted("2026-12-08T10:00:00Z", 2)
+    saved, said = read(saved, [9], hours=48)                # some other card altogether
+    assert not said["believed"] and said["cancelled"] == []
+    assert in_file(saved)["fkey3"] == before["fkey3"] and in_file(saved)["fkey1"] == {"since": None, "reads": 0}
+
+
+def test_the_warning_for_a_page_with_none_of_the_saved_card_promises_no_cancelling(capsys):
+    read(card([1, 2]), [3, 4])
+    out = capsys.readouterr().out
+    assert "::warning title=ONE read not trusted::ONE Test Night: 2 of the 2 bouts we had are not on the page — none of " \
+           "the saved card is there." in out
+    assert "The scrapers cancel nothing while the page shows none of the card we saved" in out
+    assert "that is believed" not in out
+    assert out.count("::warning ") == 1
+
+
+@pytest.mark.parametrize("phase,cancelled", [(DURING, False), (OVER, True)])
+def test_believed_after_all_on_fight_day_and_after_the_card(phase, cancelled):
+    """The third read falls on the card's day: the bouts are believed gone
+    (their count is set) but nothing is cancelled on fight day. After the
+    card, a results page without them cancels them."""
+    saved = card(range(1, 5))
+    for hours in (0, 24):
+        saved, _ = read(saved, [1, 2], hours=hours)
+    results = {1: WON, 2: WON} if phase == OVER else None
+    saved, said = read(saved, [1, 2], hours=48, phase=phase, results=results)
+    assert said["believed"]
+    gone = [by_key(saved)["fkey3"], by_key(saved)["fkey4"]]
+    if cancelled:
+        assert said["cancelled"] == gone and all(f["result"] == VOID for f in gone)
+    else:
+        assert said["cancelled"] == [] and all(f["missing"] == {"since": "2026-12-08T10:00:00Z", "reads": 3} for f in gone)
+
+
+@pytest.mark.parametrize("odd", [None, "yes", 7, {}, {"reads": "2"}, {"since": "soon", "reads": 9}, {"since": None, "reads": 3},
+                                 {"since": "2026-12-01T10:00:00Z", "reads": True}])
+def test_an_odd_count_of_doubted_reads_in_the_file_is_read_as_none(odd):
+    saved = card(range(1, 5))
+    for n in (2, 3):
+        saved["fights"][n]["missing"] = {"since": None, "reads": 0, "doubted": odd}
+    saved, said = read(saved, [1, 2], hours=240)
+    assert not said["believed"] and said["cancelled"] == []
+    assert by_key(saved)["fkey3"]["missing"] == doubted("2026-12-18T10:00:00Z", 1)
 
 
 def test_a_read_that_is_not_believed_does_not_count_for_bouts_already_missing_either():
@@ -264,7 +425,7 @@ def test_after_the_card_a_read_that_is_not_believed_cancels_nothing(capsys):
     results = {1: dict(WON), 2: dict(WON)}
     ev, said = read(card(range(1, 5)), [1, 2], phase=OVER, results=results)
     assert not said["believed"] and said["cancelled"] == []
-    assert all(f["result"] is None and f["missing"] == {"since": None, "reads": 0} for f in ev["fights"][2:])
+    assert all(f["result"] is None and f["missing"] == doubted("2026-12-08T10:00:00Z", 1) for f in ev["fights"][2:])
     assert "nothing is cancelled or refunded on this read" in capsys.readouterr().out
     # bouts an earlier read had confirmed as gone wait too
     saved = card(range(1, 6))
