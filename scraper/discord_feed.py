@@ -98,7 +98,8 @@ TIMEOUT = 20                 # seconds per request to a webhook
 
 ABOUT = ("Memory of the Discord feed (scraper/discord_feed.py), so nothing is posted twice. 'sent' lists every "
          "announcement and the webhooks that have it; 'everyone' marks one posted before the memory was kept per "
-         "webhook. A webhook appears only as a fingerprint, never as its address. 'posted' is the older list by "
+         "webhook (that began at 'per_webhook_since'; a webhook added later still gets such a card if it has not "
+         "started). A webhook appears only as a fingerprint, never as its address. 'posted' is the older list by "
          "event title, kept until its entries are 90 days old. To post something again, delete its entry from "
          "'sent' (and from 'posted' if it is there too). More in SETUP.md under 'Discord feed'.")
 
@@ -194,6 +195,7 @@ def item_key(kind: str, ev: dict) -> str:
 #                                           "to": {"<webhook fingerprint>": "<when>"}},
 #                "card:one:onefightnight50": {"title": …, "at": …, "everyone": true}},
 #   "webhooks": {"<fingerprint>": {"first_seen": "<when>", "failed_runs": 0}},
+#   "per_webhook_since": "<when this feed first ran>",   ← webhooks first seen later are "added later"
 #   "posted":   {"card:<title slug>": "<when>"}     ← the old list; read, never added to
 # }
 
@@ -318,13 +320,19 @@ def owed(state: dict, kind: str, ev: dict, fingerprint: str) -> bool:
     rec = state["sent"].get(item_key(kind, ev))
     if rec is None:
         return old_entry(state, kind, ev) is None      # never posted anywhere
-    if rec.get("everyone") or fingerprint in rec.get("to", {}):
+    if fingerprint in rec.get("to", {}):
         return False
+    first_seen = (state["webhooks"].get(fingerprint) or {}).get("first_seen", "")
+    if rec.get("everyone"):
+        # Posted by the old feed, to every webhook there was. A webhook that
+        # was already here when this feed took over has it. One added after
+        # that does not, and a card that hasn't started is still news to it.
+        since = state.get("per_webhook_since")
+        return kind == "card" and isinstance(since, str) and bool(since) and first_seen > since
     if kind == "card":
         return True       # a card that hasn't started is still news, also to a webhook added since
     # Results: only for a webhook that was already here when they first went
     # out (it failed then). One added afterwards doesn't get old results.
-    first_seen = (state["webhooks"].get(fingerprint) or {}).get("first_seen", "")
     return bool(first_seen) and first_seen <= rec.get("at", "")
 
 
@@ -759,6 +767,10 @@ def main(argv: list[str] | None = None) -> int:
               f"was edited by hand, undo that edit (on GitHub: open the file, then History); it must stay valid JSON.")
         return 1
     honour_old_list(state, events, today, first_run)
+    # When this feed first ran. What the old feed posted before that went to
+    # "everyone"; a webhook first seen after this moment was not among them.
+    if not isinstance(state.get("per_webhook_since"), str) or not state["per_webhook_since"]:
+        state["per_webhook_since"] = stamp
 
     cards, results = due_cards(events, today), due_results(events, today)
     hooks = webhooks_from_env()

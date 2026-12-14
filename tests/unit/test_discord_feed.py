@@ -914,6 +914,48 @@ def test_after_the_first_run_a_rename_no_longer_reposts_an_old_entry(run, discor
     assert code == 0 and discord.tried == [] and "nothing new to post" in said
 
 
+def test_a_webhook_added_after_the_first_run_gets_the_cards_the_old_feed_announced(run, discord):
+    """In the week after the change, the cards still to come were announced
+    by the old feed and are marked "sent to everyone". "Everyone" is every
+    webhook there was then. A server added a day later is not one of them:
+    it gets this week's cards like any newly added server — and the servers
+    that were there get nothing twice."""
+    run.copy_data(SNAPSHOT)
+    run.state_file((SNAPSHOT / "discord_feed_state.json").read_text())
+    code, _ = run("2026-12-14", [HOOK_A], now="2026-12-14T10:00:00+00:00")           # the feed's first run
+    assert code == 0 and discord.tried == []
+    assert run.state()["per_webhook_since"] == "2026-12-14T10:00:00+00:00"
+
+    code, said = run("2026-12-15", [HOOK_A, HOOK_B], now="2026-12-15T10:00:00+00:00")
+    assert code == 0 and "is new here" in said
+    assert summary(discord, HOOK_B) == [("cards", ["ONE Friday Fights 183 & The Inner Circle 43", "ONE Fight Night 50"])]
+    assert discord.posts_to(HOOK_A) == [], "the server that was already there has these cards from the old feed"
+    rec = run.state()["sent"]["card:one:onefightnight50"]
+    assert rec["everyone"] is True and rec["to"] == {fp(HOOK_B): "2026-12-15T10:00:00+00:00"}
+    assert run.state()["per_webhook_since"] == "2026-12-14T10:00:00+00:00", "set once, never moved"
+
+    code, said = run("2026-12-15", [HOOK_A, HOOK_B], now="2026-12-15T18:00:00+00:00")
+    assert len(discord.got) == 1 and "nothing new to post" in said
+
+
+def test_webhooks_that_are_there_on_the_first_run_get_nothing_the_old_feed_posted(run, discord):
+    """However many webhooks the secret has when the new feed first runs,
+    and whatever is added on that same run: all of them count as "everyone"."""
+    run.copy_data(SNAPSHOT)
+    run.state_file((SNAPSHOT / "discord_feed_state.json").read_text())
+    for hour, hooks in (("10", [HOOK_A, HOOK_B, HOOK_C]), ("11", [HOOK_A, HOOK_B, HOOK_C]), ("12", [HOOK_C])):
+        code, said = run("2026-12-14", hooks, now=f"2026-12-14T{hour}:00:00+00:00")
+        assert code == 0 and discord.tried == [] and "nothing new to post" in said
+
+
+def test_a_webhook_added_later_never_gets_results_the_old_feed_posted(run, discord):
+    run.copy_data(SNAPSHOT)
+    run.state_file((SNAPSHOT / "discord_feed_state.json").read_text())
+    run("2026-12-13", [HOOK_A], now="2026-12-13T21:00:00+00:00")       # UFC 335's results are a day old and in the old list
+    run("2026-12-14", [HOOK_A, HOOK_B], now="2026-12-14T10:00:00+00:00")
+    assert [kind for kind, _ in summary(discord, HOOK_B)] == ["cards"] and discord.posts_to(HOOK_A) == []
+
+
 def test_an_old_line_does_not_hide_a_later_event_with_the_same_title(run, discord):
     """"card:ufc-fight-night" from October is about October's Fight Night."""
     run.state_file(json.dumps({"posted": {"card:ufc-fight-night": "2026-10-03T10:00:00+00:00",
