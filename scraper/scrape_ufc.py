@@ -23,6 +23,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+import fight_identity
+
 SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Pick A Fight predictions; +https://github.com/Ogodai17/ringside)"}
 EASTERN = ZoneInfo("America/New_York")  # ESPN keys UFC dates to US Eastern
@@ -326,6 +328,11 @@ def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
             "record": record,
             "profile": "",
         })
+        # ESPN's own number for this athlete. It stays the same when ESPN
+        # changes how the name is written, so it — not the name — says who
+        # this is the next time the card is read (scraper/fight_identity.py).
+        if c.get("id"):
+            fighters[-1]["source_id"] = str(c["id"])
 
     status = comp.get("status") or {}
     stype = status.get("type") or {}
@@ -402,7 +409,7 @@ def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
             _diag_printed = True
 
     rounds = ((comp.get("format") or {}).get("regulation") or {}).get("periods")
-    return {
+    bout = {
         "id": idx,
         "label": weight_label(comp) + (" (5 rds)" if rounds == 5 else ""),
         "discipline": "mma",
@@ -410,6 +417,9 @@ def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
         "fighter_b": fighters[1],
         "result": result,
     }
+    if comp.get("id"):
+        bout["source_id"] = str(comp["id"])     # ESPN's number for this bout
+    return bout
 
 
 def parse_event(ev: dict) -> dict | None:
@@ -452,6 +462,9 @@ def parse_event(ev: dict) -> dict | None:
         "start": start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # betting locks here
         "venue": place,
         "url": next((l.get("href") for l in ev.get("links", []) if l.get("href")), ""),
+        # ESPN's number for this event: every Fight Night is called "UFC
+        # Fight Night", so the name can't say which card this is.
+        "source_id": str(ev.get("id") or ""),
         "status": "completed" if completed else "upcoming",
         "promotion": "UFC",
         "fight_count": len(fights),
@@ -478,6 +491,18 @@ def main():
     upcoming = [c for c in cal if (c["start"] - now).total_seconds() > -12 * 3600][: args.max_upcoming]
     completed = [c for c in cal if (c["start"] - now).total_seconds() <= -12 * 3600][-args.max_completed:][::-1]
 
+    # The cards as the previous run saved them. Every card read below is
+    # merged with its saved self: a bout keeps its fight key and which
+    # fighter is "A" even when ESPN lists the corners the other way round,
+    # a result we already had is not lost, and a sportsbook line set by
+    # scraper/market_odds.py on the daily run survives the runs in between.
+    # No saved file, or an unreadable one: every bout is simply new.
+    out_dir = Path(args.out)
+    out_file = out_dir / "ufc_events.json"
+    saved = fight_identity.load_saved(out_file, "UFC") or []
+    keys_in_use = fight_identity.keys_in(saved) | fight_identity.keys_in(
+        fight_identity.load_saved(out_dir / "events.json", "ONE"))
+
     results = []
     for entry in upcoming + completed:
         print(f"\n  {entry['label']} ({entry['start'].date()})")
@@ -487,6 +512,16 @@ def main():
             continue
         parsed = parse_event(ev)
         if parsed:
+            old = fight_identity.find_event(parsed, saved)
+            if old:
+                # ids_follow_spelling=False: ESPN's athlete numbers never
+                # change, so two different numbers are two different people.
+                report = fight_identity.merge_card(parsed, old, ids_follow_spelling=False)
+                fight_identity.say_what_changed(report, "UFC", parsed["name"])
+                # Saved, but not in the feed this run. They are left off the
+                # card (as before); listed here so the log shows it.
+                for f in report["unseen"]:
+                    print(f"  [no longer in the feed] {fight_identity.vs(f)} (key {f.get('key')})")
             done = sum(1 for f in parsed["fights"] if f["result"])
             print(f"  -> {parsed['fight_count']} fights, {parsed['status']}, {done} results")
             results.append(parsed)
@@ -497,9 +532,11 @@ def main():
         print("\n[!] Scraped 0 UFC events — keeping previous data/ufc_events.json.", file=sys.stderr)
         sys.exit(1)
 
-    out_dir = Path(args.out)
+    # Bouts seen for the first time get their fight key here, once. Every
+    # other bout already carries the key it was given when it was first seen.
+    fight_identity.give_first_keys(results, "UFC", keys_in_use)
+
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_file = out_dir / "ufc_events.json"
     output = {
         "scraped_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "source": "espn.com",
