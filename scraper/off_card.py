@@ -60,7 +60,9 @@ A cancelled bout that comes back
   Its picks were refunded and that is final. The bout on the page is then a
   NEW bout with a key of its own (scraper/fight_identity.py keeps cancelled
   bouts out of the matching); the cancelled one stays in the file, marked
-  "relisted" so the site doesn't show both.
+  "relisted" so the site doesn't show both. If it comes back only after
+  its card has left the file, its key is still not given out again
+  (retire_keys in scraper/fight_identity.py).
 
 Whole cards
   A card that hasn't started and that the source no longer lists is kept

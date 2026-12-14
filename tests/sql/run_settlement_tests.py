@@ -898,6 +898,34 @@ def test_a_cancelled_bout_listed_again_the_same_way_round_is_a_separate_open_bou
     assert result_on(w, "fcx")[0] == "void"
 
 
+def test_why_the_key_of_a_cancelled_bout_is_never_given_to_another_bout(w):
+    """A bout was pulled from "UFC Fight Night" and cancelled; weeks later
+    the same two fighters are booked on another card of the same name. If
+    the new bout were sent under the old key, the sync job would only move
+    the old row's date and odds — it never sends "no result" over a stored
+    result — and the row would stay cancelled: no picks on a bout that is
+    on. So the scrapers keep the keys of cancelled bouts out of circulation
+    (retire_keys in scraper/fight_identity.py), and the new bout arrives
+    under a key of its own: a fresh row that takes picks."""
+    a, b = "Mateusz Rębecki", "Elves Brener"
+    old_key, new_key = fight_key("UFC", "UFC Fight Night", a, b), fight_key("UFC", "UFC Fight Night", a, b, again=2)
+    assert old_key != new_key
+    w.player(1, balance=1000)
+    w.fight(old_key, promotion="UFC", event="UFC Fight Night", a=a, b=b, starts="-40 days", seen="-26 days",
+            winner="void", method=None)
+    # what a sync would make of the old row if the new booking came under the old key
+    w.db.run(f"update public.fights set starts_at = {w.at('+20 days')}, event_date = ({w.at('+20 days')} at time zone 'UTC')::date, "
+             f"odds_a = 1.80, odds_b = 2.10, last_seen_at = {w.at('now')} where fight_key = {lit(old_key)};")
+    assert w.db.rows(f"select starts_at > now() as not_started, result_winner from public.fights where fight_key = {lit(old_key)}") \
+        == [{"not_started": True, "result_winner": "void"}]
+    assert "Betting is closed for this fight" in w.db.error(place(w, 1, old_key))
+    # under its own key it is an ordinary open bout, and the old row is nothing to it
+    w.fight(new_key, promotion="UFC", event="UFC Fight Night", a=a, b=b, starts="+20 days", seen="now")
+    w.db.run(place(w, 1, new_key))
+    assert w.balance(1) == 900
+    assert w.settle() == 0 and result_on(w, new_key) == (None, None, None, None)
+
+
 def test_why_it_must_be_the_same_way_round(w):
     """The other way round, the database would take the two for ONE bout
     listed twice (flipped_twin) and copy "cancelled" from the old row to the

@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+import odds
 import scrape_ufc as su
 import sync_db
 from saved import load_espn
@@ -429,3 +430,117 @@ def test_a_postponed_card_keeps_its_bouts_and_just_changes_its_date(run):
     out = run("2026-12-02T10:00", {"20261219": later}, (moved,))[UFC335]
     assert (out["date"], out["start"]) == ("2026-12-19", "2026-12-19T22:00:00Z")
     assert out == {**first, "date": "2026-12-19", "start": "2026-12-19T22:00:00Z"}
+
+
+# ── a cancelled bout that is booked again after its card has left the file ──
+
+NEXT_FN = "600069999"       # a later card, also called "UFC Fight Night"
+
+
+def later_fight_night(*bout_numbers, rename=()):
+    """ESPN's answer for a Fight Night on 6 February 2027 holding these bouts
+    of the 5 December one. rename: bout numbers whose fighters are given
+    other names and numbers (so the card has a bout that is nobody's rematch)."""
+    b = board("20261205")
+    ev = b["events"][0]
+    ev["id"], ev["date"], ev["name"] = NEXT_FN, "2027-02-07T00:00Z", "UFC Fight Night: Somebody vs. Somebody Else"
+    ev["links"] = [{"href": f"https://www.espn.com/mma/fightcenter/_/id/{NEXT_FN}/league/ufc"}]
+    ev["competitions"] = [c for c in ev["competitions"] if c["id"] in bout_numbers]
+    for c in ev["competitions"]:
+        c["date"] = c["startDate"] = "2027-02-07T00:00Z"
+        if c["id"] in rename:
+            for n, who in enumerate(c["competitors"]):
+                who["id"] = f"99900{n}"
+                who["athlete"] = {**who["athlete"], "displayName": f"Somebody {n}", "fullName": f"Somebody {n}"}
+    return {"20270206": b, "20270207": b}
+
+
+CAL_NEXT_FN = cal_entry("UFC Fight Night: Somebody vs. Somebody Else", NEXT_FN, 2027, 2, 7, 0)
+
+
+def whole_file(tmp_path):
+    return json.loads((tmp_path / "ufc_events.json").read_text(encoding="utf-8"))
+
+
+def test_a_pulled_bout_booked_again_on_a_later_card_of_the_same_name_gets_a_key_of_its_own(run, tmp_path, monkeypatch, capsys):
+    """A bout is pulled from "UFC Fight Night" (5 December) and cancelled:
+    its picks are refunded, and its row in the database says "cancelled" for
+    good. The card leaves the data file 14 days after its date. In January
+    the same two fighters are booked on another card that is also called
+    "UFC Fight Night". The formula would give that bout the old key again —
+    and signed-in players would be told "Betting is closed" on it, because
+    the database still holds the cancelled row under that key.
+
+    The cancelled bout's key is kept on a list in the file when its card
+    leaves, and the new bout gets a key of its own."""
+    ids = [c["id"] for c in board("20261205")["events"][0]["competitions"]]
+    pulled, other = ids[5], ids[0]
+    full, gone = {"20261205": board("20261205")}, {"20261205": board("20261205", without=[pulled])}
+    run("2026-11-25T10:00", full, (CAL_FN,))
+    run("2026-11-26T10:00", gone, (CAL_FN,))
+    out = run("2026-11-27T10:00", gone, (CAL_FN,))[FIGHT_NIGHT]
+    old = bout(out, pulled)
+    assert old["result"] == VOID and "retired_keys" not in whole_file(tmp_path)      # in the file: nothing to remember yet
+    a, b = old["fighter_a"]["name"], old["fighter_b"]["name"]
+    assert old["key"] == sync_db.fight_key("UFC", "UFC Fight Night", a, b)
+
+    # 10 January: the December card has left the file; the new card is in it, without the bout so far
+    capsys.readouterr()
+    out = run("2027-01-10T10:00", later_fight_night(other, rename=[other]), (CAL_NEXT_FN,))
+    assert list(out) == [NEXT_FN]
+    assert whole_file(tmp_path)["retired_keys"] == {old["key"]: "2027-01-10"}
+    assert f"[key retired] UFC Fight Night: the cancelled bout {a} v {b} has left the data file" in capsys.readouterr().out
+
+    # 20 January: the bout is on the new card
+    capsys.readouterr()
+    out = run("2027-01-20T10:00", later_fight_night(other, pulled, rename=[other]), (CAL_NEXT_FN,))
+    again = bout(out[NEXT_FN], pulled)
+    assert (again["fighter_a"]["name"], again["fighter_b"]["name"]) == (a, b) and again["result"] is None
+    assert again["key"] != old["key"]
+    assert again["key"] == sync_db.fight_key("UFC", "UFC Fight Night", a, b, again=2)
+    said = capsys.readouterr().out
+    assert said.count("::notice title=UFC cancelled bout booked again::UFC Fight Night: ") == 1
+    assert f"(key {old['key']}, picks refunded; that card left the data file on 2027-01-10)" in said
+    assert "fight key already in use" not in said and "::warning" not in said
+    assert whole_file(tmp_path)["retired_keys"] == {old["key"]: "2027-01-10"}         # the list stays
+
+    # what the sync job sends for it: an open bout under the new key — nothing under the old one
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "ufc_events.json").write_text((tmp_path / "ufc_events.json").read_text(encoding="utf-8"), encoding="utf-8")
+    odds.main([str(tmp_path / "data" / "ufc_events.json")])
+    assert whole_file(tmp_path / "data")["retired_keys"] == {old["key"]: "2027-01-10"}     # the odds step keeps the list
+    monkeypatch.setattr(sync_db, "ROOT", tmp_path)
+    rows = {r["fight_key"]: r for r in sync_db.rows_from_data("2027-01-20T10:07:00Z")}
+    assert old["key"] not in rows
+    assert "result_winner" not in rows[again["key"]] and rows[again["key"]]["last_seen_at"] == "2027-01-20T10:07:00Z"
+
+    # the next run keeps both: the bout its key, the list its entry
+    out = run("2027-01-21T10:00", later_fight_night(other, pulled, rename=[other]), (CAL_NEXT_FN,))
+    assert bout(out[NEXT_FN], pulled)["key"] == again["key"]
+    assert whole_file(tmp_path)["retired_keys"] == {old["key"]: "2027-01-10"}
+
+
+def test_only_cancelled_bouts_are_remembered_when_a_card_leaves_the_file(run, tmp_path):
+    """The keys of bouts that were fought are not put on the list."""
+    ids = [c["id"] for c in board("20261205")["events"][0]["competitions"]]
+    run("2026-11-25T10:00", {"20261205": board("20261205")}, (CAL_FN,))
+    run("2026-12-07T10:00", FN_DONE, (CAL_FN,))                      # fought, every bout has its result
+    out = run("2027-01-10T10:00", later_fight_night(ids[0], rename=[ids[0]]), (CAL_NEXT_FN,))
+    assert list(out) == [NEXT_FN] and "retired_keys" not in whole_file(tmp_path)
+
+
+def test_a_key_retired_in_the_one_file_is_not_given_to_a_ufc_bout_either(run, tmp_path, capsys):
+    """Both scrapers look at both files' lists, as they do for the keys that
+    are in use."""
+    first = run("2026-12-01T10:00", FULL)[UFC335]
+    f = first["fights"][3]
+    a, b = f["fighter_a"]["name"], f["fighter_b"]["name"]
+    assert f["key"] == sync_db.fight_key("UFC", "UFC 335", a, b)
+    (tmp_path / "ufc_events.json").unlink()
+    (tmp_path / "events.json").write_text(json.dumps({"events": [], "retired_keys": {f["key"]: "2026-11-30"}}), encoding="utf-8")
+    capsys.readouterr()
+    out = run("2026-12-01T10:00", FULL)[UFC335]
+    assert out["fights"][3]["key"] == sync_db.fight_key("UFC", "UFC 335", a, b, again=2)
+    assert [x["key"] for i, x in enumerate(out["fights"]) if i != 3] == [x["key"] for i, x in enumerate(first["fights"]) if i != 3]
+    assert "::notice title=UFC cancelled bout booked again::" in capsys.readouterr().out
+    assert "retired_keys" not in whole_file(tmp_path)

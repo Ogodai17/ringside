@@ -245,6 +245,12 @@ it. Nothing in the database changed for this, and there is no step by hand.
    stand. It appears on the card as a new bout that can be picked again.
 5. A bout that moves to another event is cancelled on the old card in the
    same way and is a new bout on the new one. Picks don't move with it.
+6. A cancelled bout that is booked again much later — weeks on, when its
+   old card is long gone from the site — is a new bout as well and can be
+   picked like any other. For this the data files keep a short list
+   ("retired_keys") of the keys of cancelled bouts whose card has left the
+   file, so that the new bout is never given the old, cancelled key. An
+   entry leaves the list after a year. Nothing to do.
 
 *When the refund comes — the whole timeline*
 
@@ -292,6 +298,10 @@ or ESPN's results for its day.
 - Blue "bout cancelled" / "bouts cancelled" / "card cancelled": the scrapers
   marked something as cancelled; the picks on it are refunded. For the
   record only.
+- Blue "cancelled bout booked again": two fighters whose bout was cancelled
+  on an earlier card are on a new card with the same name (two "UFC Fight
+  Night"s, say). The new bout was given a key of its own, so it takes
+  picks; the old refunds stand. For the record only.
 - Yellow "read not trusted": half or more of a card's bouts were missing at
   once. That is far more often a page that didn't load properly than a real
   change, so nothing was cancelled on that run. The missing bouts show "Off

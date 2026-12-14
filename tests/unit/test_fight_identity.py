@@ -137,6 +137,97 @@ def test_a_new_bout_whose_key_belongs_to_another_fight_gets_a_different_one(caps
     assert len({k1, k2, third["fights"][0]["key"]}) == 3
 
 
+# ── keys of cancelled bouts whose card has left the file ────────────────────
+
+VOID = {"winner": "void", "method": "Cancelled", "round": None}
+FN = "UFC Fight Night"
+
+
+def fight_night(*fights):
+    return {"name": FN, "promotion": "UFC", "date": "2026-12-05", "source_id": "600062700", "fights": list(fights)}
+
+
+def test_a_cancelled_bout_that_leaves_the_file_has_its_key_retired(capsys):
+    from datetime import date
+    saved = [fight_night(bout(ufc("A A", "1"), ufc("B B", "2"), key="fvoid", result=dict(VOID)),
+                         bout(ufc("C C", "3"), ufc("D D", "4"), key="fwon", result={"winner": "a", "method": "Decision"}),
+                         bout(ufc("E E", "5"), ufc("F F", "6"), key="fopen"),
+                         bout(ufc("G G", "7"), ufc("H H", "8"), key="", result=dict(VOID)))]
+    # still in the file: nothing is retired
+    assert fid.retire_keys(saved, saved, {}, date(2026, 12, 19)) == {}
+    # the card has left: the cancelled bout's key goes on the list — not the keys of bouts that were fought or still open
+    assert fid.retire_keys(saved, [], {}, date(2026, 12, 20)) == {"fvoid": "2026-12-20"}
+    assert "[key retired] UFC Fight Night: the cancelled bout A A v B B has left the data file; its key fvoid" in capsys.readouterr().out
+    # what was on the list stays, with the day it was put there
+    assert fid.retire_keys(saved, [], {"fold": "2026-11-01"}, date(2026, 12, 20)) == {"fold": "2026-11-01", "fvoid": "2026-12-20"}
+    capsys.readouterr()
+    assert fid.retire_keys([], [], {"fvoid": "2026-12-20"}, date(2027, 3, 1)) == {"fvoid": "2026-12-20"}
+    assert "[key retired]" not in capsys.readouterr().out          # said once, when it happens
+
+
+def test_a_retired_key_is_dropped_after_a_year_and_when_it_is_in_the_file_again():
+    from datetime import date
+    listed = {"fa": "2026-12-20", "fb": "2026-06-01", "fodd": "some day"}
+    assert fid.retire_keys([], [], listed, date(2027, 12, 20)) == {"fa": "2026-12-20", "fodd": "2027-12-20"}
+    assert fid.retire_keys([], [], listed, date(2027, 12, 21)) == {"fodd": "2027-12-21"}       # 366 days: gone
+    assert fid.RETIRED_DAYS == 365
+    # a key that is in the file is in use anyway; it is not listed twice
+    back = [fight_night(bout(ufc("A A", "1"), ufc("B B", "2"), key="fa", result=dict(VOID)))]
+    assert fid.retire_keys(back, back, {"fa": "2026-12-20"}, date(2027, 1, 1)) == {}
+
+
+@pytest.mark.parametrize("content,want", [
+    ('{"events": [], "retired_keys": {"fa": "2026-12-20", "fb": "2027-01-03"}}', {"fa": "2026-12-20", "fb": "2027-01-03"}),
+    ('{"events": []}', {}),
+    ('{"events": [], "retired_keys": ["fa"]}', {}),
+    ('{"events": [], "retired_keys": "fa"}', {}),
+    ('{"events": [], "retired_keys": {"fa": 7, "": "2026-12-20", "fb": "2026-12-20", "fc": null}}', {"fb": "2026-12-20"}),
+    ('["not", "a", "data", "file"]', {}),
+    ('{"events": [', {}),
+    (None, {}),
+])
+def test_the_list_of_retired_keys_is_read_from_a_data_file_whatever_is_in_it(tmp_path, content, want):
+    path = tmp_path / "ufc_events.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    assert fid.load_retired(path) == want
+
+
+def test_a_new_bout_is_not_given_a_retired_key(capsys):
+    """The same two fighters, the same corners, a card of the same name —
+    weeks after the first bout was cancelled and its card left the file.
+    The formula's first answer is the retired key, so the bout gets the
+    second, and the run says why in a blue note (nothing to do)."""
+    old_key = fid.fight_key("UFC", FN, "Asu Almabayev", "Kyoji Horiguchi")
+    rebooked = fight_night(bout(ufc("Asu Almabayev", "1"), ufc("Kyoji Horiguchi", "2")), bout(ufc("C C", "3"), ufc("D D", "4")))
+    taken = set()
+    assert fid.give_first_keys([rebooked], "UFC", taken, retired={old_key: "2027-01-10"}) == 2
+    new_key = rebooked["fights"][0]["key"]
+    assert new_key == fid.fight_key("UFC", FN, "Asu Almabayev", "Kyoji Horiguchi", again=2) != old_key
+    assert rebooked["fights"][1]["key"] == fid.fight_key("UFC", FN, "C C", "D D")              # nobody else is touched
+    assert taken == {new_key, rebooked["fights"][1]["key"]}
+    said = capsys.readouterr().out
+    assert said.count("::notice title=UFC cancelled bout booked again::UFC Fight Night: \"Asu Almabayev v Kyoji Horiguchi\"") == 1
+    assert f"(key {old_key}, picks refunded; that card left the data file on 2027-01-10)" in said and new_key in said
+    assert "::warning" not in said
+    # without the list the bout would get the old key back — the row the database still holds as cancelled
+    again = fight_night(bout(ufc("Asu Almabayev", "1"), ufc("Kyoji Horiguchi", "2")))
+    fid.give_first_keys([again], "UFC", set())
+    assert again["fights"][0]["key"] == old_key
+
+
+def test_a_key_in_a_file_and_a_retired_key_both_in_the_way_give_the_third_answer_and_the_warning(capsys):
+    """The first answer is retired, the second belongs to a bout that is in
+    a file right now: that one is the case a person should see."""
+    k1 = fid.fight_key("UFC", FN, "Asu Almabayev", "Kyoji Horiguchi")
+    k2 = fid.fight_key("UFC", FN, "Asu Almabayev", "Kyoji Horiguchi", again=2)
+    third = fight_night(bout(ufc("Asu Almabayev", "1"), ufc("Kyoji Horiguchi", "2")))
+    fid.give_first_keys([third], "UFC", {k2}, retired={k1: "2027-01-10"})
+    assert third["fights"][0]["key"] == fid.fight_key("UFC", FN, "Asu Almabayev", "Kyoji Horiguchi", again=3)
+    said = capsys.readouterr().out
+    assert "::warning title=UFC fight key already in use::" in said and "cancelled bout booked again" not in said
+
+
 # ── source ids ──────────────────────────────────────────────────────────────
 
 def test_event_ids():

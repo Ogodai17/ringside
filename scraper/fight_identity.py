@@ -36,6 +36,7 @@ import difflib
 import json
 import re
 import unicodedata
+from datetime import date
 from pathlib import Path
 
 SIDES = ("fighter_a", "fighter_b")
@@ -552,6 +553,69 @@ def keys_in(events) -> set:
     return {f["key"] for ev in events or [] for f in _fights(ev) if f.get("key")}
 
 
+# ── keys that must not be given out again ───────────────────────────────────
+#
+# A cancelled bout keeps its key in the data file for as long as its card is
+# in the file, and no new bout is given a key that is in a file. But a card
+# leaves the file 14 days after its day — and the database never forgets:
+# the row of a cancelled bout stays "cancelled" for good, and a bout with a
+# result takes no picks. If the same two fighters are booked again weeks
+# later on a card with the same name (every UFC Fight Night is called "UFC
+# Fight Night"), the formula would give the new bout the old key again, and
+# signed-in players would be told "Betting is closed" on a bout that is open.
+#
+# So when a cancelled bout leaves a data file, its key is written to a small
+# list in the same file — "retired_keys": {key: the day it left} — and stays
+# there for RETIRED_DAYS. A key on the list counts as in use: the new bout
+# gets the formula's next answer instead ("|2", see give_first_keys) and a
+# fresh, open row in the database.
+
+RETIRED_DAYS = 365      # how long the key of a cancelled bout stays on the list after its card left the file
+
+
+def load_retired(path: Path) -> dict:
+    """The "retired_keys" list of a data file as {key: day}. Empty when there
+    is no file, no list, or something else where the list should be."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    listed = data.get("retired_keys") if isinstance(data, dict) else None
+    if not isinstance(listed, dict):
+        return {}
+    return {key: day for key, day in listed.items() if isinstance(key, str) and key and isinstance(day, str)}
+
+
+def retire_keys(saved_events, kept_events, retired: dict, today: date) -> dict:
+    """The "retired_keys" list to write with a data file.
+
+    saved_events  the file's events as the run found them
+    kept_events   the events the run is about to write
+    retired       the list as the run found it (load_retired)
+
+    Every cancelled bout that was in the file and is not in it any more is
+    put on the list under today's date; entries older than RETIRED_DAYS are
+    dropped (an entry whose date can't be read is dated today, so it ages
+    out too). A key that is in the file again is not on the list."""
+    in_file = keys_in(kept_events)
+    out = {}
+    for key, day in retired.items():
+        try:
+            age = (today - date.fromisoformat(day)).days
+        except ValueError:
+            day, age = today.isoformat(), 0
+        if age <= RETIRED_DAYS and key not in in_file:
+            out[key] = day
+    for ev in saved_events or []:
+        for f in _fights(ev):
+            key = f.get("key")
+            if isinstance(key, str) and key and _is_void(f) and key not in in_file and key not in out:
+                out[key] = today.isoformat()
+                print(f"  [key retired] {ev.get('name') or 'Event'}: the cancelled bout {vs(f)} has left the data file; "
+                      f"its key {key} is not given to another bout for {RETIRED_DAYS} days")
+    return out
+
+
 def find_event(fresh_ev: dict, saved_events: list[dict]) -> dict | None:
     """The saved event a freshly read one is: the same source id. Never by
     name alone — every UFC Fight Night is called "UFC Fight Night". Only when
@@ -625,10 +689,13 @@ def say_moved(promotion: str, fresh_ev: dict, saved_ev: dict) -> None:
           f"same card: its bouts keep their keys and the picks on them. If it is a different card, tell the developer.")
 
 
-def give_first_keys(events: list[dict], default_promo: str, taken: set, file_promo: str | None = None) -> int:
+def give_first_keys(events: list[dict], default_promo: str, taken: set, file_promo: str | None = None,
+                    retired: dict | None = None) -> int:
     """Give every fight that has no key yet its first one, and return how
     many were given. `taken` is every key already in use (in both data files
     as they were saved, plus the ones given here; it is added to).
+    `retired` is the keys of cancelled bouts that have left the files
+    ({key: day}, see retire_keys): they count as in use as well.
 
     The first key is what the formula has always given for the names shown,
     so the database, saved picks and pages still open in a browser agree on
@@ -646,11 +713,19 @@ def give_first_keys(events: list[dict], default_promo: str, taken: set, file_pro
             a, b = _name(f.get("fighter_a")), _name(f.get("fighter_b"))
             if f.get("key") or not (a and b):
                 continue
-            n, key = 1, fight_key(promo, name, a, b)
-            while key in taken:
+            n, key, tried = 1, fight_key(promo, name, a, b), []
+            while key in taken or key in (retired or {}):
+                tried.append(key)
                 n += 1
                 key = fight_key(promo, name, a, b, again=n)
-            if n > 1:
+            if tried and all(k in (retired or {}) and k not in taken for k in tried):
+                # Expected, and nothing to do: the same two fighters were on
+                # an earlier card of this name and that bout was cancelled.
+                print(f"::notice title={promo} cancelled bout booked again::{name}: \"{a} v {b}\" was on an earlier card "
+                      f"of this name and was cancelled there (key {tried[0]}, picks refunded; that card left the data "
+                      f"file on {(retired or {}).get(tried[0])}). This is a new bout: it was given the key {key}, so it "
+                      f"can take picks.")
+            elif n > 1:
                 print(f"::warning title={promo} fight key already in use::{name}: \"{a} v {b}\" is a new bout, but "
                       f"its usual key {fight_key(promo, name, a, b)} belongs to another fight. It was given {key} "
                       f"instead, so the two can't share picks or a result. (If many bouts of one card say this in "

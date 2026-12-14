@@ -1000,6 +1000,10 @@ def main():
     saved = fight_identity.load_saved(out_file, "ONE") or []
     keys_in_use = fight_identity.keys_in(saved) | fight_identity.keys_in(
         fight_identity.load_saved(Path(args.out) / "ufc_events.json", "UFC"))
+    # Keys of cancelled bouts whose card has left a data file. They are not
+    # given to another bout (fight_identity.retire_keys says why).
+    retired = fight_identity.load_retired(out_file)
+    retired_anywhere = {**fight_identity.load_retired(Path(args.out) / "ufc_events.json"), **retired}
 
     # Every event onefc.com lists right now, by the last part of its address.
     listed_now = {fight_identity.one_event_id(e["url"]) for e in event_links}
@@ -1077,7 +1081,7 @@ def main():
 
     # Bouts seen for the first time get their fight key here, once. Every
     # other bout already carries the key it was given when it was first seen.
-    fight_identity.give_first_keys(results, "ONE", keys_in_use)
+    fight_identity.give_first_keys(results, "ONE", keys_in_use, retired=retired_anywhere)
 
     # Safety net: never overwrite good data with an empty scrape.
     # Exit non-zero so the GitHub Actions run shows a red X.
@@ -1097,6 +1101,11 @@ def main():
         "event_count": len(results),
         "events": results,
     }
+    # Cancelled bouts that leave the file with this run: their keys are kept
+    # on a list in the file, so no later bout is given one of them.
+    retired = fight_identity.retire_keys(saved, results, retired, now.date())
+    if retired:
+        output["retired_keys"] = retired
 
     with open(out_file, "w", encoding="utf-8") as f:
         json.dump(output, f, indent=2, ensure_ascii=False)

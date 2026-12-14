@@ -580,3 +580,43 @@ def test_a_postponed_card_keeps_its_bouts_and_just_changes_its_date(run):
     # also when the events page has dropped it meanwhile and only its own page says so
     out = run("2026-12-10T10:00", {FF183: page(FF183), FN50: later}, listed=(FF183,))
     assert out[FN50_NAME] == {**first[FN50_NAME], "date": "2027-01-09"}
+
+
+# ── the key of a cancelled bout, once its card has left the file ────────────
+
+def test_the_key_of_a_cancelled_bout_is_kept_on_a_list_when_its_card_leaves_the_file(run, tmp_path, capsys):
+    """The database keeps the row of a cancelled bout as "cancelled" for
+    good. So that no later bout is ever given the same key (it could not be
+    picked on), the key stays in the data file on a list after the card has
+    gone — only for cancelled bouts, and with the day the card left."""
+    run("2026-12-08T10:00", FULL)
+    run("2026-12-09T10:00", PULLED)
+    out = run("2026-12-10T10:00", PULLED)
+    gone = bout_of(out[FF183_NAME], MERCERA)
+    assert gone["result"] == VOID and "retired_keys" not in saved_file(tmp_path)
+    # 1 January: the card (18 December) is over and still in the file, its 14th day. 2 January: it leaves.
+    assert FF183_NAME in run("2027-01-01T10:00", {FN50: page(FN50)}, listed=(FN50,))
+    assert "retired_keys" not in saved_file(tmp_path)
+    capsys.readouterr()
+    out = run("2027-01-02T10:00", {FN50: page(FN50)}, listed=(FN50,))
+    assert FF183_NAME not in out
+    assert saved_file(tmp_path)["retired_keys"] == {gone["key"]: "2027-01-02"}
+    assert f"[key retired] {FF183_NAME}: the cancelled bout Jeremy Mercera v Karim El Omrani has left the data file" in capsys.readouterr().out
+    # it stays on the list on later runs, and the odds step doesn't lose it
+    run("2027-01-03T10:00", {FN50: page(FN50)}, listed=(FN50,))
+    odds.main([str(tmp_path / "data" / "events.json")])
+    assert saved_file(tmp_path)["retired_keys"] == {gone["key"]: "2027-01-02"}
+
+
+def test_a_key_retired_in_the_ufc_file_is_not_given_to_a_one_bout_either(run, tmp_path, capsys):
+    """Both scrapers look at both files' lists, as they do for the keys that
+    are in use."""
+    a, b = MERCERA
+    usual = sync_db.fight_key("ONE", FF183_NAME, a, b)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "ufc_events.json").write_text(json.dumps({"events": [], "retired_keys": {usual: "2026-11-30"}}), encoding="utf-8")
+    out = run("2026-12-08T10:00", FULL)
+    assert bout_of(out[FF183_NAME], MERCERA)["key"] == sync_db.fight_key("ONE", FF183_NAME, a, b, again=2)
+    assert "::notice title=ONE cancelled bout booked again::" in capsys.readouterr().out
+    assert "retired_keys" not in saved_file(tmp_path)                  # the ONE file's own list is only its own
+    assert json.loads((tmp_path / "data" / "ufc_events.json").read_text(encoding="utf-8"))["retired_keys"] == {usual: "2026-11-30"}

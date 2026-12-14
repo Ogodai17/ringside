@@ -533,6 +533,10 @@ def main():
     saved = fight_identity.load_saved(out_file, "UFC") or []
     keys_in_use = fight_identity.keys_in(saved) | fight_identity.keys_in(
         fight_identity.load_saved(out_dir / "events.json", "ONE"))
+    # Keys of cancelled bouts whose card has left a data file. They are not
+    # given to another bout (fight_identity.retire_keys says why).
+    retired = fight_identity.load_retired(out_file)
+    retired_anywhere = {**fight_identity.load_retired(out_dir / "events.json"), **retired}
     saved_by_id = {fight_identity.event_id(ev): ev for ev in saved if fight_identity.event_id(ev)}
 
     # A fight's key lives in this file, with the fight. A card that left the
@@ -680,7 +684,7 @@ def main():
 
     # Bouts seen for the first time get their fight key here, once. Every
     # other bout already carries the key it was given when it was first seen.
-    fight_identity.give_first_keys(results, "UFC", keys_in_use)
+    fight_identity.give_first_keys(results, "UFC", keys_in_use, retired=retired_anywhere)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     output = {
@@ -690,6 +694,11 @@ def main():
         "event_count": len(results),
         "events": results,
     }
+    # Cancelled bouts that leave the file with this run: their keys are kept
+    # on a list in the file, so no later bout is given one of them.
+    retired = fight_identity.retire_keys(saved, results, retired, now.date())
+    if retired:
+        output["retired_keys"] = retired
     with open(out_file, "w", encoding="utf-8") as f:
         json.dump(output, f, indent=2, ensure_ascii=False)
     print(f"\n✓ Wrote {len(results)} UFC events to {out_file}")
