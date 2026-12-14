@@ -177,3 +177,13 @@ data files the key the database already has for it.
   fighter unchanged, the other one's name and profile link corrected), the
   run shows a yellow note "bout matched on a respelled name" in GitHub
   Actions. Have a look that it really is the same fighter.
+- A yellow note "fight key already in use" means a new bout would have got
+  the key of another fight (the same two fighters meeting again on a card
+  with the same name, such as two "UFC Fight Night"s) and was given a
+  different one. Nothing to do; it is only said so it can be found later.
+
+One thing the keys can't do yet: a key lives in the data file, with its
+fight. A bout that drops out of the file for a run (the feed leaves it out,
+or its whole card can't be found) and then comes back is seen as new. If its
+names or corners had changed in the meantime, it comes back under a new key
+and the picks made before are refunded by the safety net above.
