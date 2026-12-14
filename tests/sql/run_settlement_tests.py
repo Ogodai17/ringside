@@ -841,9 +841,10 @@ def test_an_off_card_bout_the_scrapers_never_cancelled_is_refunded_three_days_in
 
 
 def test_a_whole_card_that_is_off_the_schedule_waits_for_the_scrapers_or_ten_days(w):
-    """Every bout of the card is sent without the stamp. No bout of it is
-    "still arriving", so the 3-day rule never applies: the scrapers cancel
-    the card (3 runs over 48 hours), or the 10-day rule does."""
+    """Every bout of the card is sent without the stamp (also one that was
+    cancelled earlier — see the next test). No bout of it is "still
+    arriving", so the 3-day rule never applies: the scrapers cancel the
+    card (3 runs over 48 hours), or the 10-day rule does."""
     w.player(1, balance=800)
     for key in ("fcard1", "fcard2"):
         w.fight(key, starts="-9 days", seen="-12 days", event="ONE Gone Night")
@@ -853,6 +854,28 @@ def test_a_whole_card_that_is_off_the_schedule_waits_for_the_scrapers_or_ten_day
     w.db.run("update public.fights set starts_at = starts_at - interval '2 days', event_date = event_date - 2 "
              "where event_name = 'ONE Gone Night';")
     assert w.settle() == 2 and [w.state(i) for i in picks] == [refunded(100)] * 2
+
+
+def test_an_earlier_cancelled_bout_does_not_make_a_card_that_is_off_the_schedule_look_alive(w):
+    """One bout of the card was cancelled days ago and has its result; then
+    the whole card went off the schedule, and the scrapers could not tell
+    whether it is off (so they cancelled nothing). The sync job sends no
+    stamp for ANY row of such a card. At the card's start nothing is
+    refunded: the open bout waits for a result, the scrapers' own decision
+    or the 10-day rule — as it does on a card without a cancelled bout."""
+    w.player(1, balance=800)
+    w.fight("fvoid", starts="-1 hour", seen="-4 days", event="ONE Gone Night", winner="void", method="Cancelled")
+    w.fight("fopen", starts="-1 hour", seen="-4 days", event="ONE Gone Night", a="X", b="Y")
+    p = w.pick(1, "fopen", "winner", "a", made="-14 days")
+    # today's sync: both rows sent again, neither stamped
+    sent_by_sync(w, "fvoid", result_winner="void", result_method=None, result_round=None, result_finish=None)
+    sent_by_sync(w, "fopen", odds_a=1.80, odds_b=2.10)
+    assert w.settle() == 0 and w.state(p) == PENDING and w.balance(1) == 800
+    # Why the cancelled bout must go without the stamp too: with it, the card
+    # counts as "still arriving, and this bout isn't on it" — the 3-day rule
+    # refunds the open bout at once. (That is what happened before.)
+    sent_by_sync(w, "fvoid", last_seen_at=w.at("now"))
+    assert w.settle() == 1 and w.state(p) == refunded(100)
 
 
 def test_a_cancelled_bout_listed_again_the_same_way_round_is_a_separate_open_bout(w):

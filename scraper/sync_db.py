@@ -61,7 +61,14 @@ def rows_from_data(seen_at=None):
     its old one stays in the database, which is exactly "not on the card in
     the latest run". So the database turns new picks on it away, and if the
     scrapers never get to cancel it, the database's own safety net refunds
-    it after the card."""
+    it after the card.
+
+    On a card that is off the schedule ("unlisted") NO row is stamped, not
+    even a bout that was cancelled earlier and has its result. One stamped
+    row would tell the database "this card is still arriving", and its
+    3-day rule would then refund the card's open bouts the moment the card
+    starts — although the scrapers had not yet decided the card is off. A
+    row with a result doesn't need the stamp for anything."""
     seen_at = seen_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = []
     for name, default_promo in (("events.json", "ONE"), ("ufc_events.json", "UFC")):
@@ -87,7 +94,7 @@ def rows_from_data(seen_at=None):
                     "rounds": 5 if re.search(r"5 rds|world champ|title", f.get("label") or "", re.I) else 3,
                     "odds_a": round(odds[0], 2), "odds_b": round(odds[1], 2),
                 }
-                if not off_card.is_off(ev, f):
+                if not (off_card.is_off(ev, f) or off_card.is_unlisted(ev)):
                     row["last_seen_at"] = seen_at
                 r = f.get("result")
                 if r and r.get("winner") == "void":
@@ -124,11 +131,13 @@ def call(url, key, path, body, prefer=None):
 
 def push_fights(url, key, rows, send=call):
     """Upsert the rows; returns how many carried a result."""
-    with_result = [r for r in rows if "result_winner" in r]
+    with_result = [r for r in rows if "result_winner" in r and "last_seen_at" in r]
     without = [r for r in rows if "result_winner" not in r and "last_seen_at" in r]
     # Open bouts that are off their card for now: sent without the stamp, so
     # the one already stored stays (see rows_from_data).
     off = [r for r in rows if "result_winner" not in r and "last_seen_at" not in r]
+    # Bouts with a result on a card that is off the schedule: no stamp either.
+    result_off = [r for r in rows if "result_winner" in r and "last_seen_at" not in r]
     upsert = "resolution=merge-duplicates,return=minimal"
 
     def push(batches):
@@ -142,7 +151,7 @@ def push_fights(url, key, rows, send=call):
                 send(url, key, "/rest/v1/fights?on_conflict=fight_key", batch, prefer=upsert)
 
     try:
-        push((without, off, with_result))
+        push((without, off, with_result, result_off))
     except urllib.error.HTTPError as e:
         # A database still on an older supabase/setup.sql has no last_seen_at
         # column and refuses the whole upsert. Results and settlement matter
@@ -158,8 +167,8 @@ def push_fights(url, key, rows, send=call):
               "(its new settle_all() refunds picks left on old bouts, and the remap can't move a refunded pick). "
               "Synced without the column this time.")
         strip = lambda batch: [{k: v for k, v in r.items() if k != "last_seen_at"} for r in batch]
-        push((strip(without) + off, strip(with_result)))
-    return len(with_result)
+        push((strip(without) + off, strip(with_result) + result_off))
+    return len(with_result) + len(result_off)
 
 
 def main():

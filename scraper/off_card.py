@@ -124,7 +124,13 @@ def is_off(event: dict, fight: dict) -> bool:
     no new picks. A bout with a result is never "off" — it is settled."""
     if not isinstance(fight, dict) or fight.get("result"):
         return False
-    return isinstance(fight.get("missing"), dict) or isinstance((event or {}).get("unlisted"), dict)
+    return isinstance(fight.get("missing"), dict) or is_unlisted(event)
+
+
+def is_unlisted(event: dict) -> bool:
+    """Is this whole card off the schedule: kept in the file, but the source
+    doesn't list it at the moment (or it was declared cancelled)?"""
+    return isinstance((event or {}).get("unlisted"), dict)
 
 
 def on_the_card(event: dict) -> list[dict]:

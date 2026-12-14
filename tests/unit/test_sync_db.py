@@ -374,18 +374,36 @@ def test_a_bout_that_is_off_its_card_is_sent_without_the_stamp(rows):
     (scraper/off_card.py). It is still sent — same key, names, odds — but
     with no last_seen_at at all, so the stamp in the database stays as it
     was: place_pick() then sees a bout that was not on the card in the latest
-    run and takes no new picks on it. The same for every open bout of a card
-    the source no longer lists ("unlisted")."""
+    run and takes no new picks on it. The same for every bout of a card the
+    source no longer lists ("unlisted") — see the next test."""
     off = fight("C One", "D One", missing={"since": "2026-12-13T10:00:00Z", "reads": 1})
     doubted = fight("E One", "F One", missing={"since": None, "reads": 0})       # marked on a read that wasn't believed
     out = rows(one=[{**ONE_EVENT, "fights": [fight(), off, doubted]},
                     {"name": "ONE Gone Night", "date": "2026-12-30", "unlisted": {"since": "2026-12-13T10:00:00Z", "reads": 2},
                      "fights": [fight("G One", "H One"), fight("I One", "J One", result=CANCELLED)]}])
     assert [(r["fighter_a"], r.get("last_seen_at")) for r in out] == [
-        ("Tang Kai", SEEN), ("C One", None), ("E One", None), ("G One", None), ("I One", SEEN)]
-    assert all("last_seen_at" not in r for r in out[1:4])       # left out, not sent as null: null would erase the stored stamp
+        ("Tang Kai", SEEN), ("C One", None), ("E One", None), ("G One", None), ("I One", None)]
+    assert all("last_seen_at" not in r for r in out[1:])        # left out, not sent as null: null would erase the stored stamp
     plain = rows(one=[{**ONE_EVENT, "fights": [fight("C One", "D One")]}])[0]
     assert {k: v for k, v in plain.items() if k != "last_seen_at"} == out[1]
+
+
+def test_no_row_of_a_card_that_is_off_the_schedule_is_stamped_not_even_one_with_a_result(rows):
+    """A bout of the card that was cancelled earlier has its result and is
+    sent with it — but without the stamp. One stamped row would tell the
+    database that the card is still arriving, and its 3-day rule would
+    refund the card's open bouts the moment the card starts, although the
+    scrapers have not decided that the card is off
+    (tests/sql/run_settlement_tests.py plays both)."""
+    gone = {"name": "ONE Gone Night", "date": "2026-12-30", "unlisted": {"since": "2026-12-13T10:00:00Z", "reads": 2},
+            "fights": [fight("G One", "H One"), fight("I One", "J One", result=CANCELLED),
+                       fight("K One", "L One", result=FINISHED)]}
+    out = rows(one=[gone, {**ONE_EVENT, "fights": [fight(result=CANCELLED)]}])
+    assert [(r["fighter_a"], r.get("result_winner"), "last_seen_at" in r) for r in out] == [
+        ("G One", None, False), ("I One", "void", False), ("K One", "a", False), ("Tang Kai", "void", True)]
+    # the same card listed again: every row is stamped again
+    del gone["unlisted"]
+    assert all(r["last_seen_at"] == SEEN for r in rows(one=[gone]))
 
 
 def test_a_cancelled_bout_keeps_its_stamp_whatever_marks_it_carries(rows):
@@ -466,6 +484,32 @@ def test_push_fights_sends_bouts_that_are_off_the_card_in_a_batch_of_their_own(r
     assert not [k for k in off[0] if k.startswith("result_")]
     assert [r["result_winner"] for r in results] == ["a"]
     assert all(c["prefer"] == "resolution=merge-duplicates,return=minimal" for c in send.sent)
+
+
+def test_push_fights_sends_results_of_a_card_that_is_off_the_schedule_in_a_batch_of_their_own(rows):
+    """They carry no stamp, the other results do — and the API refuses a
+    batch whose rows don't all have the same columns. They go last, and
+    count as results sent."""
+    mixed = rows(one=[{**ONE_EVENT, "fights": [fight(), fight("A One", "B One", result=FINISHED)]},
+                      {"name": "ONE Gone Night", "date": "2026-12-30", "unlisted": {"since": "2026-12-13T10:00:00Z", "reads": 2},
+                       "fights": [fight("G One", "H One"), fight("I One", "J One", result=CANCELLED)]}])
+    send = Recorder()
+    assert sync_db.push_fights("https://db.example", "secret", mixed, send=send) == 2
+    assert [[r["fighter_a"] for r in c["body"]] for c in send.sent] == [["Tang Kai"], ["G One"], ["A One"], ["I One"]]
+    last = send.sent[3]["body"][0]
+    assert last["result_winner"] == "void" and "last_seen_at" not in last
+    for c in send.sent:
+        assert len({frozenset(r) for r in c["body"]}) == 1      # one set of columns per batch
+
+    # a database from before the column: everything is sent again without it, in two batches
+    def refuse(body):
+        if any("last_seen_at" in r for r in body):
+            raise http_error(400, NO_COLUMN)
+    send = Recorder(refuse)
+    assert sync_db.push_fights("https://db.example", "secret", mixed, send=send) == 2
+    assert [sorted(r["fighter_a"] for r in c["body"]) for c in send.sent[1:]] == [["G One", "Tang Kai"], ["A One", "I One"]]
+    for c in send.sent[1:]:
+        assert len({frozenset(r) for r in c["body"]}) == 1 and "last_seen_at" not in c["body"][0]
 
 
 def test_push_fights_on_a_database_without_the_column_still_sends_the_off_card_bouts(rows, capsys):
