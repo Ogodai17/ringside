@@ -760,8 +760,8 @@ def test_two_different_events_under_one_source_are_both_posted_with_a_warning(ru
 
     code, said = run("2026-12-14", [], extra=["--dry-run"])
     assert said.count("::warning title=Two events look like one") == 2, "the dry run says it once per post as well"
-    assert "Two events look like one to the Discord feed" in (ROOT / "SETUP.md").read_text(encoding="utf-8"), \
-        "SETUP.md explains the warning by the name the run prints"
+    setup = " ".join((ROOT / "SETUP.md").read_text(encoding="utf-8").split())      # the name may run over two lines
+    assert "Two events look like one to the Discord feed" in setup, "SETUP.md explains the warning by the name the run prints"
 
 
 def test_a_renamed_event_is_not_posted_twice(run, discord):

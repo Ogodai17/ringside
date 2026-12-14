@@ -367,7 +367,7 @@ def test_the_run_says_that_discord_posts_repeat_when_their_memory_was_not_saved(
     assert "::warning title=Discord posts may repeat once::" in before_the_error
     assert "once more" in before_the_error and "exit" not in before_the_error
     assert flag.rstrip().endswith("exit 1"), "the run still ends red"
-    setup = (ROOT / "SETUP.md").read_text(encoding="utf-8")
+    setup = " ".join((ROOT / "SETUP.md").read_text(encoding="utf-8").split())      # a name may run over two lines
     assert "Discord posts may repeat once" in setup and "Picks not settled in this run" in setup, \
         "SETUP.md explains both yellow notes by the names the run prints"
 
