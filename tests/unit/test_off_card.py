@@ -244,16 +244,19 @@ def test_one_more_bout_gone_on_the_read_that_believes_the_others_starts_its_own_
     assert [f["key"] for f in said["cancelled"]] == ["fkey2"]
 
 
-def test_a_page_with_none_of_the_saved_card_neither_counts_nor_forgets():
+def test_a_page_with_none_of_the_saved_card_neither_counts_nor_forgets(capsys):
     saved = card(range(1, 5))
     for hours in (0, 24):
         saved, _ = read(saved, [1, 2], hours=hours)
     in_file = lambda ev: {f["key"]: f.get("missing") for f in ev["fights"] if f["key"] in ("fkey1", "fkey2", "fkey3", "fkey4")}
     before = in_file(saved)
     assert before["fkey3"] == doubted("2026-12-08T10:00:00Z", 2)
+    capsys.readouterr()
     saved, said = read(saved, [9], hours=48)                # some other card altogether
     assert not said["believed"] and said["cancelled"] == []
     assert in_file(saved)["fkey3"] == before["fkey3"] and in_file(saved)["fkey1"] == {"since": None, "reads": 0}
+    # all four are what this read is not believed about — also the two that have been missing for two days
+    assert "ONE Test Night: 4 of the 4 bouts we had are not on the page — none of the saved card is there" in capsys.readouterr().out
 
 
 def test_the_warning_for_a_page_with_none_of_the_saved_card_promises_no_cancelling(capsys):
