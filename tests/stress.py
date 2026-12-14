@@ -132,12 +132,40 @@ class Page:
         self.srv.shutdown()
 
 
-def first_open_fight(pg):
-    return pg.js("""() => {
+# JavaScript several checks share. Kept as named text so it can also be run
+# without a browser, on made-up cards (tests/unit/test_stress_off_card.py).
+#
+# The data files hold more than fights that take picks: a bout that is off
+# its card for now (shown, greyed out), a card that is off the schedule (all
+# of its open bouts are), cancelled bouts, and a cancelled bout that is back
+# on the card as a new one — that old one is kept for the refunds but not
+# drawn ("hidden"). See scraper/off_card.py. All of these are correct states
+# of the site, so no check may fail just because one of them is in the data.
+
+# The first fight a visitor can put a pick on, and the event tab it is on
+# (left open). Goes through the tabs in order; null when no fight is open.
+FIRST_OPEN_FIGHT_JS = """() => {
       for (let i=0;i<events.length;i++){ switchEvent(i);
         const b=document.querySelector('.fight-card:not(.fight-completed) .odd-btn:not([disabled])');
         if(b) return {ev:i, id:b.closest('.fight-card').id.replace('fight-','')}; }
-      return null; }""")
+      return null; }"""
+
+# Every event tab against what it should draw: every fight but the hidden
+# ones. Returns one line per tab that drew another number.
+TABS_THAT_DRAW_THE_WRONG_NUMBER_JS = """() => { const out=[]; for(let i=0;i<events.length;i++){ switchEvent(i);
+        const n=document.querySelectorAll('.fight-card').length, want=events[i].fights.filter(f=>!f.hidden).length;
+        if(n!==want) out.push(events[i].name+': '+n+'/'+want);} return out; }"""
+
+# The first event that has two fights a visitor can put a pick on: its tab
+# is opened and the two fight ids returned. null when there is none.
+TWO_OPEN_FIGHTS_JS = """() => { for(let i=0;i<events.length;i++){ if(eventLocked(events[i])) continue;
+        const open=events[i].fights.filter(f=>!f.result&&!f.off&&!f.hidden);
+        if(open.length>=2){ switchEvent(i); return [open[0].id, open[1].id]; } }
+      return null; }"""
+
+
+def first_open_fight(pg):
+    return pg.js(FIRST_OPEN_FIGHT_JS)
 
 
 def place_via_ui(pg, stake_text, side="A"):
@@ -159,8 +187,7 @@ def t_load_and_render(browser):
     n_events = pg.js("events.length")
     check(not pg.errors, "Page loads without JS errors", "; ".join(pg.errors[:3]))
     check(n_events >= 2, "Events loaded", f"{n_events} events")
-    bad = pg.js("""() => { const out=[]; for(let i=0;i<events.length;i++){ switchEvent(i);
-        const n=document.querySelectorAll('.fight-card').length; if(n!==events[i].fights.length) out.push(events[i].name+': '+n+'/'+events[i].fights.length);} return out; }""")
+    bad = pg.js(TABS_THAT_DRAW_THE_WRONG_NUMBER_JS)
     check(not bad, "Every event tab renders all its fights", str(bad))
     names = pg.js("events.map(e=>e.name+' '+e.date+' '+e.status)")
     dates = pg.js("events.filter(e=>e.status!=='completed').map(e=>e.date)")
@@ -546,9 +573,9 @@ def t_share_and_stats(browser):
     p.click(".share-btn"); p.wait_for_timeout(200)
     toast = p.evaluate("document.getElementById('toast').textContent")
     check("first" in toast.lower(), "Share with no picks explains what to do", toast)
-    # Open the first event still taking picks (the default tab can be a locked fight-day card)
-    p.evaluate("(()=>{ const i=events.findIndex(e=>!eventLocked(e)); if(i>=0) switchEvent(i); })()"); p.wait_for_timeout(150)
-    fid = p.evaluate("document.querySelector('.fight-card .odd-btn:not([disabled])').closest('.fight-card').id.replace('fight-','')")
+    # Open the first fight still taking picks (the default tab can be a locked
+    # fight-day card, or a card that is off the schedule and takes none)
+    fid = p.evaluate(FIRST_OPEN_FIGHT_JS)["id"]; p.wait_for_timeout(150)
     p.evaluate(f"selectWinner('{fid}','A')"); p.fill("#stakeInput", "250"); p.evaluate("updatePayout()"); p.click("#placeBetBtn")
     with p.expect_download() as dl:
         p.click(".share-btn")
@@ -860,9 +887,10 @@ def t_accounts(browser):
     p.goto(url + "index.html"); p.wait_for_timeout(700)
     check(p.is_visible("#authBtn") and p.inner_text("#authBtn") == "Sign in", "Sign-in button shows when the database is connected", "")
     # guest makes an open pick
-    # Needs an open event with 2+ fights (a second pick is placed below);
-    # real cards are sometimes announced with just one bout.
-    fid = p.evaluate("""()=>{ for(let i=0;i<events.length;i++){ if(!eventLocked(events[i]) && events[i].fights.length>=2) { switchEvent(i); return events[i].fights[0].id; } } }""")
+    # Needs an open event with 2+ fights that take picks (a second pick is
+    # placed below); real cards are sometimes announced with just one bout,
+    # and a bout that is off its card or cancelled takes none.
+    fid, fid2 = p.evaluate(TWO_OPEN_FIGHTS_JS)
     p.evaluate(f"selectWinner('{fid}','A')"); p.fill("#stakeInput", "200"); p.evaluate("updatePayout()"); p.click("#placeBetBtn"); p.wait_for_timeout(100)
     check(p.evaluate("balance") == 4800 and p.evaluate("bets.length") == 1, "Guest pick works before signing in", "")
     # sign in
@@ -881,7 +909,6 @@ def t_accounts(browser):
     moved = p.evaluate("__fake.picks.filter(x=>x.user==='user-discord').length")
     check(moved == 1 and p.evaluate("balance") == 4800, "Guest's open pick moves to the new account", f"server picks {moved}, balance {p.evaluate('balance')}")
     # server pick via the UI + double-submit guard
-    fid2 = p.evaluate(f"""()=>events[activeEventIdx].fights.find(f=>f.id!=='{fid}').id""")
     p.evaluate(f"selectWinner('{fid2}','B')"); p.fill("#stakeInput", "300"); p.evaluate("updatePayout()")
     p.evaluate("placeBet(); placeBet();"); p.wait_for_timeout(400)
     n = p.evaluate("__fake.picks.filter(x=>x.user==='user-discord').length")
@@ -960,8 +987,10 @@ def t_leagues(browser):
 def t_hot_takes(browser):
     site = with_db(make_site())
     srv, ctx, p, errs, url = _signed_in_page(browser, site, provider=None)
-    idx = p.evaluate("events.findIndex(e=>!eventLocked(e))"); p.evaluate(f"switchEvent({idx})")
-    fid = p.evaluate("events[activeEventIdx].fights[0].id")
+    # A fight that is still open: takes are closed on a bout with a result,
+    # and a cancelled bout can be the first of an event that hasn't started
+    found = p.evaluate(FIRST_OPEN_FIGHT_JS)
+    idx, fid = found["ev"], found["id"]
     p.evaluate(f"toggleTakes('{fid}')")
     check("Sign in" in p.inner_text(f"#tk-{fid}"), "Guests are invited to sign in to post a take", "")
     p.evaluate("signIn('google')"); p.wait_for_timeout(400); p.fill("#usernameInput", "HotTaker"); p.click("#usernameModal .oauth-btn"); p.wait_for_timeout(250)
