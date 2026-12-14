@@ -1,5 +1,5 @@
 {
-  "scraped_at": "2026-12-13T20:16:03Z",
+  "scraped_at": "2026-12-14T01:28:07Z",
   "source": "onefc.com",
   "event_count": 6,
   "events": [
@@ -10,7 +10,7 @@
       "venue": "Lumpinee Stadium, Bangkok",
       "url": "https://www.onefc.com/events/one-friday-fights-183/",
       "status": "upcoming",
-      "fight_count": 4,
+      "fight_count": 5,
       "fights": [
         {
           "id": 1,
@@ -102,7 +102,34 @@
         },
         {
           "id": 4,
-          "label": "Bout 4",
+          "label": "Heavyweight Kickboxing",
+          "discipline": "kb",
+          "fighter_a": {
+            "name": "Jeremy Mercera",
+            "country": "Curaçao",
+            "flag": "🇨🇼",
+            "profile": "https://www.onefc.com/athletes/jeremy-mercera/",
+            "record": "",
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Karim El Omrani",
+            "country": "Morocco",
+            "flag": "🇲🇦",
+            "profile": "https://www.onefc.com/athletes/karim-el-omrani/",
+            "record": "",
+            "country_src": "profile"
+          },
+          "result": null,
+          "p_a": 0.556,
+          "odds": [
+            1.7,
+            2.12
+          ]
+        },
+        {
+          "id": 5,
+          "label": "Bout 5",
           "discipline": "unknown",
           "fighter_a": {
             "name": "Olivia Bahsous",
