@@ -312,6 +312,21 @@ def test_the_run_says_in_plain_words_that_picks_were_not_settled(steps):
     assert "next run" in clash_part and "exit" not in clash_part
 
 
+def test_the_run_says_that_discord_posts_repeat_when_their_memory_was_not_saved(steps):
+    """The posts went out but the feed's note of them did not reach the
+    repository: the next run posts them again. The owner should hear that
+    from the run itself, not find out in the channel."""
+    flag = steps[-1]["run"]
+    before_the_error = flag[:flag.index('echo "::error::Failure')]
+    assert '"${{ steps.savefeed.outcome }}" = "failure"' in before_the_error
+    assert "::warning title=Discord posts may repeat once::" in before_the_error
+    assert "once more" in before_the_error and "exit" not in before_the_error
+    assert flag.rstrip().endswith("exit 1"), "the run still ends red"
+    setup = (ROOT / "SETUP.md").read_text(encoding="utf-8")
+    assert "Discord posts may repeat once" in setup and "Picks not settled in this run" in setup, \
+        "SETUP.md explains both yellow notes by the names the run prints"
+
+
 def test_the_save_script_and_the_workflow_use_the_same_word_for_a_clash(steps):
     import git_save
     by = {s["short"]: s for s in steps}

@@ -1174,6 +1174,28 @@ def test_an_unreadable_memory_file_posts_nothing_and_is_left_alone(run, discord,
     assert discord.tried == [] and run.state_path.read_text() == text
 
 
+def test_a_lost_memory_save_repeats_the_posts_once_and_only_once(run, discord):
+    """The workflow's step "Save the Discord feed's memory" could not push:
+    the next run checks out the file as it was before. The posts go out a
+    second time (SETUP.md and the run's yellow note say so) — to the same
+    webhooks, the same events, and never a third time."""
+    week(run)
+    run("2026-12-12", [HOOK_A, HOOK_B], now="2026-12-12T06:00:00+00:00")
+    before = run.state_path.read_text()
+    run.data(one=[upcoming("ONE Friday Fights 183", "2026-12-18", FF183), finished("ONE Friday Fights 182", "2026-12-11", FF182)],
+             ufc=[upcoming("UFC 336", "2026-12-19", ESPN_B), finished("UFC 335", "2026-12-12", ESPN_A)])
+    discord.got.clear()
+    new = [("cards", ["UFC 336"]), ("results", ["UFC 335"])]
+
+    run("2026-12-13", [HOOK_A, HOOK_B], now="2026-12-13T06:00:00+00:00")
+    assert summary(discord, HOOK_A) == summary(discord, HOOK_B) == new
+    run.state_file(before)                                  # the save of the memory file was lost
+    run("2026-12-13", [HOOK_A, HOOK_B], now="2026-12-13T10:00:00+00:00")
+    assert summary(discord, HOOK_A) == summary(discord, HOOK_B) == new + new
+    run("2026-12-13", [HOOK_A, HOOK_B], now="2026-12-13T18:00:00+00:00")
+    assert len(discord.got) == 8
+
+
 def test_a_missing_memory_file_is_a_first_run_not_an_error(run, discord):
     week(run)
     assert not run.state_path.exists()

@@ -117,7 +117,10 @@ never need to edit this file, but you can read it:
 - To post something again: delete its entry from `sent` (and its line from
   `posted`, if it has one). Keep the file valid — if it can't be read the
   feed posts nothing and the run turns red, rather than posting the whole
-  week again.
+  week again. Edit it only while no run is in progress (GitHub → **Actions**
+  shows a yellow dot next to a run that is still going): the run writes
+  this file too, and if both of you change it at once the run's version is
+  not saved and its Discord posts go out a second time on the next run.
 
 **When a run turns red because of Discord**
 
@@ -203,9 +206,10 @@ normal payouts keep working on the old setup.
 # When the daily run says "Not saved"
 
 Each run saves its work to the repository twice: first the fight data and
-the pages, and at the end the Discord feed's memory. If someone else changed
-`main` while the run was working (a merged pull request, an edit on
-GitHub), the save puts the run's files on top of that change and tries
+the pages (the step "Save data and pages"), and at the end the Discord
+feed's memory (the step "Save the Discord feed's memory"). If someone else
+changed `main` while the run was working (a merged pull request, an edit
+on GitHub), the save puts the run's files on top of that change and tries
 again, up to four times. Two things can still stop it, and the run then
 turns red:
 
@@ -226,5 +230,12 @@ turns red:
   starts from the newest version and does all of it. If you see it on every
   run, something else is writing those files and picks are not being
   settled in the meantime — ask for help.
+
+**If the step that failed was "Save the Discord feed's memory"** (either
+message): the data, the pages and the picks are fine. But this run's
+Discord posts were sent and the feed could not write down that it sent
+them, so the next run posts the same cards and results once more. There
+is nothing to do and no way to take the repeat back; it happens once and
+then stops. A yellow note "Discord posts may repeat once" marks such a run.
 
 The job never force-pushes, so it cannot remove anyone's commits from `main`.
