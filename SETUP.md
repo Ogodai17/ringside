@@ -94,7 +94,8 @@ each account signs in with a hidden address `<username>@users.pickafight.now`
 keeps its username for good.
 
 1. Run the latest `supabase/setup.sql` in the SQL Editor (adds
-   `username_available()` and the username lock).
+   `username_available()` and the username lock). If the database already
+   has picks, read "Updating the database" below first.
 2. **Authentication → Sign In / Providers:** turn **Confirm email** off;
    in the **Email** provider set **Minimum password length** to 8.
 3. **Cloudflare → Turnstile → Add widget**, hostname `pickafight.now`,
@@ -102,3 +103,49 @@ keeps its username for good.
    `turnstile_site_key` (public). Paste the **Secret key** into Supabase
    **Authentication → Attack Protection → Captcha** (provider: Turnstile).
 4. Add `password` to `sign_in_providers` (e.g. `"google,discord,password"`).
+
+---
+
+# Updating the database (when `supabase/setup.sql` has changed)
+
+`supabase/setup.sql` is safe to paste again at any time — with one exception,
+the first time you paste the version that has the **settlement safety net**
+(the one whose first lines carry an "UPGRADING" box).
+
+From that version on, `settle_all()` refunds every pick that is still pending
+10 days after its fight, so no stake can stay locked forever. A refund can't
+be taken back. Some of the picks waiting today are on bouts the scraper only
+renamed, or listed the other way round, and those are meant to be settled on
+the real result instead. So, once, **in this order**, each in Supabase →
+**SQL Editor → New query → Run**:
+
+1. [`supabase/oneoff/2026-12-01-count-stranded-picks.sql`](supabase/oneoff/2026-12-01-count-stranded-picks.sql)
+   — only looks: which fights have picks waiting, and how much.
+2. [`supabase/oneoff/2026-12-02-remap-renamed-bouts.sql`](supabase/oneoff/2026-12-02-remap-renamed-bouts.sql)
+   — moves the picks from the renamed bouts onto the fight that got the result.
+3. [`supabase/setup.sql`](supabase/setup.sql), then a new query with the one
+   line `select settle_all();`
+
+Don't paste `setup.sql` first. The sync job calls `settle_all()` at least once
+a day and on every push to `main`, so there may be only minutes before the
+old picks are refunded. If it happened anyway, run step 2 straight away.
+
+Until step 3 is done, every sync shows a yellow "Database setup is out of
+date" note in GitHub Actions. That is only a reminder: fights, results and
+normal payouts keep working on the old setup.
+
+**What the safety net does from then on**
+
+- A bout that is dropped from a card, or never gets a result: its picks are
+  refunded — once the card has started and the bout has been missing from it
+  for 3 days, and in any case 10 days after the start.
+- A bout the feed lists again with the two fighters swapped: its picks are
+  settled on the real result, automatically.
+- A bout whose fighter is **respelled** by onefc.com after picks were made:
+  the database can't tell that from a dropped bout, so those picks are
+  refunded when the card starts rather than settled. To settle them on the
+  result instead, a remap like step 2 has to run before the card starts
+  (`python tests/history_replay.py` lists such bouts; it needs the
+  repository's full history, `git fetch --unshallow`).
+- A bout that has left its card takes no new picks ("This bout is no longer
+  on the card").

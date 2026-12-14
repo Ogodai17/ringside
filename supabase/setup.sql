@@ -1,6 +1,18 @@
 -- Pick A Fight — database setup (Supabase)
 -- Paste this whole file into Supabase → SQL Editor → Run. Safe to run again.
 --
+-- ┌─ UPGRADING a database that already has picks? READ THIS FIRST ──────────┐
+-- │ From this version on, settle_all() refunds every pick that is still     │
+-- │ pending 10 days after its fight, and a refund can't be taken back.      │
+-- │ Picks stuck on bouts the scraper renamed are meant to be settled on the │
+-- │ real result instead. So the first time, BEFORE pasting this file:       │
+-- │   1. run supabase/oneoff/2026-12-01-count-stranded-picks.sql   (look)   │
+-- │   2. run supabase/oneoff/2026-12-02-remap-renamed-bouts.sql    (repair) │
+-- │   3. paste this file, then run:   select settle_all();                  │
+-- │ Pasted this file first? Run step 2 right now. The sync job calls        │
+-- │ settle_all() at least once a day, and on every push to main.            │
+-- └─────────────────────────────────────────────────────────────────────────┘
+--
 -- What lives here
 --   profiles    public usernames (one per account)
 --   accounts    each player's Chang balance + daily top-up

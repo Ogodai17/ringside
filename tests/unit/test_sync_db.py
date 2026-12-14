@@ -371,7 +371,15 @@ def test_push_fights_still_syncs_a_database_without_the_column(mixed_rows, capsy
     assert resent_open == [strip(r) for r in mixed_rows if "result_winner" not in r]
     assert resent_results == [strip(r) for r in mixed_rows if "result_winner" in r]
     assert all("last_seen_at" in r for r in mixed_rows)         # the caller's rows are not altered
-    assert "::warning title=Database setup is out of date::" in capsys.readouterr().out
+    warning = capsys.readouterr().out
+    assert "::warning title=Database setup is out of date::" in warning
+    # This note is what sends the owner to the SQL editor, so it has to give
+    # the order: the one-off repair first, setup.sql after. The other way
+    # round, the new settle_all() refunds picks the repair was meant to move.
+    assert (warning.index("FIRST") < warning.index("supabase/oneoff/2026-12-01-count-stranded-picks.sql")
+            < warning.index("supabase/oneoff/2026-12-02-remap-renamed-bouts.sql")
+            < warning.index("THEN") < warning.index("supabase/setup.sql"))
+    assert warning.count("\n") == 1                             # one line, or GitHub cuts the annotation short
 
 
 @pytest.mark.parametrize("error", [

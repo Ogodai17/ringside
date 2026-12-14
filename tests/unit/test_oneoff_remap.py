@@ -165,3 +165,31 @@ def test_flipped_matches_the_order_of_the_names_in_the_history():
     assert checked == 4     # Panpayak/Lamnamoonlek TDed99, Pavlovich/Pereira, Diaz/Alatengheili, Almabayev/Horiguchi
 
 
+# ── the order of the upgrade, where the owner will read it ──────────────────
+# The remap only moves picks that are still pending, and the new settle_all()
+# refunds every pick more than 10 days past its fight. Pasting setup.sql
+# first turns "settled on the real result" into a refund for good.
+
+ONEOFFS = ("supabase/oneoff/2026-12-01-count-stranded-picks.sql", "supabase/oneoff/2026-12-02-remap-renamed-bouts.sql")
+
+
+def test_setup_sql_opens_with_the_upgrade_order():
+    text = SETUP_SQL.read_text(encoding="utf-8")
+    top = text[:text.index("create table")]
+    assert all(line.lstrip().startswith("--") for line in top.splitlines() if line.strip())   # all of it is comment
+    assert "UPGRADING" in top and "BEFORE pasting this file" in top
+    assert top.index(ONEOFFS[0]) < top.index(ONEOFFS[1]) < top.index("select settle_all();")
+    assert "every push to main" in top
+
+
+def test_setup_md_has_the_upgrade_order():
+    text = (ROOT / "SETUP.md").read_text(encoding="utf-8")
+    section = text[text.index("# Updating the database"):]
+    assert section.index(ONEOFFS[0]) < section.index(ONEOFFS[1]) < section.index("select settle_all();")
+    assert "Don't paste `setup.sql` first" in section
+
+
+def test_the_remap_says_to_run_before_the_new_setup_and_that_syncs_are_frequent():
+    top = SQL.read_text(encoding="utf-8").split("begin;")[0]
+    assert "BEFORE you paste the new supabase/setup.sql" in top
+    assert "every push to main" in top and "daily sync" not in top

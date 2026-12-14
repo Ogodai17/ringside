@@ -153,8 +153,14 @@ def push_fights(url, key, rows, send=call):
         # more than the stamp, so send the rows again without it.
         if e.code != 400 or "last_seen_at" not in e.read().decode("utf-8", "replace"):
             raise
-        print("::warning title=Database setup is out of date::The fights table has no last_seen_at column — "
-              "paste the current supabase/setup.sql into the Supabase SQL editor. Synced without it this time.")
+        # The order in this message matters: the new settle_all() refunds every
+        # pick more than 10 days past its fight, and the one-off repair can only
+        # move picks that are still pending.
+        print("::warning title=Database setup is out of date::The fights table has no last_seen_at column. "
+              "In the Supabase SQL editor, in this order: FIRST run supabase/oneoff/2026-12-01-count-stranded-picks.sql "
+              "and supabase/oneoff/2026-12-02-remap-renamed-bouts.sql, THEN paste the current supabase/setup.sql "
+              "(its new settle_all() refunds picks left on old bouts, and the remap can't move a refunded pick). "
+              "Synced without the column this time.")
         strip = lambda batch: [{k: v for k, v in r.items() if k != "last_seen_at"} for r in batch]
         push((strip(without), strip(with_result)))
     return len(with_result)

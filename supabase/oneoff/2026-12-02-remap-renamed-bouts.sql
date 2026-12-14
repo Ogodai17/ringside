@@ -3,11 +3,13 @@
 -- Paste this whole file into Supabase → SQL Editor → Run.
 --
 -- ┌─ RUN THIS BEFORE the new settle_all() runs for the first time ──────────┐
--- │ i.e. before you paste the new supabase/setup.sql, or at the latest      │
--- │ before the next daily sync after you pasted it. The new settle_all()    │
--- │ refunds every pick that has waited 10 days past its fight. Once a pick  │
--- │ is refunded this file leaves it alone (the "already_settled" column     │
--- │ shows how many), and its player keeps the refund instead of the result. │
+-- │ i.e. BEFORE you paste the new supabase/setup.sql. If you already did,   │
+-- │ run this right now: the next sync calls settle_all(), and syncs run at  │
+-- │ least once a day and on every push to main, so "later today" can be     │
+-- │ too late. The new settle_all() refunds every pick that has waited 10    │
+-- │ days past its fight. Once a pick is refunded this file leaves it alone  │
+-- │ (the "already_settled" column shows how many), and its player keeps the │
+-- │ refund instead of the result.                                           │
 -- └─────────────────────────────────────────────────────────────────────────┘
 -- It works with the old and the new setup.sql alike.
 --
