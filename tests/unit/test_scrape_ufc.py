@@ -1281,3 +1281,142 @@ def test_a_key_already_used_in_the_one_file_is_not_given_to_a_ufc_bout(tmp_path,
     ufc_now("2026-12-14T10:00:00+00:00")
     f = by_names(run_main(tmp_path, monkeypatch)["events"][0])[("Charles Oliveira", "Diego Lopes")]
     assert f["key"] == sync_db.fight_key("UFC", "UFC 335", "Charles Oliveira", "Diego Lopes", again=2) != taken
+
+
+# ── a card we have stays in the file until it is over ───────────────────────
+# A fight's key is saved with the fight, in the data file. A card that left
+# the file for one run came back as a new card: any bout whose names or
+# corners had changed since it was first seen came back under another key.
+# It really happened: UFC 335 was the fourth upcoming card until a Fight
+# Night was announced ahead of it on 2026-11-08, and was out of the file for
+# one run.
+
+def cal_entry(label, event_id, *when):
+    return {"label": label, "id": event_id, "start": datetime(*when, tzinfo=timezone.utc)}
+
+
+UFC_335 = cal_entry("UFC 335: Oliveira vs. Lopes", "600061401", 2026, 12, 13, 1)
+FIGHT_NIGHT = cal_entry("UFC Fight Night: Adesanya vs Kopylov", "600062700", 2026, 12, 5, 15)
+THREE_BEFORE_IT = [cal_entry(f"UFC Fight Night: card {n}", f"70000{n}", 2026, 12, 7 + n, 23) for n in (1, 2, 3)]
+JUST_ANNOUNCED = cal_entry("UFC Fight Night: just announced", "700009", 2026, 12, 7, 0)
+
+
+def ufc335_changed():
+    """UFC 335 as ESPN might list it some days later: Pereira's bout with the
+    corners the other way round, and Lopes with an accent."""
+    return rename(swap_corners(scheduled_ufc335(), PEREIRA_BOUT), "4881999", "Diego Lópes")
+
+
+def keys_by_who(ev):
+    """{the two ESPN athlete numbers: (key, who is "A")} — however the names are spelled."""
+    return {frozenset((f["fighter_a"]["source_id"], f["fighter_b"]["source_id"])): (f["key"], f["fighter_a"]["source_id"])
+            for f in ev["fights"]}
+
+
+def test_a_saved_card_is_still_read_when_newer_cards_push_it_out_of_the_first_four(tmp_path, monkeypatch, feed, ufc_now):
+    monkeypatch.setattr(su, "get_calendar", lambda: THREE_BEFORE_IT + [UFC_335])
+    feed({"20261212": scheduled_ufc335()})
+    ufc_now("2026-12-01T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"]
+    assert [e["source_id"] for e in first] == ["600061401"]
+
+    # a fifth card is announced ahead of it — and ESPN changes two bouts meanwhile
+    monkeypatch.setattr(su, "get_calendar", lambda: [JUST_ANNOUNCED] + THREE_BEFORE_IT + [UFC_335])
+    asked = feed({"20261212": ufc335_changed()})
+    ufc_now("2026-12-02T10:00:00+00:00")
+    second = run_main(tmp_path, monkeypatch)["events"]
+    assert "20261212" in asked
+    assert [e["source_id"] for e in second] == ["600061401"]             # still in the file...
+    assert keys_by_who(second[0]) == keys_by_who(first[0])              # ...every bout under its key, the same way round
+    assert ("Charles Oliveira", "Diego Lópes") in by_names(second[0])   # ...and read afresh, not just kept
+
+
+def test_a_card_we_do_not_have_yet_is_only_taken_from_the_first_four(tmp_path, monkeypatch, feed, ufc_now):
+    """The window for NEW cards is unchanged: a fifth card nobody has saved is not fetched."""
+    monkeypatch.setattr(su, "get_calendar", lambda: [JUST_ANNOUNCED] + THREE_BEFORE_IT + [UFC_335])
+    asked = feed({"20261212": scheduled_ufc335()})
+    ufc_now("2026-12-02T10:00:00+00:00")
+    with pytest.raises(SystemExit):
+        run_main(tmp_path, monkeypatch)
+    assert "20261212" not in asked and "20261213" not in asked
+
+
+def test_a_card_espn_gives_no_answer_for_stays_as_saved_and_keeps_its_keys(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """One run in which the scoreboard for one day doesn't answer used to take
+    that card out of the file; it came back the next run as a new card."""
+    monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT, UFC_335])
+    feed({"20261212": scheduled_ufc335(), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"]
+    assert [e["source_id"] for e in first] == ["600061401", "600062700"]
+    capsys.readouterr()
+
+    feed({"20261205": load_espn("20261205")})                    # nothing for the 12th this once
+    ufc_now("2026-12-08T10:00:00+00:00")
+    second = run_main(tmp_path, monkeypatch)["events"]
+    assert second == first                                        # UFC 335 exactly as it was saved, in its place
+    said = capsys.readouterr().out
+    assert said.count("::warning title=UFC card not updated::UFC 335 (2026-12-12)") == 1
+
+    feed({"20261212": ufc335_changed(), "20261205": load_espn("20261205")})     # back, and changed in the meantime
+    ufc_now("2026-12-09T10:00:00+00:00")
+    third = run_main(tmp_path, monkeypatch)["events"]
+    assert keys_by_who(third[0]) == keys_by_who(first[0])
+    assert by_names(third[0])[("Alex Pereira", "Sergei Pavlovich")]["key"] == "fklpqh2"
+    assert by_names(third[0])[("Charles Oliveira", "Diego Lópes")]["key"] == "f20dw5b"
+    assert "::warning" not in capsys.readouterr().out
+
+
+def test_a_saved_card_stays_when_espn_lists_it_without_any_bouts(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT, UFC_335])
+    feed({"20261212": scheduled_ufc335(), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"]
+    emptied = scheduled_ufc335()
+    emptied["events"][0]["competitions"] = []
+    feed({"20261212": emptied, "20261205": load_espn("20261205")})
+    assert run_main(tmp_path, monkeypatch)["events"] == first
+    assert "::warning title=UFC card not updated::UFC 335" in capsys.readouterr().out
+
+
+def test_a_finished_card_keeps_its_results_through_a_run_without_an_answer(tmp_path, monkeypatch, feed, ufc_now):
+    """The same on fight night: the results that are in stay in."""
+    monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT, UFC_335])
+    feed({"20261212": load_espn("20261212"), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-14T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"]
+    assert sum(1 for f in first[0]["fights"] if f["result"]) == 13
+    feed({"20261205": load_espn("20261205")})
+    assert run_main(tmp_path, monkeypatch)["events"] == first
+
+
+def test_a_run_in_which_espn_gives_no_card_at_all_still_ends_red_and_leaves_the_file(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """Kept cards don't count as scraped: with nothing read, the run fails
+    (so the owner is told) and the file is not rewritten."""
+    monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT, UFC_335])
+    feed({"20261212": scheduled_ufc335(), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    run_main(tmp_path, monkeypatch)
+    before = (tmp_path / "ufc_events.json").read_text(encoding="utf-8")
+    feed({})
+    with pytest.raises(SystemExit) as stop:
+        run_main(tmp_path, monkeypatch)
+    assert stop.value.code == 1
+    assert (tmp_path / "ufc_events.json").read_text(encoding="utf-8") == before
+
+
+def test_a_card_espn_no_longer_lists_at_all_is_taken_off_and_the_run_says_so(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """Unchanged: a card that is gone from ESPN's calendar (called off) goes
+    from the site. New: a yellow note, once, because the picks on it wait for
+    the refund and the card would come back as a new one."""
+    monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT, UFC_335])
+    feed({"20261212": scheduled_ufc335(), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    run_main(tmp_path, monkeypatch)
+    capsys.readouterr()
+    monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT])
+    out = run_main(tmp_path, monkeypatch)["events"]
+    assert [e["source_id"] for e in out] == ["600062700"]
+    assert capsys.readouterr().out.count("::warning title=UFC card no longer listed::UFC 335 (2026-12-12)") == 1
+    run_main(tmp_path, monkeypatch)
+    assert "::warning" not in capsys.readouterr().out             # said once, not on every run after

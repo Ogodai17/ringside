@@ -488,7 +488,8 @@ def main():
 
     now = datetime.now(timezone.utc)
     # An event counts as "upcoming" until ~12h after its listed start
-    upcoming = [c for c in cal if (c["start"] - now).total_seconds() > -12 * 3600][: args.max_upcoming]
+    still_to_come = [c for c in cal if (c["start"] - now).total_seconds() > -12 * 3600]
+    upcoming = still_to_come[: args.max_upcoming]
     completed = [c for c in cal if (c["start"] - now).total_seconds() <= -12 * 3600][-args.max_completed:][::-1]
 
     # The cards as the previous run saved them. Every card read below is
@@ -502,47 +503,85 @@ def main():
     saved = fight_identity.load_saved(out_file, "UFC") or []
     keys_in_use = fight_identity.keys_in(saved) | fight_identity.keys_in(
         fight_identity.load_saved(out_dir / "events.json", "ONE"))
+    saved_by_id = {fight_identity.event_id(ev): ev for ev in saved if fight_identity.event_id(ev)}
+
+    # A fight's key lives in this file, with the fight. A card that left the
+    # file for a run would come back as a new card, and any bout whose names
+    # or corners had changed since it was first seen would come back under
+    # another key, leaving its picks behind. So a card we have stays in the
+    # file until it is over:
+    #   * a card still to come is read on every run, also when newly
+    #     announced cards have pushed it out of the first --max-upcoming
+    #     (this is what took UFC 335 out of the file for a run in November);
+    #   * a card ESPN gives no answer for in this run stays as it was saved
+    #     (see below).
+    # Cards we don't have yet are still only taken from the first few.
+    pushed_out = [c for c in still_to_come[args.max_upcoming:] if c["id"] in saved_by_id]
 
     # Every event ESPN's calendar lists right now, by ESPN's event number.
     listed_now = {c["id"] for c in cal if c["id"]}
     moved = []      # saved cards found again under a new event number in this run
 
     results = []
-    for entry in upcoming + completed:
+    read = 0        # cards actually read from ESPN in this run
+    for entry in upcoming + pushed_out + completed:
         print(f"\n  {entry['label']} ({entry['start'].date()})")
         ev = fetch_event(entry)
-        if not ev:
-            print("  -> not found on scoreboard, skipping")
-            continue
-        parsed = parse_event(ev)
-        if parsed:
-            old = fight_identity.find_event(parsed, saved)
-            if not old:
-                # Not found by ESPN's event number. Before taking it for a
-                # new card: is it a saved card that ESPN has given a new number?
-                old = fight_identity.find_moved_event(
-                    parsed, saved, listed_now | {fight_identity.event_id(m) for m in moved}, ids_follow_spelling=False)
-                if old:
-                    moved.append(old)
-                    fight_identity.say_moved("UFC", parsed, old)
+        parsed = parse_event(ev) if ev else None
+        if not parsed:
+            print("  -> no bouts listed yet, skipping" if ev else "  -> not found on scoreboard, skipping")
+            old = saved_by_id.get(entry["id"])
             if old:
-                # ids_follow_spelling=False: ESPN's athlete numbers never
-                # change, so two different numbers are two different people.
-                report = fight_identity.merge_card(parsed, old, ids_follow_spelling=False)
-                fight_identity.say_what_changed(report, "UFC", parsed["name"])
-                # Saved, but not in the feed this run. They are left off the
-                # card (as before); listed here so the log shows it.
-                for f in report["unseen"]:
-                    print(f"  [no longer in the feed] {fight_identity.vs(f)} (key {f.get('key')})")
-            done = sum(1 for f in parsed["fights"] if f["result"])
-            print(f"  -> {parsed['fight_count']} fights, {parsed['status']}, {done} results")
-            results.append(parsed)
-        else:
-            print("  -> no bouts listed yet, skipping")
+                # We have this card and ESPN didn't give it to us this once.
+                # Keep it exactly as saved; the next run reads it again.
+                print("  [not read, keeping saved card]")
+                print(f"::warning title=UFC card not updated::{old.get('name')} ({old.get('date')}): ESPN gave "
+                      f"{'no bouts' if ev else 'no answer'} for this card in this run — the card saved earlier is "
+                      f"shown unchanged.")
+                results.append(old)
+            continue
+        read += 1
+        old = fight_identity.find_event(parsed, saved)
+        if not old:
+            # Not found by ESPN's event number. Before taking it for a
+            # new card: is it a saved card that ESPN has given a new number?
+            old = fight_identity.find_moved_event(
+                parsed, saved, listed_now | {fight_identity.event_id(m) for m in moved}, ids_follow_spelling=False)
+            if old:
+                moved.append(old)
+                fight_identity.say_moved("UFC", parsed, old)
+        if old:
+            # ids_follow_spelling=False: ESPN's athlete numbers never
+            # change, so two different numbers are two different people.
+            report = fight_identity.merge_card(parsed, old, ids_follow_spelling=False)
+            fight_identity.say_what_changed(report, "UFC", parsed["name"])
+            # Saved, but not in the feed this run. They are left off the
+            # card (as before); listed here so the log shows it.
+            for f in report["unseen"]:
+                print(f"  [no longer in the feed] {fight_identity.vs(f)} (key {f.get('key')})")
+        done = sum(1 for f in parsed["fights"] if f["result"])
+        print(f"  -> {parsed['fight_count']} fights, {parsed['status']}, {done} results")
+        results.append(parsed)
 
-    if not results:
+    # Kept cards don't count: when ESPN gave us nothing at all, the run must
+    # still end red, and the file stays untouched.
+    if not read:
         print("\n[!] Scraped 0 UFC events — keeping previous data/ufc_events.json.", file=sys.stderr)
         sys.exit(1)
+
+    # A saved card that hasn't started and that ESPN's calendar no longer
+    # lists at all is taken off, as it always was. Said out loud, because if
+    # ESPN lists it again later it will be read as a new card.
+    accounted_for = listed_now | {fight_identity.event_id(m) for m in moved}
+    for old in saved:
+        try:
+            to_come = (parse_iso(old.get("start") or "") - now).total_seconds() > -12 * 3600
+        except (AttributeError, TypeError, ValueError):
+            continue        # saved without a readable start time: nothing to say
+        if to_come and fight_identity.event_id(old) not in accounted_for:
+            print(f"::warning title=UFC card no longer listed::{old.get('name')} ({old.get('date')}) is not on ESPN's "
+                  f"calendar any more and was taken off the site. Picks on it are refunded 10 days after its date. "
+                  f"If ESPN lists it again, it comes back as a new card.")
 
     # Bouts seen for the first time get their fight key here, once. Every
     # other bout already carries the key it was given when it was first seen.

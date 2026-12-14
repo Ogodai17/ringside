@@ -194,8 +194,30 @@ data files the key the database already has for it.
   settle them on the results instead, a remap like step 2 has to run before
   the card starts. Pass the run's log on to whoever looks after the code.
 
-One thing the keys can't do yet: a key lives in the data file, with its
-fight. A bout that drops out of the file for a run (the feed leaves it out,
-or its whole card can't be found) and then comes back is seen as new. If its
-names or corners had changed in the meantime, it comes back under a new key
-and the picks made before are refunded by the safety net above.
+**A card stays in the data file until it is over**
+
+A key lives in the data file, with its fight. A card that dropped out of
+the file for a run used to come back as a new card, and any bout whose
+names or corners had changed in the meantime came back under a new key.
+(It happened once: UFC 335 was out of the file for one run in November,
+when a newly announced card pushed it out of the first four.) Now:
+
+- A card that hasn't started is read on every run for as long as onefc.com
+  or ESPN lists it, also when newer cards are listed ahead of it. New cards
+  are still only taken from the first four.
+- When a card's page or feed can't be read in a run, the card stays exactly
+  as it was saved, and the run shows a yellow note "card not updated". One
+  such note now and then is harmless. The same card every day means the
+  reader needs a look.
+- A card that hasn't started and that the source no longer lists at all
+  (called off, or moved) is taken off the site, as before, and the run shows
+  a yellow note "card no longer listed", once. Picks on it are refunded 10
+  days after its date. If it is listed again later it comes back as a new
+  card — usually with the same keys, but not if a name or the corners
+  changed while it was away.
+
+One thing the keys still can't do: a single bout that drops off its card
+for a run (the page or feed leaves it out) and then comes back is seen as
+new. If its names or corners had changed since it was first seen, it comes
+back under a new key and the picks made before are refunded by the safety
+net above.

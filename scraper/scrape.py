@@ -817,8 +817,17 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
                   f"readable card this run — the card saved earlier is shown unchanged.")
             kept.append(old)
             continue
-        if age is None or age < 0 or age > KEEP_FINISHED_DAYS:
-            continue  # still upcoming but unlisted (postponed?) or too old
+        if age is None or age < 0:
+            # Not started, and onefc.com doesn't list it any more (called
+            # off? postponed?): taken off, as it always was. Said out loud,
+            # because if it is listed again later it will be read as a new
+            # card. (Printed once: after this run it isn't in the file.)
+            print(f"::warning title=ONE card no longer listed::{old.get('name')} ({ev_date or 'no date'}) is not on "
+                  f"onefc.com's events page any more and was taken off the site. Picks on it are refunded 10 days "
+                  f"after its date. If onefc.com lists it again, it comes back as a new card.")
+            continue
+        if age > KEEP_FINISHED_DAYS:
+            continue  # too old
         if age > RECHECK_DAYS:
             kept.append(old)  # results are settled by now; keep as saved
             continue
@@ -859,6 +868,15 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
     return kept
 
 
+def _has_started(ev: dict, today: date) -> bool:
+    """Is this saved event's day here (or past)? An event saved without a
+    readable date counts as not started, as in recheck_recent_events()."""
+    try:
+        return date.fromisoformat(ev.get("date") or "") <= today
+    except (TypeError, ValueError):
+        return False
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser()
@@ -892,9 +910,20 @@ def main():
     listed_now = {fight_identity.one_event_id(e["url"]) for e in event_links}
     moved = []      # saved cards found again under a new address in this run
 
+    # A fight's key lives in the data file, with the fight. A card that left
+    # the file for a run would come back as a new card, and any bout whose
+    # names or corners had changed since it was first seen would come back
+    # under another key, leaving its picks behind. So a card we have that
+    # hasn't started is read on every run for as long as onefc.com lists it —
+    # also when newly announced events have pushed it further down the list
+    # than --max. Cards we don't have yet are still only taken from the top.
+    to_come = {fight_identity.event_id(ev) for ev in saved if not _has_started(ev, date.today())}
+    to_read = event_links[:args.max] + [e for e in event_links[args.max:]
+                                        if fight_identity.one_event_id(e["url"]) in to_come]
+
     results = []
     unread = set()  # listed, but the page didn't load or gave no readable card
-    for ev in event_links[:args.max]:
+    for ev in to_read:
         print(f"\n  [{ev['slug']}]")
         soup = fetch(ev["url"])
         if not soup:

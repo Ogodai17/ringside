@@ -743,3 +743,69 @@ def test_a_card_at_a_new_address_that_cannot_be_matched_is_new_and_the_log_says_
     assert "card found under a new address" not in said
     assert said.count("::warning title=ONE fight key already in use::") == 9
     assert "SETUP.md" in said
+
+
+# ── a card we have stays in the file for as long as onefc.com lists it ──────
+# A fight's key is saved with the fight, in the data file. A card that left
+# the file for one run came back as a new card: any bout whose names or
+# corners had changed since it was first seen came back under another key.
+
+def test_a_saved_card_is_still_read_when_it_is_listed_further_down_than_max(tmp_path, monkeypatch, pages, one_today, capsys):
+    """--max says how many events are taken from the top of the list. A card
+    we already have must not fall out of the file because newly announced
+    events have pushed it below that line."""
+    saved50 = fn50_saved_a_little_differently()
+    by_url = {scrape.EVENTS_URL: LISTING}                       # FF183 first, FN50 second
+    for slug in truth.BOUTS:
+        by_url[ONE_URL.format(slug=slug)] = load_one_html(slug)
+    asked = pages(by_url)
+    one_today("2026-12-14")
+    write_saved(tmp_path, saved50)
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--out", str(tmp_path), "--max", "1"])
+    scrape.main()
+    out = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
+    assert [e["name"] for e in out["events"]] == ["ONE Friday Fights 183 & The Inner Circle 43", "ONE Fight Night 50"]
+    assert asked == [scrape.EVENTS_URL, ONE_URL.format(slug="one-friday-fights-183"), ONE_URL.format(slug="onefightnight50")]
+    assert keys(out["events"][1]) == keys(saved50) != first_keys(out["events"][1])
+    assert "::warning" not in capsys.readouterr().out
+
+
+def test_a_card_we_do_not_have_yet_is_only_taken_from_the_top_of_the_list(tmp_path, monkeypatch, pages, one_today):
+    """The line for NEW cards is unchanged — and so is the one for a card
+    whose day has come: that one is looked after by the re-check."""
+    by_url = {scrape.EVENTS_URL: LISTING}
+    for slug in truth.BOUTS:
+        by_url[ONE_URL.format(slug=slug)] = load_one_html(slug)
+    asked = pages(by_url)
+    one_today("2026-12-14")
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--out", str(tmp_path), "--max", "1"])
+    scrape.main()
+    out = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
+    assert [e["name"] for e in out["events"]] == ["ONE Friday Fights 183 & The Inner Circle 43"]
+    assert ONE_URL.format(slug="onefightnight50") not in asked
+
+    one_today("2026-12-19")                                     # FN50's day, with FN50 saved: read once, by the re-check
+    write_saved(tmp_path, stamped(saved_card("onefightnight50")))
+    del asked[:]
+    scrape.main()
+    assert asked.count(ONE_URL.format(slug="onefightnight50")) == 1
+    out = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
+    assert [e["name"] for e in out["events"]].count("ONE Fight Night 50") == 1
+
+
+def test_taking_off_a_card_that_is_no_longer_listed_is_said_in_the_log(tmp_path, monkeypatch, pages, one_today, capsys):
+    """Unchanged: a card that hasn't started and has left onefc.com's list
+    goes from the site. New: a yellow note, once, because the picks on it
+    wait for the refund and the card would come back as a new one."""
+    listing_without_fn50 = LISTING.replace('<a href="https://www.onefc.com/events/onefightnight50/">ONE Fight Night 50</a>', "")
+    pages({scrape.EVENTS_URL: listing_without_fn50,
+           ONE_URL.format(slug="one-friday-fights-183"): load_one_html("one-friday-fights-183")})
+    one_today("2026-12-14")
+    write_saved(tmp_path, saved_card("one-friday-fights-183"), saved_card("onefightnight50"))
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--out", str(tmp_path), "--max", "4"])
+    scrape.main()
+    out = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
+    assert [e["name"] for e in out["events"]] == ["ONE Friday Fights 183 & The Inner Circle 43"]
+    assert capsys.readouterr().out.count("::warning title=ONE card no longer listed::ONE Fight Night 50 (2026-12-19)") == 1
+    scrape.main()
+    assert "::warning" not in capsys.readouterr().out             # said once, not on every run after
