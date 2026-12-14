@@ -9,7 +9,9 @@ name: Scrape Fight Cards
 #   5. SAVE the Discord feed's memory of what it posted
 # Each save tries again if someone else pushed first (scraper/git_save.py).
 # A failed step in 2-5 doesn't stop the ones after it; the last step turns
-# the run red so GitHub emails you.
+# the run red so GitHub emails you. One exception: if save 2 finds that main
+# has its own, different version of a file this run wrote, step 3 is skipped
+# as well (see the comment there).
 
 on:
   # Daily at 10:00 UTC (3am Pacific; GitHub often starts it hours late) —
@@ -107,9 +109,10 @@ jobs:
       # pushed to the branch meanwhile, git_save.py puts these files on top of
       # their work and tries again (never a forced push). The Discord feed's
       # memory file is left out here: it has its own save step further down.
-      # If this fails the job carries on — the database sync below reads the
-      # fresh files from this checkout, not from GitHub — and the last step
-      # turns the run red.
+      # If the push fails the job carries on — the database sync below reads
+      # the fresh files from this checkout, not from GitHub — and the last
+      # step turns the run red. The script also tells the workflow how it
+      # went (steps.save.outputs.result: ok, not-pushed or clash).
       - name: Save data and pages
         id: save
         continue-on-error: true
@@ -123,8 +126,16 @@ jobs:
 
       # Push fights, odds and results into the database and settle picks.
       # Needs the SUPABASE_SECRET_KEY repository secret; skips cleanly without it.
+      # Skipped in one case only: the save above reported a "clash" — while
+      # this run was working, main got its own, different version of a data
+      # file or page this run wrote (a fix by hand, say). Then there are two
+      # versions of the data, and this run's one will never be on the site.
+      # A payout or a refund can't be taken back, so picks are not settled on
+      # it. The next run starts from main's version and settles then.
+      # (A save that simply could not push does NOT skip this step.)
       - name: Sync fights to database + settle picks
         id: sync
+        if: steps.save.outputs.result != 'clash'
         continue-on-error: true
         env:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
@@ -201,5 +212,8 @@ jobs:
       - name: Flag scraper failures
         if: steps.one.outcome == 'failure' || steps.ufc.outcome == 'failure' || steps.save.outcome == 'failure' || steps.sync.outcome == 'failure' || steps.feedtest.outcome == 'failure' || steps.feed.outcome == 'failure' || steps.savefeed.outcome == 'failure' || steps.sitetest.outcome == 'failure'
         run: |
+          if [ "${{ steps.save.outputs.result }}" = "clash" ]; then
+            echo "::warning title=Picks not settled in this run::While this run was working, main got its own change to a data file or page this run also wrote. Nothing was saved, the database was not synced and picks were not settled, so that nothing is paid out on data the site will never show. Nothing to do: the next run starts from main's version and does all of it."
+          fi
           echo "::error::Failure — ONE scraper: ${{ steps.one.outcome }}, UFC scraper: ${{ steps.ufc.outcome }}, saving data and pages: ${{ steps.save.outcome }}, database sync: ${{ steps.sync.outcome }}, Discord feed test: ${{ steps.feedtest.outcome }}, Discord post: ${{ steps.feed.outcome }}, saving the Discord memory: ${{ steps.savefeed.outcome }}, site test: ${{ steps.sitetest.outcome }}. Check the step logs above."
           exit 1

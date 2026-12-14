@@ -380,6 +380,62 @@ def test_the_command_line_the_workflow_uses(world):
     assert r.returncode == 0 and world.on_origin(FEED) == "half written\n"
 
 
+def run_as_a_workflow_step(world, tmp_path, *args):
+    """git_save.py the way a workflow step runs it. GitHub names a file in
+    GITHUB_OUTPUT; whatever the script writes there is what later steps see."""
+    output = tmp_path / "github_output"
+    output.write_text("earlier=line\n")
+    r = subprocess.run([sys.executable, str(ROOT / "scraper" / "git_save.py"), *args], cwd=world.runner,
+                       capture_output=True, text=True, env=dict(os.environ, GITHUB_OUTPUT=str(output)))
+    return r, output.read_text()
+
+
+def test_the_workflow_is_told_that_the_save_went_well(world, tmp_path):
+    r, told = run_as_a_workflow_step(world, tmp_path, "-m", "data", "data")
+    assert r.returncode == 0 and told == "earlier=line\nresult=ok\n"          # nothing to save
+
+    write(world.runner, {"data/events.json": "from this run\n"})
+    r, told = run_as_a_workflow_step(world, tmp_path, "-m", "data", "data")
+    assert r.returncode == 0 and told == "earlier=line\nresult=ok\n"          # saved
+    assert world.on_origin("data/events.json") == "from this run\n"
+
+
+def test_the_workflow_is_told_a_clash_from_a_push_that_failed(world, tmp_path):
+    """The workflow skips the database sync after a clash and only after a
+    clash, so the two kinds of "not saved" must be told apart."""
+    write(world.runner, {"data/events.json": "from this run\n"})
+    push_as_someone_else(world.other, {"data/events.json": "fixed by hand\n"})
+    r, told = run_as_a_workflow_step(world, tmp_path, "-m", "data", "data")
+    assert r.returncode == 2 and told == "earlier=line\nresult=clash\n"
+
+    g(world.runner, "checkout", "-q", "--detach")                              # nowhere to push to
+    r, told = run_as_a_workflow_step(world, tmp_path, "-m", "data", "data")
+    assert r.returncode == 1 and told == "earlier=line\nresult=not-pushed\n"
+
+
+def test_a_folder_that_is_not_a_checkout_is_reported_as_not_pushed(tmp_path):
+    output = tmp_path / "github_output"
+    plain = tmp_path / "plain folder"
+    plain.mkdir()
+    r = subprocess.run([sys.executable, str(ROOT / "scraper" / "git_save.py"), "-m", "data", "data"], cwd=plain,
+                       capture_output=True, text=True,
+                       env=dict(os.environ, GITHUB_OUTPUT=str(output), GIT_CEILING_DIRECTORIES=str(tmp_path)))
+    assert r.returncode == 1 and output.read_text() == "result=not-pushed\n"
+
+
+def test_reporting_to_the_workflow_never_changes_the_outcome(world, tmp_path, monkeypatch, capsys):
+    """Outside GitHub Actions there is no such file; and a file that can't
+    be written must not turn a good save into a failed one."""
+    monkeypatch.chdir(world.runner)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert git_save.main(["-m", "data", "data"]) == 0                          # nothing to save, nothing to tell
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "no such folder" / "output"))
+    write(world.runner, {"data/events.json": "fresh\n"})
+    assert git_save.main(["-m", "data", "data"]) == 0
+    assert "::warning title=Could not report the save's result::" in capsys.readouterr().out
+    assert world.on_origin("data/events.json") == "fresh\n"
+
+
 def test_exit_codes_reach_the_workflow(world):
     """The workflow turns the run red on a non-zero exit code."""
     write(world.runner, {"data/events.json": "from this run\n"})

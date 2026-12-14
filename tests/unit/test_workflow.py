@@ -63,7 +63,7 @@ def triggers(workflow):
     return workflow.get("on") or workflow[True]
 
 
-def condition(expr, github, outcomes):
+def condition(expr, github, outcomes, results=None):
     """Work out an `if:` the way GitHub does, for the few things this file uses."""
     def name(m):
         path = m.group(0)
@@ -71,6 +71,9 @@ def condition(expr, github, outcomes):
             return repr(github["event_name"])
         if path == "github.event.schedule":
             return repr(github.get("schedule") or "")
+        m2 = re.fullmatch(r"steps\.(\w+)\.outputs\.result", path)
+        if m2:
+            return repr((results or {}).get(m2.group(1), ""))  # a step that said nothing has an empty result
         m2 = re.fullmatch(r"steps\.(\w+)\.outcome", path)
         assert m2, f"the test does not know what {path} is"
         return repr(outcomes.get(m2.group(1), ""))        # a step that hasn't run has no outcome
@@ -81,14 +84,16 @@ def condition(expr, github, outcomes):
     return bool(eval(py, {"__builtins__": {}}))            # noqa: S307 — only our own workflow file
 
 
-def walk(steps, event, schedule=None, failing=()):
+def walk(steps, event, schedule=None, failing=(), save_result=None):
     """Which steps run, and does the run end red? `failing` names the steps
-    whose command exits with an error."""
+    whose command exits with an error. `save_result` is what
+    scraper/git_save.py reports from the "Save data and pages" step (ok,
+    not-pushed or clash); left out, it follows from whether that step fails."""
     github = {"event_name": event, "schedule": schedule}
-    outcomes, ran, stopped = {}, [], False
+    outcomes, results, ran, stopped = {}, {}, [], False
     for s in steps:
         expr = s.get("if")
-        runs = not stopped and (expr is None or condition(expr, github, outcomes))
+        runs = not stopped and (expr is None or condition(expr, github, outcomes, results))
         if not runs:
             outcome = "skipped"
         else:
@@ -96,6 +101,8 @@ def walk(steps, event, schedule=None, failing=()):
             outcome = "failure" if s["short"] in failing or s["short"] == "flag" else "success"
             if outcome == "failure" and not s.get("continue-on-error"):
                 stopped = True                              # the job stops here and the run is red
+            if s["short"] == "save":
+                results["save"] = save_result if save_result is not None else ("not-pushed" if outcome == "failure" else "ok")
         if s.get("id"):
             outcomes[s["id"]] = outcome
     return ran, stopped
@@ -133,8 +140,11 @@ def test_conditions_that_were_there_before_mean_the_same(steps):
     by = {s["short"]: s for s in steps}
     assert by["one"]["if"] == by["ufc"]["if"] == by["feedtest"]["if"] == "github.event_name != 'push'"
     assert by["market"]["if"] == "github.event_name == 'workflow_dispatch' || github.event.schedule == '0 10 * * *'"
-    for short in ("odds", "pages", "previews", "save", "sync", "awake", "sitetest"):
+    for short in ("odds", "pages", "previews", "save", "awake", "sitetest"):
         assert "if" not in by[short]
+    # The database sync runs on every kind of run, as before. Its one
+    # condition is about the save step, not about what started the run.
+    assert by["sync"]["if"] == "steps.save.outputs.result != 'clash'"
 
 
 # ---------- saving ----------
@@ -252,6 +262,49 @@ def test_a_failed_save_does_not_stop_the_database_sync(steps):
     assert "sync" in ran and red
     assert "feed" not in ran and "savefeed" not in ran, "no results post while the site doesn't show the results"
     assert ran[-1] == "flag" and "sitetest" in ran
+
+
+EVENTS = [("schedule", DAILY), ("schedule", FIGHT_NIGHTS[0]), ("workflow_dispatch", None), ("push", None)]
+
+
+@pytest.mark.parametrize("event,cron", EVENTS)
+def test_two_versions_of_a_data_file_means_no_settlement_in_this_run(steps, event, cron):
+    """The save found that main has its own, different version of a file
+    this run wrote (git_save.py exit code 2, result "clash"). This run's
+    data will never be on the site, and a payout or refund made from it
+    can't be taken back: no sync, no settlement, no Discord post. The run
+    is red, and everything that touches nothing still runs."""
+    ran, red = walk(steps, event, cron, failing={"save"}, save_result="clash")
+    assert red and ran[-1] == "flag"
+    assert not {"sync", "feed", "savefeed"} & set(ran)
+    assert {"awake", "sitetest"} <= set(ran)
+
+
+@pytest.mark.parametrize("event,cron", EVENTS)
+@pytest.mark.parametrize("result,fails", [("ok", False), ("not-pushed", True), ("", True), ("", False)],
+                         ids=["saved", "could not push", "stopped before it could say (timed out)", "said nothing"])
+def test_only_a_clash_holds_the_settlement_back(steps, event, cron, result, fails):
+    ran, _ = walk(steps, event, cron, failing={"save"} if fails else (), save_result=result)
+    assert "sync" in ran
+
+
+def test_the_run_says_in_plain_words_that_picks_were_not_settled(steps):
+    """A skipped step prints nothing, so the last step has to say it."""
+    flag = steps[-1]["run"]
+    clash_part = flag[:flag.index('echo "::error::Failure')]
+    assert '"${{ steps.save.outputs.result }}" = "clash"' in clash_part
+    assert "::warning title=Picks not settled in this run::" in clash_part
+    assert "next run" in clash_part and "exit" not in clash_part
+
+
+def test_the_save_script_and_the_workflow_use_the_same_word_for_a_clash(steps):
+    import git_save
+    by = {s["short"]: s for s in steps}
+    assert git_save.RESULT_WORD[git_save.CLASH] == "clash"
+    assert f"!= '{git_save.RESULT_WORD[git_save.CLASH]}'" in by["sync"]["if"]
+    assert "clash" not in git_save.RESULT_WORD[git_save.OK] + git_save.RESULT_WORD[git_save.NOT_PUSHED]
+    # Only the data save decides this; the Discord memory save comes after the sync.
+    assert "steps.savefeed.outputs" not in WORKFLOW.read_text(encoding="utf-8")
 
 
 def test_no_discord_post_when_picks_were_not_settled(steps):

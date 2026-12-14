@@ -210,17 +210,21 @@ again, up to four times. Two things can still stop it, and the run then
 turns red:
 
 - **"Not saved — could not push"**: GitHub could not be reached, or `main`
-  kept changing. Nothing to do; the next run builds the files again.
+  kept changing. Nothing to do; the next run builds the files again. The
+  rest of the run still happened with the fresh data: the database was
+  synced and picks were settled. Only the Discord post waits for the next
+  run that saves cleanly, so that a results post never links to a site that
+  does not show the results yet.
 - **"Not saved — the branch has a different version"**: while the run was
   working, one of the very files it writes (a data file, a built page) was
   changed on `main` by someone else. The run does not overwrite that change
-  and does not try to blend the two versions. Nothing to do; the next run
-  starts from the newest version. If you see it on every run, something
-  else is writing those files — ask for help.
-
-In both cases the rest of the run still happened with the fresh data: the
-database was synced and picks were settled. Only the Discord post waits for
-the next run that saves cleanly, so that a results post never links to a
-site that does not show the results yet.
+  and does not try to blend the two versions. Its own version will never be
+  on the site, so in this one case it also does **not** sync the database,
+  settle picks or post to Discord: a payout or a refund can't be taken
+  back, and it should not be made from data the site never shows. A yellow
+  note "Picks not settled in this run" says so. Nothing to do; the next run
+  starts from the newest version and does all of it. If you see it on every
+  run, something else is writing those files and picks are not being
+  settled in the meantime — ask for help.
 
 The job never force-pushes, so it cannot remove anyone's commits from `main`.

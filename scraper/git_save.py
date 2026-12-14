@@ -26,10 +26,10 @@ Three promises:
     error and exits with code 2. The next run rebuilds everything from the
     newest version.
   * It never touches the files in the working folder, and never moves the
-    local branch. The rest of the job (database sync, Discord post) keeps
-    reading exactly what this run produced, whatever happened here. That is
-    also why two saves in one job are independent: if saving the data fails,
-    saving the Discord memory afterwards still works.
+    local branch. The rest of the job keeps reading exactly what this run
+    produced, whatever happened here. That is also why two saves in one job
+    are independent: if saving the data fails, saving the Discord memory
+    afterwards still works.
 
 Only the files named on the command line are saved, nothing else that
 happens to have changed.
@@ -41,6 +41,11 @@ Usage (from the repository folder):
 Exit code: 0 = saved, or there was nothing to save.
            1 = could not push after every try (the files are NOT saved).
            2 = the branch has a different version of the same file (NOT saved).
+
+Inside GitHub Actions the same answer is also handed to the workflow as the
+step's "result" (ok / not-pushed / clash), so a later step can tell the two
+kinds of "not saved" apart: after a clash the workflow does not sync the
+database (see .github/workflows/scrape.yml).
 """
 
 from __future__ import annotations
@@ -60,6 +65,7 @@ BOT_NAME = "Pick A Fight Bot"
 BOT_EMAIL = "bot@pickafight.now"
 
 OK, NOT_PUSHED, CLASH = 0, 1, 2
+RESULT_WORD = {OK: "ok", NOT_PUSHED: "not-pushed", CLASH: "clash"}     # what the workflow is told
 
 
 class GitError(Exception):
@@ -199,7 +205,28 @@ def _push_on_top(repo: Path, start: str, mine: str, changed: list[str], message:
     return NOT_PUSHED
 
 
+def tell_workflow(code: int) -> None:
+    """Hand the outcome to GitHub Actions as this step's "result". GitHub
+    names a file in GITHUB_OUTPUT for that; anywhere else there is no such
+    file and nothing is written. A problem writing it must never change the
+    outcome of the save itself."""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"result={RESULT_WORD.get(code, 'not-pushed')}\n")
+    except OSError as e:
+        print(f"::warning title=Could not report the save's result::{e}")
+
+
 def main(argv: list[str] | None = None) -> int:
+    code = _main(argv)
+    tell_workflow(code)
+    return code
+
+
+def _main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="+", help="files or folders to save (nothing else is saved)")
     ap.add_argument("-m", "--message", required=True, help="the commit message")
