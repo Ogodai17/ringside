@@ -168,6 +168,70 @@ def test_an_event_is_found_by_its_id_not_its_name():
     assert fid.find_event({"name": "UFC 335", "source_id": "1"}, None) is None
 
 
+# An event whose id at the source changes (onefc.com gives it a tidier
+# address) is found by no id. Left at that, it would be a new event, and each
+# of its bouts would find its usual key "already in use" — by its own saved
+# self — and be given a second one, leaving every pick on the card behind.
+
+NEW_ADDRESS = "https://www.onefc.com/events/one-friday-fights-181-inner-circle-41/"
+THREE_BOUTS = (bout(PANPAYAK, LAMNAMOONLEK), bout(one("Rak Erawan", "rak-erawan"), one("Kongsuk Fairtex", "kongsuk-fairtex")),
+               bout(one("Ilyas Musaev", "ilyas-musaev"), one("Lauri Suomela", "lauri-suomela")))
+
+
+def test_an_event_under_a_new_address_is_found_by_its_day_and_its_bouts():
+    old = saved_card(*THREE_BOUTS)
+    fresh = card(*THREE_BOUTS, url=NEW_ADDRESS, name="ONE Friday Fights 181")      # renamed as well: the name isn't needed
+    assert fid.find_event(fresh, [old]) is None
+    assert fid.find_moved_event(fresh, [old], listed_now=set(), ids_follow_spelling=True) is old
+    # half of the smaller card is enough (cards change a little every day), with the corners either way round
+    changed = card(bout(LAMNAMOONLEK, PANPAYAK), bout(one("A", "a"), one("B", "b")), bout(one("C", "c"), one("D", "d")),
+                   bout(one("E", "e"), one("F", "f")), url=NEW_ADDRESS)
+    assert fid.find_moved_event(changed, [saved_card(*THREE_BOUTS[:2])], set(), True) is not None
+
+
+def test_an_event_that_is_still_listed_under_its_own_address_is_never_taken_over():
+    """Two cards on one day sharing bouts would be a mistake at the source;
+    the saved one is still there, so the new one is simply new."""
+    old = saved_card(*THREE_BOUTS)
+    fresh = card(*THREE_BOUTS, url=NEW_ADDRESS)
+    assert fid.find_moved_event(fresh, [old], listed_now={"one-friday-fights-181"}, ids_follow_spelling=True) is None
+
+
+def test_an_event_on_another_day_is_not_the_same_event_under_a_new_address():
+    """A rematch card, or the next "UFC Fight Night": same names, later day."""
+    old = saved_card(*THREE_BOUTS)
+    later = card(*THREE_BOUTS, url=NEW_ADDRESS, date="2026-12-11")
+    assert fid.find_moved_event(later, [old], set(), True) is None
+    # with no day on one of them, the event's name has to be the same instead
+    undated = card(*THREE_BOUTS, url=NEW_ADDRESS, date="")
+    assert fid.find_moved_event(undated, [old], set(), True) is old
+    assert fid.find_moved_event({**undated, "name": "ONE Fight Night 50"}, [old], set(), True) is None
+
+
+def test_an_event_with_mostly_other_bouts_is_not_the_same_event_under_a_new_address():
+    old = saved_card(*THREE_BOUTS)
+    other = card(THREE_BOUTS[0], bout(one("A", "a"), one("B", "b")), bout(one("C", "c"), one("D", "d")), url=NEW_ADDRESS)
+    assert fid.find_moved_event(other, [old], set(), True) is None
+    # a fighter in common is not a bout in common
+    reshuffled = card(bout(PANPAYAK, one("Rak Erawan", "rak-erawan")), bout(LAMNAMOONLEK, one("Ilyas Musaev", "ilyas-musaev")), url=NEW_ADDRESS)
+    assert fid.find_moved_event(reshuffled, [old], set(), True) is None
+    # and bouts with nobody announced say nothing about which card this is
+    tba = bout(ufc("TBA"), ufc("Opponent TBA"), source_id="401")
+    assert fid.find_moved_event(card(tba, url=NEW_ADDRESS), [saved_card(tba)], set(), False) is None
+
+
+def test_no_guess_between_two_saved_events_it_could_be():
+    old, twin = saved_card(*THREE_BOUTS), saved_card(*THREE_BOUTS, url="https://www.onefc.com/events/somewhere-else/")
+    assert fid.find_moved_event(card(*THREE_BOUTS, url=NEW_ADDRESS), [old, twin], set(), True) is None
+
+
+def test_only_an_event_with_an_id_of_its_own_can_have_moved():
+    old = saved_card(*THREE_BOUTS)
+    assert fid.find_moved_event(card(*THREE_BOUTS, url=""), [old], set(), True) is None        # no address: find_event's job
+    assert fid.find_moved_event(card(*THREE_BOUTS), [old], set(), True) is None                # the same address: not moved
+    assert fid.find_moved_event(card(*THREE_BOUTS, url=NEW_ADDRESS), None, set(), True) is None
+
+
 # ── names ───────────────────────────────────────────────────────────────────
 
 def test_norm_name():

@@ -669,3 +669,77 @@ def test_a_key_already_used_in_the_ufc_file_is_not_given_to_a_one_bout(tmp_path,
     assert card["fights"][0]["key"] == sync_db.fight_key("ONE", "ONE Fight Night 50", main_event[1], main_event[3], again=2) != taken
     assert keys(card)[1:] == first_keys(card)[1:]                 # every other bout: the usual key
     assert capsys.readouterr().out.count("::warning title=ONE fight key already in use::") == 1
+
+
+# ── an event whose address changes ──────────────────────────────────────────
+# onefc.com's addresses are irregular ("onefightnight50" next to
+# "one-friday-fights-183"), and an event is recognised by the last part of
+# its address. If that is ever tidied up, the card must not be taken for a
+# new one: every bout would get a second key and leave its picks behind.
+
+NEW_FN50 = "https://www.onefc.com/events/one-fight-night-50/"
+
+
+def run_with_fn50_at_a_new_address(tmp_path, monkeypatch, pages, one_today, saved_events, today):
+    by_url = {scrape.EVENTS_URL: LISTING.replace("/events/onefightnight50/", "/events/one-fight-night-50/"),
+              ONE_URL.format(slug="one-friday-fights-183"): load_one_html("one-friday-fights-183"),
+              NEW_FN50: load_one_html("onefightnight50")}
+    asked = pages(by_url)
+    one_today(today)
+    write_saved(tmp_path, *saved_events)
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--out", str(tmp_path), "--max", "4"])
+    scrape.main()
+    return json.loads((tmp_path / "events.json").read_text(encoding="utf-8")), asked
+
+
+def fn50_saved_a_little_differently():
+    """FN50 as saved some days ago: one bout with its corners the other way
+    round and one name spelled differently, so the keys in the file are NOT
+    what the formula would give for the page as it reads today."""
+    saved = saved_card("onefightnight50")
+    f = saved["fights"][1]
+    f["fighter_a"], f["fighter_b"] = f["fighter_b"], f["fighter_a"]
+    saved["fights"][2]["fighter_b"]["name"] += "x"
+    return stamped(saved)
+
+
+@pytest.mark.parametrize("today", ["2026-12-14", "2026-12-19", "2026-12-20"])     # before, on and after its day
+def test_a_card_whose_address_changes_keeps_every_key(tmp_path, monkeypatch, pages, one_today, capsys, today):
+    saved50 = fn50_saved_a_little_differently()
+    out, asked = run_with_fn50_at_a_new_address(tmp_path, monkeypatch, pages, one_today,
+                                                [stamped(saved_card("one-friday-fights-183")), saved50], today)
+    fn50 = [e for e in out["events"] if e["name"] == "ONE Fight Night 50"]
+    assert len(fn50) == 1                                           # once, not the old copy next to the new one
+    card = fn50[0]
+    assert (card["url"], card["source_id"]) == (NEW_FN50, "one-fight-night-50")
+    assert keys(card) == keys(saved50) != first_keys(card)
+    assert pairs(card)[1] == pairs(saved50)[1]                      # the swapped bout stays the way it was saved
+    assert card["fights"][2]["fighter_b"]["was"] == [saved50["fights"][2]["fighter_b"]["name"]]
+    all_keys = [k for e in out["events"] for k in keys(e)]
+    assert len(set(all_keys)) == len(all_keys)                      # no key twice: the database refuses that
+    assert saved50["url"] not in asked                              # the old address is not asked for again
+    said = capsys.readouterr().out
+    assert "fight key already in use" not in said
+    assert said.count("::warning title=ONE card found under a new address::ONE Fight Night 50") == 1
+    assert saved50["url"] in said and NEW_FN50 in said
+
+    # the next run finds it by its new address, like any other card, and says nothing
+    again, _ = run_with_fn50_at_a_new_address(tmp_path, monkeypatch, pages, one_today, out["events"], today)
+    assert again["events"] == out["events"]
+    assert "::warning" not in capsys.readouterr().out
+
+
+def test_a_card_at_a_new_address_that_cannot_be_matched_is_new_and_the_log_says_what_to_do(
+        tmp_path, monkeypatch, pages, one_today, capsys):
+    """Same name but another day in the saved file: not surely the same
+    card, so nothing is taken over. Its bouts then find their usual keys in
+    use and get second ones — the warning has to say this may be the same
+    card at a new address, because then the picks need moving by hand."""
+    saved50 = stamped(saved_card("onefightnight50", date="2026-12-26"))
+    out, _ = run_with_fn50_at_a_new_address(tmp_path, monkeypatch, pages, one_today, [saved50], "2026-12-14")
+    card = next(e for e in out["events"] if e["name"] == "ONE Fight Night 50")
+    assert not set(keys(card)) & set(keys(saved50))
+    said = capsys.readouterr().out
+    assert "card found under a new address" not in said
+    assert said.count("::warning title=ONE fight key already in use::") == 9
+    assert "SETUP.md" in said

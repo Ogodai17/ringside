@@ -1137,6 +1137,31 @@ def test_a_card_is_found_again_by_espns_event_number_not_by_its_name(tmp_path, m
     assert [f["key"] for f in again["fights"]] == [f["key"] for f in first["fights"]]
 
 
+def test_a_card_espn_gives_a_new_event_number_keeps_every_key(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """A card is recognised by ESPN's event number. Should ESPN ever list it
+    under another one, it is still the same card — same day, same bouts —
+    and must not come back with a second key on every bout."""
+    feed({"20261212": swap_corners(scheduled_ufc335(), PEREIRA_BOUT)})
+    ufc_now("2026-12-01T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"][0]
+    assert by_names(first)[("Sergei Pavlovich", "Alex Pereira")]["key"] == "fqvivvk"
+    capsys.readouterr()
+
+    renumbered = scheduled_ufc335()                      # also lists Pereira first again
+    renumbered["events"][0]["id"] = "600099999"
+    renumbered["events"][0]["links"][0]["href"] = "https://www.espn.com/mma/fightcenter/_/id/600099999/league/ufc"
+    feed({"20261212": renumbered})
+    monkeypatch.setattr(su, "get_calendar", lambda: [
+        {"label": "UFC 335: Oliveira vs. Lopes", "id": "600099999", "start": datetime(2026, 12, 13, 1, 0, tzinfo=timezone.utc)}])
+    ufc_now("2026-12-02T10:00:00+00:00")
+    out = run_main(tmp_path, monkeypatch)["events"]
+    assert [(e["name"], e["source_id"]) for e in out] == [("UFC 335", "600099999")]
+    assert keys(out[0]) == keys(first)                   # same keys, and each bout the same way round
+    said = capsys.readouterr().out
+    assert "fight key already in use" not in said
+    assert said.count("::warning title=UFC card found under a new address::UFC 335") == 1
+
+
 def test_the_same_two_fighters_on_a_later_card_of_the_same_name_get_a_key_of_their_own(tmp_path, monkeypatch, feed, ufc_now, capsys):
     """Every Fight Night is called "UFC Fight Night", so the formula gives a
     rematch on a later one the first fight's key — and the first fight's

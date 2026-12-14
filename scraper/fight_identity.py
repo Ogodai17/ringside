@@ -532,7 +532,8 @@ def find_event(fresh_ev: dict, saved_events: list[dict]) -> dict | None:
     """The saved event a freshly read one is: the same source id. Never by
     name alone — every UFC Fight Night is called "UFC Fight Night". Only when
     one of the two has no id at all (it has no address) do name and date
-    together decide."""
+    together decide. (An event whose id CHANGED is found by
+    find_moved_event(), below.)"""
     want = event_id(fresh_ev)
     for ev in saved_events or []:
         have = event_id(ev)
@@ -542,6 +543,62 @@ def find_event(fresh_ev: dict, saved_events: list[dict]) -> dict | None:
         elif fresh_ev.get("name") and (ev.get("name"), ev.get("date")) == (fresh_ev.get("name"), fresh_ev.get("date")):
             return ev
     return None
+
+
+def _text(value) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def find_moved_event(fresh_ev: dict, saved_events: list[dict], listed_now: set, ids_follow_spelling: bool) -> dict | None:
+    """The saved event a freshly read one is, when find_event() found none
+    because the source now has the event under ANOTHER id — onefc.com tidying
+    up an address ("onefightnight50" -> "one-fight-night-50"), say.
+
+    Without this the card would be taken for a new one while its saved copy
+    still holds its keys: every bout would find its usual key "already in
+    use" and get a second one, and every pick on the card would be left
+    behind on the first.
+
+    A saved event qualifies only when all of this holds:
+      * its own id is not listed at the source any more (listed_now is every
+        event id the source lists in this run) — an event that is still
+        there under its own id is never taken over;
+      * it is on the same day (when one of the two has no day: it has the
+        same name instead);
+      * at least half the bouts of the smaller of the two cards are the same
+        bouts — both fighters surely the same people.
+    And there must be exactly one such saved event; between two, no guess.
+    Which bout is which is still decided bout by bout afterwards
+    (merge_card), so nothing is carried over to a bout with other fighters."""
+    want = event_id(fresh_ev)
+    fresh = _fights(fresh_ev)
+    if not want or not fresh:
+        return None
+    found = []
+    for ev in saved_events or []:
+        have, saved = event_id(ev), _fights(ev)
+        if not have or have == want or have in listed_now or not saved:
+            continue
+        day_fresh, day_saved = _text(fresh_ev.get("date")), _text(ev.get("date"))
+        if day_fresh and day_saved:
+            if day_fresh != day_saved:
+                continue
+        elif not norm_name(_text(fresh_ev.get("name"))) or norm_name(_text(fresh_ev.get("name"))) != norm_name(_text(ev.get("name"))):
+            continue
+        same = sum(1 for _f, _s, how, _flipped in match_bouts(fresh, saved, ids_follow_spelling)[0] if how == "same")
+        if same and 2 * same >= min(len(fresh), len(saved)):
+            found.append(ev)
+    return found[0] if len(found) == 1 else None
+
+
+def say_moved(promotion: str, fresh_ev: dict, saved_ev: dict) -> None:
+    """A yellow warning on the run: a card was recognised by its day and its
+    bouts, not by its id. Nothing to do if it is right — but a person should
+    get the chance to see it."""
+    at = lambda ev: _text(ev.get("url")) or event_id(ev)
+    print(f"::warning title={promotion} card found under a new address::{fresh_ev.get('name')}: this card was saved from "
+          f"{at(saved_ev)} and is now at {at(fresh_ev)}. Same day and mostly the same bouts, so it is taken as the "
+          f"same card: its bouts keep their keys and the picks on them. If it is a different card, tell the developer.")
 
 
 def give_first_keys(events: list[dict], default_promo: str, taken: set, file_promo: str | None = None) -> int:
@@ -572,7 +629,9 @@ def give_first_keys(events: list[dict], default_promo: str, taken: set, file_pro
             if n > 1:
                 print(f"::warning title={promo} fight key already in use::{name}: \"{a} v {b}\" is a new bout, but "
                       f"its usual key {fight_key(promo, name, a, b)} belongs to another fight. It was given {key} "
-                      f"instead, so the two can't share picks or a result.")
+                      f"instead, so the two can't share picks or a result. (If many bouts of one card say this in "
+                      f"the same run, see \"fight key already in use\" in SETUP.md: the card may have been saved "
+                      f"before under another address, and its picks then need moving.)")
             f["key"] = key
             taken.add(key)
             given += 1

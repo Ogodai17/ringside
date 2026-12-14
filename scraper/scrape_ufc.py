@@ -503,6 +503,10 @@ def main():
     keys_in_use = fight_identity.keys_in(saved) | fight_identity.keys_in(
         fight_identity.load_saved(out_dir / "events.json", "ONE"))
 
+    # Every event ESPN's calendar lists right now, by ESPN's event number.
+    listed_now = {c["id"] for c in cal if c["id"]}
+    moved = []      # saved cards found again under a new event number in this run
+
     results = []
     for entry in upcoming + completed:
         print(f"\n  {entry['label']} ({entry['start'].date()})")
@@ -513,6 +517,14 @@ def main():
         parsed = parse_event(ev)
         if parsed:
             old = fight_identity.find_event(parsed, saved)
+            if not old:
+                # Not found by ESPN's event number. Before taking it for a
+                # new card: is it a saved card that ESPN has given a new number?
+                old = fight_identity.find_moved_event(
+                    parsed, saved, listed_now | {fight_identity.event_id(m) for m in moved}, ids_follow_spelling=False)
+                if old:
+                    moved.append(old)
+                    fight_identity.say_moved("UFC", parsed, old)
             if old:
                 # ids_follow_spelling=False: ESPN's athlete numbers never
                 # change, so two different numbers are two different people.

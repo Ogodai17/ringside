@@ -177,10 +177,22 @@ data files the key the database already has for it.
   fighter unchanged, the other one's name and profile link corrected), the
   run shows a yellow note "bout matched on a respelled name" in GitHub
   Actions. Have a look that it really is the same fighter.
+- A yellow note "card found under a new address" means onefc.com (or ESPN)
+  now has a card at a different address than the one it was saved from. The
+  card was recognised by its day and its bouts instead, and every bout keeps
+  its key. Nothing to do, as long as it really is the same card.
 - A yellow note "fight key already in use" means a new bout would have got
-  the key of another fight (the same two fighters meeting again on a card
-  with the same name, such as two "UFC Fight Night"s) and was given a
-  different one. Nothing to do; it is only said so it can be found later.
+  the key of another fight and was given a different one. **One or two of
+  them** are as it should be (the same two fighters meeting again on a card
+  with the same name, such as two "UFC Fight Night"s): nothing to do, it is
+  only said so it can be found later.
+  **Many of them for one card in the same run** are something else: the card
+  was most likely saved before at another address and could not be
+  recognised (its day changed too, or most of its bouts did). Its bouts now
+  have second keys and the picks made so far are on the first ones. They are
+  refunded when the card starts (the safety net above), not lost — but to
+  settle them on the results instead, a remap like step 2 has to run before
+  the card starts. Pass the run's log on to whoever looks after the code.
 
 One thing the keys can't do yet: a key lives in the data file, with its
 fight. A bout that drops out of the file for a run (the feed leaves it out,

@@ -888,6 +888,10 @@ def main():
     keys_in_use = fight_identity.keys_in(saved) | fight_identity.keys_in(
         fight_identity.load_saved(Path(args.out) / "ufc_events.json", "UFC"))
 
+    # Every event onefc.com lists right now, by the last part of its address.
+    listed_now = {fight_identity.one_event_id(e["url"]) for e in event_links}
+    moved = []      # saved cards found again under a new address in this run
+
     results = []
     unread = set()  # listed, but the page didn't load or gave no readable card
     for ev in event_links[:args.max]:
@@ -905,6 +909,14 @@ def main():
                 enrich_fighters(parsed)
 
             old = fight_identity.find_event(parsed, saved)
+            if not old:
+                # Not found by its address. Before taking it for a new card:
+                # is it a saved card whose address onefc.com has changed?
+                old = fight_identity.find_moved_event(
+                    parsed, saved, listed_now | {fight_identity.event_id(m) for m in moved}, ids_follow_spelling=True)
+                if old:
+                    moved.append(old)
+                    fight_identity.say_moved("ONE", parsed, old)
             if old:
                 parsed, gone = merge_previous(parsed, old, still_listed=True)
                 # Saved, but not on the page this run. Today they are simply
@@ -919,7 +931,11 @@ def main():
     # Finished events drop off onefc.com's upcoming list, so without this
     # they'd vanish the day after (before results are read) and picks on
     # them would never settle. Re-check them by their saved URL.
-    results += recheck_recent_events(out_file, {e["url"] for e in results}, unread_urls=unread)
+    # (A card found again under a new address counts as read under its old
+    # one too — otherwise its saved copy would be kept next to it, and the
+    # same keys would be in the file twice.)
+    done_urls = {e["url"] for e in results} | {m["url"] for m in moved if m.get("url")}
+    results += recheck_recent_events(out_file, done_urls, unread_urls=unread)
 
     # Bouts seen for the first time get their fight key here, once. Every
     # other bout already carries the key it was given when it was first seen.
