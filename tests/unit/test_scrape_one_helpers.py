@@ -178,6 +178,13 @@ def test_upper_case_no_contest_sticker(text):
     ("WINSTON", False),
     ("Superbest Winnermuaythai", False),
     ("Nico Carrillo", False),
+    # A name can START with a marker word. Stickers are upper case, names are
+    # not — so the marker must not be matched whatever its case (the cheap
+    # way to recognise the mixed-case "No Contest" sticker, bug A2).
+    ("Win Ko Ko", False),
+    ("Win Naing Oo", False),
+    ("Winner Sitkhunma", False),
+    ("Draw Something", False),
     ("", False),
 ])
 def test_result_mark_pattern(text, is_mark):
@@ -192,6 +199,45 @@ def test_result_mark_pattern(text, is_mark):
 ])
 def test_result_mark_glued_to_method(text, is_mark):
     assert bool(scrape.RESULT_MARK_JOINED.match(text)) is is_mark
+
+
+# ── a card with fighters called Win ─────────────────────────────────────────
+
+def bout_block(label, a, b, winner=None, how="TKO (R2)"):
+    """One bout laid out like the live page (compare tests/_fixtures): a photo
+    link per fighter with the result sticker inside it, then the two names."""
+    def url(name):
+        return "https://www.onefc.com/athletes/%s/" % name.lower().replace(" ", "-")
+
+    def face(n, name, won):
+        sticker = (f'<div class="sticker is-win"><span><em>WIN</em> <span>{how}</span> <span>{how}</span></span></div>'
+                   if won else '<div class="sticker"></div>')
+        return f'<a class="face face{n}" href="{url(name)}"><img src="x.png"> {sticker}</a>'
+    return f"""<div class="event-matchup"><div class="title">{label}</div>
+        {face(1, a, winner == "a")} {face(2, b, winner == "b")}
+        <div class="stats"><table><tr class="vs">
+          <td><a href="{url(a)}" title="{a}">{a}</a></td><th>VS</th><td><a href="{url(b)}" title="{b}">{b}</a></td>
+        </tr></table></div></div>"""
+
+
+def test_fighter_whose_first_name_is_win_is_not_a_result_marker(one_today):
+    """Burmese fighters called Win are regulars on Friday Fights cards. If
+    "Win Ko Ko" were read as a WIN sticker he'd vanish from the card and every
+    later bout would be paired off by one — new fight keys for the whole card."""
+    one_today("2026-12-14")
+    page = soup(f"""<html><head><title>ONE Friday Fights 999 - ONE Championship</title>
+        <meta property="og:image" content="https://cdn.onefc.com/x/261204-BKK-OFF999-1800x1200px.jpg"></head><body>
+        {bout_block("Flyweight Muay Thai", "Win Ko Ko", "Saw Min Min", winner="a")}
+        {bout_block("Strawweight Muay Thai", "Kyaw Swar Win", "Win Naing Oo", winner="b", how="Unanimous Decision (R3)")}
+        {bout_block("Bantamweight Muay Thai", "Draw Something", "Ilyas Musaev")}
+        </body></html>""")
+    ev = scrape.parse_event(page, "https://www.onefc.com/events/one-friday-fights-999/")
+    assert ev["status"] == "completed"
+    assert [(f["fighter_a"]["name"], f["fighter_b"]["name"], f["result"]) for f in ev["fights"]] == [
+        ("Win Ko Ko", "Saw Min Min", {"winner": "a", "method": "KO/TKO", "round": 2}),
+        ("Kyaw Swar Win", "Win Naing Oo", {"winner": "b", "method": "Decision", "round": 3}),
+        ("Draw Something", "Ilyas Musaev", None),
+    ]
 
 
 # ── bout labels ─────────────────────────────────────────────────────────────
