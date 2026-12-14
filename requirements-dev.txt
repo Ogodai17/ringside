@@ -1,0 +1,3 @@
+# Only for running the tests (python -m pytest tests/unit -q). The site and
+# the daily workflow need requirements.txt alone.
+pytest>=8
