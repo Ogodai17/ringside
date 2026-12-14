@@ -12,7 +12,8 @@ Server Settings → Integrations → Webhooks and you paste the URL into the
 DISCORD_WEBHOOKS repository secret (one per line or comma-separated). No bot
 application or hosting needed.
 
-What gets posted (one message per kind per run, so a run never spams):
+What gets posted (a webhook gets at most one message of each kind per run,
+so a run never spams):
   • "This week's cards" — every event starting within WINDOW_DAYS that
     hasn't been announced yet: date, venue, headline bouts with odds, and
     links to the preview page and the pick page.
@@ -731,7 +732,8 @@ def main(argv: list[str] | None = None) -> int:
     state["webhooks"] = {h.fingerprint: known.get(h.fingerprint) or {"first_seen": stamp, "failed_runs": 0} for h in hooks}
     for h in hooks:
         if h.fingerprint not in known:
-            print(f"webhook {h.number} [{h.fingerprint}] is new here: it gets this week's cards now and everything from here on.")
+            print(f"webhook {h.number} [{h.fingerprint}] is new here: from now on it gets everything. From before "
+                  f"this run it gets only the cards that have not started yet, no old results.")
 
     deliveries = plan(state, hooks, cards, results)
     if not deliveries:
