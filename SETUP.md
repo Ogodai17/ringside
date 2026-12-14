@@ -78,11 +78,56 @@ to the site. Nothing else — no picks from Discord.
    secret** → Name `DISCORD_WEBHOOKS`, value = the URL. Several servers: one
    URL per line.
 3. Done. The daily run posts upcoming cards within 7 days and results the
-   morning after. Once the database (above) is live, decisions also get the
+   morning after — always after the new data is on the site and picks are
+   settled. Once the database (above) is live, decisions also get the
    People's Scorecard verdict ("Fans say robbery · 72%").
 
 To preview a post without sending: `python scraper/discord_feed.py --dry-run`.
-To re-post something, delete its line from `data/discord_feed_state.json`.
+
+**Adding or removing a server**
+
+- *Add:* put its webhook URL on a new line of the `DISCORD_WEBHOOKS` secret.
+  On the next run that server gets one message with this week's cards. It
+  does not get results from before it was added. After that it gets
+  everything, like the others.
+- *Remove:* delete its line from the secret. Nothing else to do.
+- *Replace* (a server made a new webhook): swap the line. To the feed that is
+  one removed and one added.
+
+**What the feed remembers** — `data/discord_feed_state.json`
+
+The feed writes down what it has posted, so nothing goes out twice. You
+never need to edit this file, but you can read it:
+
+- `sent` has one entry per announcement, with the event's title and which
+  webhooks have it. If one server's webhook fails, only that server gets the
+  post on the next run; the servers that already have it get nothing twice.
+- An event is filed under where it comes from (its onefc.com page or its ESPN
+  number), so it is not announced again when it is renamed.
+- A webhook is listed only as 12 letters and digits, its *fingerprint*. A
+  webhook URL works like a password (whoever has it can post to that
+  channel) and this file is public, so the URL itself is never written
+  there or in the run's log. The fingerprint is safe to show: it is worked
+  out from the URL, but there is no way to work the URL back out of it.
+- `posted` is the list from before the feed kept track per webhook. It is
+  only read, and empties itself as its entries pass 90 days.
+- To post something again: delete its entry from `sent` (and its line from
+  `posted`, if it has one). Keep the file valid — if it can't be read the
+  feed posts nothing and the run turns red, rather than posting the whole
+  week again.
+
+**When a run turns red because of Discord**
+
+- *"Discord post reached nobody"*: no webhook took the post (Discord was
+  down, or the only webhook is broken). Nothing is marked as posted; the
+  next run tries again.
+- *"Discord webhook keeps failing"*: one webhook has failed three runs in a
+  row — most likely that server deleted it. The message says which entry of
+  the secret it is (1 = first line). Remove that line or paste a new URL.
+- *"Discord feed memory unreadable"*: see the last point above.
+
+A single webhook missing a single post does not turn the run red. It shows
+as a yellow warning and is retried by itself.
 
 ---
 
@@ -127,8 +172,8 @@ the real result instead. So, once, **in this order**, each in Supabase →
    line `select settle_all();`
 
 Don't paste `setup.sql` first. The sync job calls `settle_all()` at least once
-a day and on every push to `main`, so there may be only minutes before the
-old picks are refunded. If it happened anyway, run step 2 straight away.
+a day and whenever the site's code or settings change on `main`, so there may
+be only minutes before the old picks are refunded. If it happened anyway, run step 2 straight away.
 
 Until step 3 is done, every sync shows a yellow "Database setup is out of
 date" note in GitHub Actions. That is only a reminder: fights, results and
@@ -149,3 +194,30 @@ normal payouts keep working on the old setup.
   repository's full history, `git fetch --unshallow`).
 - A bout that has left its card takes no new picks ("This bout is no longer
   on the card").
+
+---
+
+# When the daily run says "Not saved"
+
+Each run saves its work to the repository twice: first the fight data and
+the pages, and at the end the Discord feed's memory. If someone else changed
+`main` while the run was working (a merged pull request, an edit on
+GitHub), the save puts the run's files on top of that change and tries
+again, up to four times. Two things can still stop it, and the run then
+turns red:
+
+- **"Not saved — could not push"**: GitHub could not be reached, or `main`
+  kept changing. Nothing to do; the next run builds the files again.
+- **"Not saved — the branch has a different version"**: while the run was
+  working, one of the very files it writes (a data file, a built page) was
+  changed on `main` by someone else. The run does not overwrite that change
+  and does not try to blend the two versions. Nothing to do; the next run
+  starts from the newest version. If you see it on every run, something
+  else is writing those files — ask for help.
+
+In both cases the rest of the run still happened with the fresh data: the
+database was synced and picks were settled. Only the Discord post waits for
+the next run that saves cleanly, so that a results post never links to a
+site that does not show the results yet.
+
+The job never force-pushes, so it cannot remove anyone's commits from `main`.
