@@ -1070,13 +1070,18 @@ def test_a_replaced_opponent_is_a_new_bout_with_a_new_key_and_no_market_line(tmp
     data = run_main(tmp_path, monkeypatch)
     odds.add_odds(data)
     fights = by_names(data["events"][0])
-    assert ("Charles Oliveira", "Diego Lopes") not in fights          # left off the card, as before
     f = fights[("Charles Oliveira", "Diego Lopez")]
     assert f["key"] == sync_db.fight_key("UFC", "UFC 335", "Charles Oliveira", "Diego Lopez") != "f20dw5b"
     assert "odds_src" not in f and "market_for" not in f and "was" not in f["fighter_b"]
+    # The bout that was booked before stays in the file under its key, off
+    # the card for now (it is cancelled once that is certain: test_vanished_ufc.py)
+    old = fights[("Charles Oliveira", "Diego Lopes")]
+    assert old["key"] == "f20dw5b" and old["result"] is None
+    assert old["missing"] == {"since": "2026-12-12T05:30:00Z", "reads": 1}
+    assert data["events"][0]["fights"][-1] is old and "main_event" not in old
     said = capsys.readouterr().out
     assert '[opponent changed] UFC 335: "Charles Oliveira v Diego Lopes" is gone and "Charles Oliveira v Diego Lopez" is new' in said
-    assert "[no longer in the feed] Charles Oliveira v Diego Lopes (key f20dw5b)" in said
+    assert "[off the card for now] UFC 335: Charles Oliveira v Diego Lopes (key f20dw5b)" in said
 
 
 def without_ids(path):
@@ -1230,9 +1235,12 @@ def test_two_unannounced_bouts_on_one_card_are_never_taken_for_each_other(tmp_pa
         c["id"], c["athlete"] = cid, {"displayName": name}
     filled["events"][0]["competitions"].insert(0, extra)
     feed({"20261212": filled})
-    last = by_names(run_main(tmp_path, monkeypatch)["events"][0])
-    assert last[("TBA", "Opponent TBA")]["key"] == tba["401999002"]
-    assert last[("New Fighter", "Other Newcomer")]["key"] == sync_db.fight_key("UFC", "UFC 335", "New Fighter", "Other Newcomer")
+    last = run_main(tmp_path, monkeypatch)["events"][0]
+    still = {f["source_id"]: f for f in last["fights"] if f["fighter_a"]["name"] == "TBA"}
+    assert still["401999002"]["key"] == tba["401999002"] and "missing" not in still["401999002"]
+    assert by_names(last)[("New Fighter", "Other Newcomer")]["key"] == sync_db.fight_key("UFC", "UFC 335", "New Fighter", "Other Newcomer")
+    # the slot that was filled is kept under its own key, off the card for now
+    assert still["401999001"]["key"] == tba["401999001"] and still["401999001"]["missing"]["reads"] == 1
 
 
 def test_a_bout_waiting_for_an_opponent_keeps_its_key_when_espn_renumbers_it(tmp_path, monkeypatch, feed, ufc_now, capsys):
@@ -1405,18 +1413,22 @@ def test_a_run_in_which_espn_gives_no_card_at_all_still_ends_red_and_leaves_the_
     assert (tmp_path / "ufc_events.json").read_text(encoding="utf-8") == before
 
 
-def test_a_card_espn_no_longer_lists_at_all_is_taken_off_and_the_run_says_so(tmp_path, monkeypatch, feed, ufc_now, capsys):
-    """Unchanged: a card that is gone from ESPN's calendar (called off) goes
-    from the site. New: a yellow note, once, because the picks on it wait for
-    the refund and the card would come back as a new one."""
+def test_a_card_espn_no_longer_lists_at_all_stays_and_the_run_says_so(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """A card that is gone from ESPN's calendar used to go from the site at
+    once, and its fight keys with it. Now it stays in the file and the
+    scoreboard of its day is asked. Not there either: marked "unlisted" (no
+    new picks) with a yellow note, once. (How it ends: test_vanished_ufc.py.)"""
     monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT, UFC_335])
     feed({"20261212": scheduled_ufc335(), "20261205": load_espn("20261205")})
     ufc_now("2026-12-07T10:00:00+00:00")
-    run_main(tmp_path, monkeypatch)
+    first = run_main(tmp_path, monkeypatch)["events"]
     capsys.readouterr()
     monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT])
+    asked = feed({"20261212": load_espn("20261219"), "20261205": load_espn("20261205")})   # that day: no card any more
     out = run_main(tmp_path, monkeypatch)["events"]
-    assert [e["source_id"] for e in out] == ["600062700"]
+    assert [e["source_id"] for e in out] == ["600062700", "600061401"]
+    assert "20261212" in asked
+    assert out[1] == {**first[0], "unlisted": {"since": "2026-12-07T10:00:00Z", "reads": 1}}
     assert capsys.readouterr().out.count("::warning title=UFC card no longer listed::UFC 335 (2026-12-12)") == 1
     run_main(tmp_path, monkeypatch)
     assert "::warning" not in capsys.readouterr().out             # said once, not on every run after
