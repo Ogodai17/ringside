@@ -486,7 +486,10 @@ def put_market_line_on_one_fight(site_dir, today=None):
         for ev in loaded.get(p, {}).get("events", []):
             opens_later = (ev.get("start") or ev.get("date") or "")[:10] > today
             f = (ev.get("fights") or [None])[0]
-            if marked or ev.get("status") == "completed" or not opens_later or not f or f.get("result"):
+            # (a bout that is "off the card for now" — scraper/off_card.py —
+            # takes no picks either, so the site shows no tag on it)
+            off = bool(f) and (isinstance(f.get("missing"), dict) or isinstance(ev.get("unlisted"), dict))
+            if marked or ev.get("status") == "completed" or not opens_later or not f or f.get("result") or off:
                 continue
             f["odds"] = [1.75, 2.1]; f["odds_src"] = "market"
             f["market_for"] = [f["fighter_a"]["name"], f["fighter_b"]["name"]]
