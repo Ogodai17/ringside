@@ -365,7 +365,7 @@ def mirror(fight: dict) -> dict:
     return fight
 
 
-_ODDS_FIELDS = ("odds", "p_a", "odds_src", "market_for")
+_ODDS_FIELDS = ("odds", "p_a", "odds_src", "market_for", "market_at")
 
 
 def _carry(f: dict, s: dict, keep_main_event: bool) -> None:
@@ -391,17 +391,20 @@ def _carry(f: dict, s: dict, keep_main_event: bool) -> None:
     if s.get("key"):
         f["key"] = s["key"]
 
-    # A sportsbook line (set once a day by scraper/market_odds.py) stays on
-    # its bout until that script replaces it: picks were made at it.
-    # "market_for" is how scraper/odds.py recognises the line as still valid,
-    # so it follows the names as they are shown now.
+    # A sportsbook line (set once a day by scraper/market_odds.py) is carried
+    # over with its bout: picks were made at it. "market_for" is how
+    # scraper/odds.py recognises the line as still belonging to these two
+    # fighters, so it follows the names as they are shown now. "market_at"
+    # (when the line was set) goes along unchanged: odds.py reads it to take
+    # a line off again that the odds feed has stopped confirming.
     odds = s.get("odds")
     if f.get("odds_src") != "market" and s.get("odds_src") == "market" and isinstance(odds, list) and len(odds) == 2:
         for k in _ODDS_FIELDS:
             f.pop(k, None)
         f["odds"], f["odds_src"] = list(odds), "market"
-        if "p_a" in s:
-            f["p_a"] = s["p_a"]
+        for k in ("p_a", "market_at"):
+            if k in s:
+                f[k] = s[k]
         f["market_for"] = [_name(f.get("fighter_a")), _name(f.get("fighter_b"))]
     elif "odds" not in f:
         for k in ("odds", "p_a"):

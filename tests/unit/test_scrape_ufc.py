@@ -907,6 +907,31 @@ def test_results_run_keeps_the_market_line_the_picks_were_made_at(tmp_path, monk
         [1.5, 2.6], "market", ["Charles Oliveira", "Diego Lopes"])
 
 
+def test_a_line_the_odds_feed_stops_pricing_runs_out(tmp_path, monkeypatch, feed, ufc_now):
+    """The scrapers now carry a sportsbook line from run to run, so a fight
+    the odds feed stopped pricing kept its last line for good. It now goes
+    back to record odds once nobody has confirmed the line for two and a
+    half days — the daily run, day by day, with a feed that prices the fight
+    on day 1 only."""
+    feed({"20261212": scheduled_ufc335()})
+
+    def daily(day, games):
+        now = datetime(2026, 12, day, 10, 0, tzinfo=timezone.utc)
+        ufc_now(now.isoformat())
+        data = run_main(tmp_path, monkeypatch)
+        odds.add_odds(data, now=now)
+        market_odds.apply(data, games, now=now)
+        (tmp_path / "ufc_events.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        f = by_names(data["events"][0])[("Charles Oliveira", "Diego Lopes")]
+        return f["odds"], f.get("odds_src"), f.get("market_at")
+
+    assert daily(1, MARKET_FEED) == ([1.5, 2.6], "market", "2026-12-01T10:00:00Z")
+    assert daily(2, []) == ([1.5, 2.6], "market", "2026-12-01T10:00:00Z")      # one missed day is forgiven
+    assert daily(3, []) == ([1.5, 2.6], "market", "2026-12-01T10:00:00Z")
+    assert daily(4, []) == ([1.86, 1.91], None, None)                         # back to what the records give
+    assert daily(5, MARKET_FEED) == ([1.5, 2.6], "market", "2026-12-05T10:00:00Z")   # priced again: the line is back
+
+
 def test_first_scrape_has_no_odds_fields_at_all(tmp_path, monkeypatch, feed, ufc_now):
     """Odds are added afterwards by scraper/odds.py and scraper/market_odds.py."""
     feed({"20261212": load_espn("20261212"), "20261205": load_espn("20261205")})
@@ -914,7 +939,7 @@ def test_first_scrape_has_no_odds_fields_at_all(tmp_path, monkeypatch, feed, ufc
     out = run_main(tmp_path, monkeypatch)
     for ev in out["events"]:
         for f in ev["fights"]:
-            assert not {"odds", "p_a", "odds_src", "market_for"} & set(f)
+            assert not {"odds", "p_a", "odds_src", "market_for", "market_at"} & set(f)
 
 
 # ── stable fight identity: a re-scrape never moves a bout to another key ────

@@ -539,12 +539,23 @@ def test_merge_keeps_a_sportsbook_line_and_points_it_at_the_names_shown_now():
     """odds.py keeps a market line only while market_for names the two
     fighters as they are listed — so it has to follow a respelled name."""
     saved = saved_card(bout(ufc("Jonny Parsons", "11"), ufc("Jose Henrique", "12"), odds=[1.5, 2.6], p_a=0.634,
-                            odds_src="market", market_for=["Jonny Parsons", "Jose Henrique"]), promo="UFC")
+                            odds_src="market", market_for=["Jonny Parsons", "Jose Henrique"],
+                            market_at="2026-12-01T10:00:00Z"), promo="UFC")
     fresh = card(bout(ufc("José Souza", "12"), ufc("Jonny Parsons", "11")))
     fid.merge_card(fresh, saved, False)
     f = fresh["fights"][0]
     assert (f["odds"], f["p_a"], f["odds_src"]) == ([1.5, 2.6], 0.634, "market")
     assert f["market_for"] == ["Jonny Parsons", "José Souza"] == [f["fighter_a"]["name"], f["fighter_b"]["name"]]
+    # when the line was set goes along unchanged: odds.py counts its age from it
+    assert f["market_at"] == "2026-12-01T10:00:00Z"
+
+
+def test_merge_does_not_date_a_line_that_was_saved_without_a_date():
+    saved = saved_card(bout(ufc("Jonny Parsons", "11"), ufc("Jose Henrique", "12"), odds=[1.5, 2.6], p_a=0.634,
+                            odds_src="market", market_for=["Jonny Parsons", "Jose Henrique"]), promo="UFC")
+    fresh = card(bout(ufc("Jonny Parsons", "11"), ufc("Jose Henrique", "12")))
+    fid.merge_card(fresh, saved, False)
+    assert fresh["fights"][0]["odds_src"] == "market" and "market_at" not in fresh["fights"][0]
 
 
 def test_merge_keeps_anything_else_that_was_saved_with_the_bout():
