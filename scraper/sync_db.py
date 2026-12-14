@@ -10,7 +10,11 @@ Needs:
 
 Without both, it prints a note and exits cleanly.
 
-Fight keys must match the browser exactly (fightKey() in templates/index.html):
+Fight keys: every fight in the data files carries its own ("key"), given
+once by the scrapers and never worked out again — see
+scraper/fight_identity.py. The site reads the same field (mapFight() in
+templates/index.html). Only a fight from a file written before keys were
+saved has none; for it both sides fall back to the old formula,
   'f' + base36(abs(int32 hash of "promotion|event name|fighter A|fighter B"))
 """
 
@@ -26,33 +30,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scraper"))
 import site_config  # noqa: E402
-
-
-def js_hash(s: str) -> int:
-    """Port of the site's hashName(): Java-style 31x hash over UTF-16 code units, int32 wrap."""
-    h = 0
-    data = s.encode("utf-16-le")
-    for i in range(0, len(data), 2):
-        c = data[i] | (data[i + 1] << 8)
-        h = ((h << 5) - h + c) & 0xFFFFFFFF
-    if h >= 0x80000000:
-        h -= 0x100000000
-    return abs(h)
-
-
-def base36(n: int) -> str:
-    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
-    if n == 0:
-        return "0"
-    out = ""
-    while n:
-        n, r = divmod(n, 36)
-        out = digits[r] + out
-    return out
-
-
-def fight_key(promotion: str, event_name: str, a: str, b: str) -> str:
-    return "f" + base36(js_hash(f"{promotion}|{event_name}|{a}|{b}"))
+# The key formula lives in fight_identity.py now; the names are kept here
+# because other scripts and the tests import them from this file.
+from fight_identity import base36, fight_key, js_hash, key_of  # noqa: E402,F401
 
 
 def discipline(d: str) -> str:
@@ -90,7 +70,7 @@ def rows_from_data(seen_at=None):
                 if not (a and b and len(odds) == 2 and all(isinstance(x, (int, float)) and x > 1 for x in odds)):
                     continue
                 row = {
-                    "fight_key": fight_key(promo, ev_name, a, b),
+                    "fight_key": key_of(promo, ev_name, f),
                     "promotion": promo, "event_name": ev_name, "event_date": date, "starts_at": starts,
                     "fighter_a": a, "fighter_b": b,
                     "discipline": discipline(f.get("discipline", "mma")),

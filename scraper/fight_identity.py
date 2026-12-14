@@ -1,0 +1,556 @@
+#!/usr/bin/env python3
+"""
+Which fight is which.
+
+Every pick is stored against a fight's KEY, a short code like "fqc937o".
+The key used to be worked out again on every run from the event's name and
+the two fighters' names as the page showed them that day — so each time
+onefc.com corrected a spelling, or ESPN listed the two corners the other way
+round, the fight got a new key and every pick on the old one was stranded.
+
+Now a fight gets its key ONCE, the first time it is seen, and the key is
+saved with the fight in the data file ("key"). From then on the key is read
+from the file, never worked out again. This file is the one place that
+
+  * works out a brand-new fight's first key (the same formula as before, so
+    everything that already exists keeps its key),
+  * decides whether a bout on a freshly read card is a bout we already have
+    (by who is fighting — the fighters' ids at the source — not by how the
+    names are spelled or which corner is listed first), and
+  * carries what we already knew about a bout (its key, which corner is "A",
+    its result, a sportsbook line) over to the freshly read card.
+
+Words used below
+  fresh   the card as it was read from onefc.com / ESPN in this run
+  saved   the card as it stands in data/events.json / data/ufc_events.json
+          from the previous run
+  source id   what the source itself calls a thing: for an event the last
+          part of its onefc.com address ("one-friday-fights-181") or ESPN's
+          event number; for a fighter the last part of the onefc.com profile
+          address or ESPN's athlete number; for a UFC bout ESPN's bout number
+
+No network in here, and nothing here reads the clock.
+"""
+
+import difflib
+import json
+import re
+import unicodedata
+from pathlib import Path
+
+SIDES = ("fighter_a", "fighter_b")
+
+
+# ── the key formula (unchanged since the site went live) ────────────────────
+
+def js_hash(s: str) -> int:
+    """Port of the site's hashName(): Java-style 31x hash over UTF-16 code units, int32 wrap."""
+    h = 0
+    data = s.encode("utf-16-le")
+    for i in range(0, len(data), 2):
+        c = data[i] | (data[i + 1] << 8)
+        h = ((h << 5) - h + c) & 0xFFFFFFFF
+    if h >= 0x80000000:
+        h -= 0x100000000
+    return abs(h)
+
+
+def base36(n: int) -> str:
+    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    if n == 0:
+        return "0"
+    out = ""
+    while n:
+        n, r = divmod(n, 36)
+        out = digits[r] + out
+    return out
+
+
+def fight_key(promotion: str, event_name: str, a: str, b: str, again: int = 1) -> str:
+    """A fight's FIRST key: 'f' + the hash of "promotion|event name|fighter A|fighter B".
+
+    Only for a fight that has no key yet. Anything that wants the key of a
+    fight in the data files must use key_of() instead.
+
+    again: 2, 3, … when the plain key is already taken by a different fight
+    (see give_first_keys) — the same text with "|2", "|3", … on the end."""
+    text = f"{promotion}|{event_name}|{a}|{b}"
+    if again > 1:
+        text += f"|{again}"
+    return "f" + base36(js_hash(text))
+
+
+def _name(fighter) -> str:
+    name = fighter.get("name") if isinstance(fighter, dict) else None
+    return name if isinstance(name, str) else ""
+
+
+def key_of(promotion: str, event_name: str, fight: dict) -> str:
+    """The key of a fight from a data file: the saved one. Only a fight from
+    a file written before keys were saved has none, and gets what the old
+    formula gives for the names in the file."""
+    return fight.get("key") or fight_key(promotion, event_name, _name(fight.get("fighter_a")),
+                                         _name(fight.get("fighter_b")))
+
+
+# ── source ids ──────────────────────────────────────────────────────────────
+
+def one_event_id(url: str) -> str:
+    """'one-friday-fights-181' from https://www.onefc.com/events/one-friday-fights-181/"""
+    m = re.search(r"/events/([^/?#]+)", url or "")
+    return m.group(1).lower() if m else ""
+
+
+def espn_event_id(url: str) -> str:
+    """'600061401' from https://www.espn.com/mma/fightcenter/_/id/600061401/league/ufc
+    (ESPN writes this address with and without the "/league/ufc" ending)."""
+    m = re.search(r"/id/(\d+)", url or "")
+    return m.group(1) if m else ""
+
+
+def event_id(ev: dict) -> str:
+    """An event's source id: the saved one, or — for a file written before
+    ids were saved — read from the event's saved address."""
+    if ev.get("source_id"):
+        return str(ev["source_id"])
+    url = ev.get("url") or ""
+    return one_event_id(url) if "/events/" in url else espn_event_id(url)
+
+
+def fighter_id(fighter: dict) -> str:
+    """A fighter's source id: ESPN's athlete number when the file has it
+    ("source_id"), else the last part of the onefc.com profile address
+    (https://www.onefc.com/athletes/panpayak/ -> "panpayak"). "" when there
+    is neither — then only the name can say who it is."""
+    if not isinstance(fighter, dict):
+        return ""
+    if fighter.get("source_id"):
+        return str(fighter["source_id"]).lower()
+    m = re.search(r"/athletes/([^/?#]+)", fighter.get("profile") or "")
+    return m.group(1).lower() if m else ""
+
+
+# ── names ───────────────────────────────────────────────────────────────────
+
+def norm_name(name: str) -> str:
+    """A name without accents, capitals or punctuation: 'José  Souza' -> 'jose souza'.
+    An apostrophe of any kind joins what it stands between (O'Malley, O’Malley -> omalley)."""
+    plain = re.sub(r"['’‘`´]", "", name or "")
+    plain = unicodedata.normalize("NFKD", plain).encode("ascii", "ignore").decode().lower()
+    words = re.findall(r"[a-z0-9]+", plain)
+    return " ".join(words) if words else re.sub(r"\s+", " ", (name or "").strip().casefold())
+
+
+# What the feeds write where a fighter hasn't been announced. Such a "name"
+# says nothing about who will fight, so it never makes two bouts the same.
+_PLACEHOLDERS = {"", "tba", "tbd", "opponent tba", "opponent tbd", "to be announced", "to be determined"}
+
+
+def is_placeholder(name: str) -> bool:
+    return norm_name(name) in _PLACEHOLDERS
+
+
+RESPELLED_WORD = 0.8    # how alike two words must be to pass for one word spelled two ways
+
+
+def names_close(a: str, b: str) -> bool:
+    """True when b reads like a (already normalised) written a little
+    differently: the same number of words, and each word nearly the same —
+    'marats jankovskis' / 'marat jankovskij', 'moses mokharidx' / 'moses
+    mokhari'. Deliberately word by word: many Thai fighters carry their gym's
+    name ('Nuapayak Jitmuangnon', 'Anusorn Jitmuangnon'), so two different
+    people can share most of the letters of their full names."""
+    wa, wb = a.split(), b.split()
+    if not wa or not wb or a == b:
+        return False
+    alike = lambda x, y: difflib.SequenceMatcher(None, x, y).ratio()
+    if len(wa) == len(wb):
+        return all(alike(x, y) >= RESPELLED_WORD for x, y in zip(wa, wb))
+    return alike("".join(wa), "".join(wb)) >= 0.9      # 'sit khuntab' / 'sitkhuntab'
+
+
+# ── is this bout one we already have? ───────────────────────────────────────
+
+class _Corner:
+    """What is known about one fighter of one bout."""
+
+    def __init__(self, fighter):
+        fighter = fighter if isinstance(fighter, dict) else {}
+        raw = _name(fighter)
+        self.tba = is_placeholder(raw)
+        self.name = norm_name(raw)
+        self.id = "" if self.tba else fighter_id(fighter)
+        self.record = (fighter.get("record") or "").strip()
+        self.country = (fighter.get("country") or "").strip().lower()
+
+
+class _Bout:
+    def __init__(self, fight):
+        self.fight = fight
+        self.a, self.b = _Corner(fight.get("fighter_a")), _Corner(fight.get("fighter_b"))
+        self.id = str(fight.get("source_id") or "")
+        self.tba = self.a.tba or self.b.tba
+
+
+def _same_person(x: _Corner, y: _Corner) -> bool:
+    """Sure: the same id at the source, or the very same name."""
+    if x.tba or y.tba:
+        return False
+    if x.id and y.id and x.id == y.id:
+        return True
+    return bool(x.name) and x.name == y.name
+
+
+def _maybe_respelled(x: _Corner, y: _Corner, ids_follow_spelling: bool) -> bool:
+    """Not sure, but plausible: the same person under a corrected name.
+
+    ids_follow_spelling: True for ONE, where a fighter's id is the last part
+    of the profile address and is corrected together with the name
+    (moses-mokharidx -> moses-mokhari). False for ESPN, whose athlete numbers
+    never change: two different numbers are two different people."""
+    if x.tba or y.tba or not x.name or not y.name:
+        return False
+    if x.id and y.id and x.id != y.id and not ids_follow_spelling:
+        return False
+    if x.country and y.country and x.country != y.country:
+        return False
+    if names_close(x.name, y.name):
+        return True
+    # A UFC file saved before ids were kept has only names. ESPN once renamed
+    # "Jose Henrique" to "José Souza" (the same man: same record, country and
+    # opponent). Accept that much and no more: a word in common, and the same
+    # record and country, both actually known.
+    if not ids_follow_spelling and not (x.id and y.id):
+        shared = {w for w in x.name.split() if len(w) >= 3} & set(y.name.split())
+        return bool(shared) and x.record != "" and x.record == y.record and x.country != "" and x.country == y.country
+    return False
+
+
+def _way_round(f: _Bout, s: _Bout, a_test, b_test=None):
+    """False when f and s are the same bout listed the same way round, True
+    when listed with the corners swapped, None when not the same bout.
+    a_test must hold for one pair of corners and b_test for the other."""
+    b_test = b_test or a_test
+    if a_test(f.a, s.a) and b_test(f.b, s.b) or b_test(f.a, s.a) and a_test(f.b, s.b):
+        return False
+    if a_test(f.a, s.b) and b_test(f.b, s.a) or b_test(f.a, s.b) and a_test(f.b, s.a):
+        return True
+    return None
+
+
+def match_bouts(fresh: list[dict], saved: list[dict], ids_follow_spelling: bool):
+    """Pair each freshly read bout with the saved bout it is, within ONE event.
+
+    Returns (pairs, unseen):
+      pairs   one (fresh fight, saved fight, how, flipped) per fresh bout that
+              is a bout we already have. flipped = the page now lists the
+              corners the other way round. how is
+                "same"       both fighters are the same people — the same ids
+                             at the source or the very same names
+                "respelled"  one fighter is the same, and the other has
+                             nearly the same name: taken as the same person
+                             under a corrected spelling
+                "tba"        a bout with a fighter still to be announced,
+                             found again by ESPN's bout number
+      unseen  saved bouts that are on no fresh bout: gone from the card (or
+              one of their fighters was replaced, which makes a new bout).
+
+    A fresh bout in no pair is new. The rules lean towards "new": a bout
+    wrongly taken for a saved one would hand its picks to the wrong fight,
+    while a bout wrongly taken for new only gets its stakes refunded.
+      * One fighter the same and the other replaced by somebody else is a
+        NEW bout — the picks were made on a different fight.
+      * A name is only ever compared within this one event, so a rematch on
+        a later card can't be mistaken for the first fight.
+      * ESPN's bout number alone proves nothing (the same slot can be given
+        to a new matchup); the fighters have to agree as well. It only
+        decides between bouts that can't be told apart otherwise.
+    """
+    F, S = [_Bout(f) for f in fresh], [_Bout(s) for s in saved]
+    taken, pairs = set(), {}          # positions in S already paired; position in F -> (position in S, how, flipped)
+
+    def free():
+        return [j for j in range(len(S)) if j not in taken]
+
+    def claim(i, j, how, flipped):
+        taken.add(j)
+        pairs[i] = (j, how, flipped)
+
+    # 1. Both fighters surely the same. If the page somehow has several
+    #    candidates, the one with the same bout number wins, then the first.
+    for i, f in enumerate(F):
+        if f.tba:
+            continue
+        found = [(j, _way_round(f, S[j], _same_person)) for j in free() if not S[j].tba]
+        found = [(j, w) for j, w in found if w is not None]
+        if found:
+            found.sort(key=lambda jw: not (f.id and f.id == S[jw[0]].id))
+            claim(i, found[0][0], "same", found[0][1])
+
+    # 2. A fighter still to be announced. "TBA v Opponent TBA" can be on a
+    #    card more than once, so the names say nothing: the bout number has
+    #    to match — or, against a file saved before bout numbers were kept,
+    #    there has to be exactly one such bout on each side.
+    def tba_alike(x, y):
+        return x.name == y.name if (x.tba or y.tba) else _same_person(x, y)
+
+    for i, f in enumerate(F):
+        if not f.tba:
+            continue
+        found = [(j, _way_round(f, S[j], tba_alike)) for j in free() if S[j].tba]
+        found = [(j, w) for j, w in found if w is not None]
+        by_number = [(j, w) for j, w in found if f.id and f.id == S[j].id]
+        if by_number:
+            claim(i, by_number[0][0], "tba", by_number[0][1])
+            continue
+        unnumbered = [(j, w) for j, w in found if not (f.id and S[j].id)]
+        twins = [k for k, g in enumerate(F) if k != i and g.tba and k not in pairs
+                 and _way_round(f, g, tba_alike) is not None]
+        if len(unnumbered) == 1 and len(found) == 1 and not twins:
+            claim(i, unnumbered[0][0], "tba", unnumbered[0][1])
+
+    # 3. One fighter surely the same, the other plausibly the same person
+    #    respelled — and only when nothing else on either card could be meant.
+    def respelled(f, s):
+        return _way_round(f, s, _same_person, lambda x, y: _maybe_respelled(x, y, ids_follow_spelling))
+
+    left_f = [i for i, f in enumerate(F) if i not in pairs and not f.tba]
+    left_s = [j for j in free() if not S[j].tba]
+    could = {(i, j): w for i in left_f for j in left_s if (w := respelled(F[i], S[j])) is not None}
+    for (i, j), w in could.items():
+        if sum(1 for (i2, j2) in could if i2 == i) == 1 and sum(1 for (i2, j2) in could if j2 == j) == 1:
+            claim(i, j, "respelled", w)
+
+    out = [(F[i].fight, S[j].fight, how, flipped) for i, (j, how, flipped) in sorted(pairs.items())]
+    return out, [S[j].fight for j in free()]
+
+
+# ── carrying a saved bout over to the fresh card ────────────────────────────
+
+def mirror(fight: dict) -> dict:
+    """Swap the two corners of a bout in place, with everything that says
+    "A" or "B": the fighters, who won, the odds pair, A's win chance and the
+    names a sportsbook line was taken for."""
+    for k in [k for k in fight if k.endswith("_a") and k[:-2] + "_b" in fight]:
+        other = k[:-2] + "_b"
+        fight[k], fight[other] = fight[other], fight[k]
+    r = fight.get("result")
+    if isinstance(r, dict) and r.get("winner") in ("a", "b"):
+        fight["result"] = {**r, "winner": "b" if r["winner"] == "a" else "a"}
+    for k in ("odds", "market_for"):
+        if isinstance(fight.get(k), list) and len(fight[k]) == 2:
+            fight[k] = fight[k][::-1]
+    if isinstance(fight.get("p_a"), (int, float)) and not isinstance(fight["p_a"], bool):
+        fight["p_a"] = round(1 - fight["p_a"], 3)
+    return fight
+
+
+_ODDS_FIELDS = ("odds", "p_a", "odds_src", "market_for")
+
+
+def _carry(f: dict, s: dict, keep_main_event: bool) -> None:
+    """Give fresh bout f (already turned to the saved way round) everything
+    the saved bout s knows that the fresh read doesn't."""
+    for side in SIDES:
+        ff, sf = f.get(side), s.get(side)
+        if not isinstance(ff, dict) or not isinstance(sf, dict):
+            continue
+        # The name on screen follows the page. Earlier spellings are kept in
+        # "was": a visitor who isn't signed in has their pick saved in the
+        # browser under the name it had when they made it, and the site
+        # needs to know that name still means this fighter.
+        for k, v in sf.items():
+            if k != "was" and (k not in ff or not ff[k]):
+                ff[k] = v
+        earlier = [n for n in (sf.get("was") or []) + [sf.get("name")] if n and n != ff.get("name")]
+        if earlier:
+            ff["was"] = list(dict.fromkeys(earlier))
+        else:
+            ff.pop("was", None)
+
+    if s.get("key"):
+        f["key"] = s["key"]
+
+    # A sportsbook line (set once a day by scraper/market_odds.py) stays on
+    # its bout until that script replaces it: picks were made at it.
+    # "market_for" is how scraper/odds.py recognises the line as still valid,
+    # so it follows the names as they are shown now.
+    odds = s.get("odds")
+    if f.get("odds_src") != "market" and s.get("odds_src") == "market" and isinstance(odds, list) and len(odds) == 2:
+        for k in _ODDS_FIELDS:
+            f.pop(k, None)
+        f["odds"], f["odds_src"] = list(odds), "market"
+        if "p_a" in s:
+            f["p_a"] = s["p_a"]
+        f["market_for"] = [_name(f.get("fighter_a")), _name(f.get("fighter_b"))]
+    elif "odds" not in f:
+        for k in ("odds", "p_a"):
+            if k in s:
+                f[k] = s[k]
+
+    for k, v in s.items():
+        if k in SIDES or k in _ODDS_FIELDS or k in ("key", "result", "main_event"):
+            continue
+        if k not in f:
+            f[k] = v
+    if keep_main_event and s.get("main_event") and "main_event" not in f:
+        f["main_event"] = s["main_event"]
+
+    # A result we already had is never replaced by "no result", and a
+    # cancelled bout stays cancelled: its picks were already refunded.
+    old_r = s.get("result")
+    if old_r and (old_r.get("winner") == "void" or not f.get("result")):
+        f["result"] = old_r
+
+
+def merge_card(fresh_ev: dict, saved_ev: dict, ids_follow_spelling: bool) -> dict:
+    """Bring what the saved card knows into the freshly read card of the
+    same event. Changes fresh_ev's bouts in place:
+
+      * a bout we already have keeps its saved key and its saved A/B order
+        (if the page now lists the corners the other way round, the fresh
+        bout is turned back, result and all);
+      * names, records, labels and the order of the card are the page's;
+      * a saved result, sportsbook line and fighter details the fresh read
+        lacks are kept.
+
+    Bouts that are new get no key here (see give_first_keys). Saved bouts
+    that are not on the fresh card are NOT added back — the caller decides
+    what happens to them. Returns
+      {"pairs":  [(fresh fight, saved fight, how, flipped), …]  — see match_bouts,
+       "new":    fresh fights that are no saved bout,
+       "unseen": saved fights that are on no fresh bout,
+       "renamed": [(old name, new name), …] fighters whose name changed}"""
+    fresh = [f for f in fresh_ev.get("fights") or [] if isinstance(f, dict)]
+    saved = [s for s in saved_ev.get("fights") or [] if isinstance(s, dict)]
+    pairs, unseen = match_bouts(fresh, saved, ids_follow_spelling)
+    page_names_main_event = any(f.get("main_event") for f in fresh)
+    renamed = []
+    for f, s, _how, flipped in pairs:
+        if flipped:
+            mirror(f)
+        renamed += [(_name(s.get(side)), _name(f.get(side))) for side in SIDES
+                    if _name(s.get(side)) and _name(f.get(side)) and _name(s.get(side)) != _name(f.get(side))]
+        _carry(f, s, keep_main_event=not page_names_main_event)
+    paired = {id(f) for f, _s, _how, _flipped in pairs}
+    return {"pairs": pairs, "new": [f for f in fresh if id(f) not in paired], "unseen": unseen, "renamed": renamed}
+
+
+def vs(fight: dict) -> str:
+    return f"{_name(fight.get('fighter_a')) or '?'} v {_name(fight.get('fighter_b')) or '?'}"
+
+
+def say_what_changed(report: dict, promotion: str, event_name: str) -> None:
+    """Print, for the run's log, what merge_card() found on one card. Routine
+    things are plain lines; a match made on a nearly-identical name is a
+    yellow warning on the run, because a person may want to look at it."""
+    for f, s, how, flipped in report["pairs"]:
+        if flipped:
+            print(f"  [corners swapped on the page] {event_name}: kept as \"{vs(f)}\" so every pick stays on its fighter")
+        if how == "respelled":
+            print(f"::warning title={promotion} bout matched on a respelled name::{event_name}: \"{vs(s)}\" is now "
+                  f"\"{vs(f)}\". One fighter is the same and the other name is nearly the same, so this is taken as "
+                  f"the same bout and it keeps its key ({f.get('key')}). If they are two different people, the picks "
+                  f"made before the change are on the wrong fight.")
+    for old, new in report["renamed"]:
+        print(f"  [name changed on the page] {event_name}: \"{old}\" is now \"{new}\" (same fight, same key)")
+    # One fighter stays and the other is replaced: say so, it explains a new key.
+    for s in report["unseen"]:
+        for f in report["new"]:
+            if _way_round(_Bout(f), _Bout(s), _same_person, lambda x, y: True) is not None:
+                print(f"  [opponent changed] {event_name}: \"{vs(s)}\" is gone and \"{vs(f)}\" is new — "
+                      f"a different bout, with its own key")
+
+
+# ── reading the saved file, and giving keys ─────────────────────────────────
+
+def _fights(ev) -> list[dict]:
+    fights = ev.get("fights") if isinstance(ev, dict) else None
+    return [f for f in fights if isinstance(f, dict)] if isinstance(fights, list) else []
+
+
+def stamp_saved(data: dict, default_promo: str) -> list[dict]:
+    """The events of a saved data file, with what files from before this
+    change don't have yet written in: each event's source id (read from its
+    saved address) and each fight's key — worked out from the SAVED event
+    name and the SAVED fighter names, which is exactly the key the database
+    and visitors' browsers already hold for it. Fights that have a key are
+    left alone."""
+    events = [ev for ev in (data.get("events") or []) if isinstance(ev, dict)]
+    for ev in events:
+        if not ev.get("source_id") and event_id(ev):
+            ev["source_id"] = event_id(ev)
+        promo = ev.get("promotion") or data.get("promotion") or default_promo
+        for f in _fights(ev):
+            a, b = _name(f.get("fighter_a")), _name(f.get("fighter_b"))
+            if not f.get("key") and a and b:
+                f["key"] = fight_key(promo, ev.get("name") or "Event", a, b)
+    return events
+
+
+def load_saved(path: Path, default_promo: str) -> list[dict] | None:
+    """The saved events of a data file (see stamp_saved). None when there is
+    no such file or it can't be read — the scrapers then carry on as on a
+    first run."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return stamp_saved(data, default_promo)
+
+
+def keys_in(events) -> set:
+    return {f["key"] for ev in events or [] for f in _fights(ev) if f.get("key")}
+
+
+def find_event(fresh_ev: dict, saved_events: list[dict]) -> dict | None:
+    """The saved event a freshly read one is: the same source id. Never by
+    name alone — every UFC Fight Night is called "UFC Fight Night". Only when
+    one of the two has no id at all (it has no address) do name and date
+    together decide."""
+    want = event_id(fresh_ev)
+    for ev in saved_events or []:
+        have = event_id(ev)
+        if want and have:
+            if want == have:
+                return ev
+        elif fresh_ev.get("name") and (ev.get("name"), ev.get("date")) == (fresh_ev.get("name"), fresh_ev.get("date")):
+            return ev
+    return None
+
+
+def give_first_keys(events: list[dict], default_promo: str, taken: set, file_promo: str | None = None) -> int:
+    """Give every fight that has no key yet its first one, and return how
+    many were given. `taken` is every key already in use (in both data files
+    as they were saved, plus the ones given here; it is added to).
+
+    The first key is what the formula has always given for the names shown,
+    so the database, saved picks and pages still open in a browser agree on
+    it. If that key already belongs to a DIFFERENT fight — the same two
+    fighters meeting again on another card with the same name, such as two
+    "UFC Fight Night"s — the new fight must not share it (its picks would be
+    settled on the other fight's result). It then gets the formula's answer
+    for the same text with "|2" on the end ("|3" if that is taken too, and so
+    on): always the same answer for the same situation."""
+    given = 0
+    for ev in events:
+        promo = ev.get("promotion") or file_promo or default_promo
+        name = ev.get("name") or "Event"
+        for f in _fights(ev):
+            a, b = _name(f.get("fighter_a")), _name(f.get("fighter_b"))
+            if f.get("key") or not (a and b):
+                continue
+            n, key = 1, fight_key(promo, name, a, b)
+            while key in taken:
+                n += 1
+                key = fight_key(promo, name, a, b, again=n)
+            if n > 1:
+                print(f"::warning title={promo} fight key already in use::{name}: \"{a} v {b}\" is a new bout, but "
+                      f"its usual key {fight_key(promo, name, a, b)} belongs to another fight. It was given {key} "
+                      f"instead, so the two can't share picks or a result.")
+            f["key"] = key
+            taken.add(key)
+            given += 1
+    return given

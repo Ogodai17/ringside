@@ -16,8 +16,10 @@ import pytest
 import sync_db
 
 # Keys produced by the site's own fightKey() (templates/index.html) for real
-# bouts from the fixtures, worked out once in a JavaScript engine. If
-# fight_key() ever disagrees with these, every stored pick is orphaned.
+# bouts from the fixtures, worked out once in a JavaScript engine. fight_key()
+# gives a bout its FIRST key, and the keys of everything saved before keys
+# were kept in the data files: if it ever disagrees with these, every stored
+# pick is orphaned.
 KNOWN_KEYS = [
     ("ONE", "ONE Friday Fights 181 & The Inner Circle 41", "Kumanthong Jitmuangnon", "Berkbarn Lookmuangpet", "fif3fjj"),
     ("ONE", "ONE Friday Fights 181 & The Inner Circle 41", "No ContestNC", "No ContestNC", "f7uci5k"),
@@ -39,7 +41,9 @@ def test_fight_key_matches_the_site(promo, event, a, b, key):
 
 
 def test_fight_key_changes_when_a_bout_is_flipped_or_renamed():
-    """Why a flipped or respelled bout loses its picks: it's a different key."""
+    """Why a fight's key is saved with it and never worked out a second time
+    (scraper/fight_identity.py): the formula gives a flipped or respelled
+    bout a different key, and the picks would stay behind on the old one."""
     event = "ONE Friday Fights 181 & The Inner Circle 41"
     key = sync_db.fight_key("ONE", event, "Panpayak Jitmuangnon", "Lamnamoonlek TDed99")
     assert key != sync_db.fight_key("ONE", event, "Lamnamoonlek TDed99", "Panpayak Jitmuangnon")
