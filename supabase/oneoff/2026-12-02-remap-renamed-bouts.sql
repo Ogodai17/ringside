@@ -47,13 +47,21 @@
 --   expiry sweep in the new supabase/setup.sql.
 --
 -- How each pair was checked
---   Replayed every committed version of data/events.json and
---   data/ufc_events.json (tests/history_replay.py). ONE pairs: both fighters'
---   onefc.com profile links are the same in the old and the new listing.
+--   Replayed every committed version of data/events.json (88, the first from
+--   2026-09-17) and data/ufc_events.json (74, the first from 2026-10-26) up to
+--   commit 2566019 of 2026-12-14 01:28 UTC, with tests/history_replay.py on
+--   the repository's WHOLE history (a shallow clone shows only its newest
+--   commits; the first version of this list was made from one and missed the
+--   three bouts of 2026-11-05 below).
+--   The database went live with commit 737ea2a on 2026-11-05 05:45 UTC, so
+--   only bouts that were listed at or after that moment can hold picks.
+--   ONE pairs: both fighters' onefc.com profile links are the same in the old
+--   and the new listing (two exceptions, explained at their rows).
 --   UFC pairs (ESPN gives no profile links): the same two full names on the
 --   same card, with records that follow on from one listing to the next.
 --   Keys are scraper/sync_db.py fight_key() of the names shown;
---   tests/unit/test_oneoff_remap.py checks every one of them.
+--   tests/unit/test_oneoff_remap.py checks every one of them, and checks the
+--   list against the history again.
 --
 -- Looked at and NOT included
 --   * ONE Friday Fights 181 — "Kumanthong Jitmuangnon v Berkbarn
@@ -69,6 +77,12 @@
 --     Juan Diaz", UFC Fight Night "Israel Adesanya v Shara Magomedov", UFC 335
 --     "Damian Pinas v Baisangur Susurkaev", and every other line of the
 --     history replay that has no "same fighters now listed as" entry.
+--   * Renamed, but only ever listed before the database was live, so no pick
+--     can be on the old key: UFC Fight Night "Jonny Parsons v Jose Henrique"
+--     (fxisfw0, last listed 2026-11-02; later "Jonny Parsons v José Souza"),
+--     and two ONE Friday Fights 176 bouts whose first fighter was misread as
+--     "WINTKO (R1)TKO (R1)" / "WINTKO (R2)TKO (R2)" (ffeckws, f2u1afh, last
+--     listed 2026-10-30).
 
 begin;
 
@@ -81,6 +95,21 @@ create temp table paf_remap (
 ) on commit drop;
 
 insert into paf_remap (old_key, new_key, flipped, bout) values
+  -- ONE Friday Fights 177 & The Inner Circle 37 (2026-11-06)
+  --   both listed under the old spelling until the evening of 2026-11-05,
+  --   the first day accounts were open
+  --   fandd6t  Chatpet Suablackmuaythai v Saipetlek Rongsamak Orborjor Udon Thani
+  --   survivor fd0mjvp  Chatpet NP Suablackmuaythai v Saipetlek Rongsamak Orborjor Udon Thani
+  --   (profile links chatpet-suablackmuaythai +
+  --   saipetlek-rongsamak-orborjor-udon-thani in both)
+  ('fandd6t', 'fd0mjvp', false, 'ONE FF177: Chatpet Suablackmuaythai v Saipetlek Rongsamak Orborjor Udon Thani → Chatpet NP Suablackmuaythai v …'),
+  --   ffflvwx  Marats Jankovskis v Retsu Sashida
+  --   survivor fmxphul  Marat Jankovskij v Retsu Sashida
+  --   (Sashida's profile link is the same. Jankovskij's link was corrected
+  --   with his name, marats-jankovskis → marat-jankovskij; same bout number,
+  --   weight class, country (Latvia) and odds in the listing before and the
+  --   listing after.)
+  ('ffflvwx', 'fmxphul', false, 'ONE FF177: Marats Jankovskis v Retsu Sashida → Marat Jankovskij v Retsu Sashida'),
   -- ONE Friday Fights 181 & The Inner Circle 41 (2026-12-04)
   --   three old spellings of one bout, all listed Panpayak first:
   --     fgw2tid  Panpayak Jitmuangnon v Lamnamoonlek Torfunfarm
@@ -115,7 +144,12 @@ insert into paf_remap (old_key, new_key, flipped, bout) values
   -- UFC 334 (2026-11-14)
   --   fx70jdr  Juan Diaz v Alatengheili
   --   survivor fr09ci5  Alatengheili v Juan Diaz
-  ('fx70jdr', 'fr09ci5', true,  'UFC 334: Juan Diaz v Alatengheili → Alatengheili v Juan Diaz');
+  ('fx70jdr', 'fr09ci5', true,  'UFC 334: Juan Diaz v Alatengheili → Alatengheili v Juan Diaz'),
+  -- UFC Fight Night (2026-11-21)
+  --   fq03oqp  Asu Almabayev v Kyoji Horiguchi   (until 2026-11-05, the first
+  --            day accounts were open; records 24-3-0 / 36-6-0)
+  --   survivor fjozjz   Kyoji Horiguchi v Asu Almabayev   (same records, swapped)
+  ('fq03oqp', 'fjozjz', true,   'UFC Fight Night 2026-11-21: Asu Almabayev v Kyoji Horiguchi → Kyoji Horiguchi v Asu Almabayev');
 
 -- A surviving key must never also be an old key: that is what makes a second
 -- run harmless (nothing it moved can be moved, or flipped, again).

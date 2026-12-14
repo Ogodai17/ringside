@@ -17,7 +17,13 @@ jobs:
   unit:
     runs-on: ubuntu-latest
     steps:
+      # The whole history, not just the newest commit: test_oneoff_remap.py
+      # replays every committed data file to check the list of renamed bouts,
+      # and a bout re-keyed before a shallow clone's oldest commit is
+      # invisible to it. On CI that test fails without the history.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:

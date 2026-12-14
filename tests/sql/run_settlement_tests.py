@@ -804,6 +804,15 @@ OLD_PAV = fight_key("UFC", "UFC 335", "Sergei Pavlovich", "Alex Pereira")
 NEW_PAV = fight_key("UFC", "UFC 335", "Alex Pereira", "Sergei Pavlovich")
 # a pair whose survivor won't be in the test database
 OLD_DIAZ = fight_key("UFC", "UFC 334", "Juan Diaz", "Alatengheili")
+# the three bouts re-keyed on 2026-11-05, the first day accounts were open
+FF177 = "ONE Friday Fights 177 & The Inner Circle 37"
+SAIPETLEK = "Saipetlek Rongsamak Orborjor Udon Thani"
+OLD_CHAT = fight_key("ONE", FF177, "Chatpet Suablackmuaythai", SAIPETLEK)
+NEW_CHAT = fight_key("ONE", FF177, "Chatpet NP Suablackmuaythai", SAIPETLEK)
+OLD_JANK = fight_key("ONE", FF177, "Marats Jankovskis", "Retsu Sashida")
+NEW_JANK = fight_key("ONE", FF177, "Marat Jankovskij", "Retsu Sashida")
+OLD_HORI = fight_key("UFC", "UFC Fight Night", "Asu Almabayev", "Kyoji Horiguchi")
+NEW_HORI = fight_key("UFC", "UFC Fight Night", "Kyoji Horiguchi", "Asu Almabayev")
 
 
 def remap_world(w):
@@ -829,7 +838,8 @@ def remap_world(w):
 def test_remap_keys_in_the_test_are_the_ones_in_the_file():
     text = REMAP_SQL.read_text(encoding="utf-8")
     for old, new, flipped in ((OLD_T, NEW_PAN, "true"), (OLD_T99, NEW_PAN, "true"), (OLD_D99, NEW_PAN, "true"),
-                              (OLD_GING, NEW_GING, "false"), (OLD_PAV, NEW_PAV, "true")):
+                              (OLD_GING, NEW_GING, "false"), (OLD_PAV, NEW_PAV, "true"),
+                              (OLD_CHAT, NEW_CHAT, "false"), (OLD_JANK, NEW_JANK, "false"), (OLD_HORI, NEW_HORI, "true")):
         assert re.search(rf"\('{old}', '{new}', {flipped},", text), (old, new, flipped)
 
 
@@ -859,7 +869,7 @@ def test_remap_moves_picks_to_the_real_result_and_flips_winner_picks(w):
     balances = [w.balance(n) for n in (1, 2, 3, 4)]
 
     report = {r["old_key"]: r for r in w.db.file(REMAP_SQL)}
-    assert len(report) == 8 and {r["next_step"] for r in report.values()} == {"now run:  select settle_all();"}
+    assert len(report) == 11 and {r["next_step"] for r in report.values()} == {"now run:  select settle_all();"}
     assert [w.balance(n) for n in (1, 2, 3, 4)] == balances      # the file moves picks, it pays nobody
 
     where = {k: w.db.rows(f"select fight_key, market, selection, status, odds, stake from public.picks where id = {i}")[0]
@@ -905,6 +915,51 @@ def test_remap_moves_picks_to_the_real_result_and_flips_winner_picks(w):
         "diaz, pair skipped":      PENDING,              # 9 days old: the sweep takes it tomorrow
     }
     assert [w.balance(n) for n in (1, 2, 3, 4)] == [1000 + 150 + 38, 1000 + 19 + 105, 1000 + 58, 1000 + 320 + 30 + 105]
+
+
+def test_remap_covers_the_bouts_rekeyed_on_the_first_day_of_accounts(w):
+    """Listed under the old key for the first 12 hours accounts were open
+    (2026-11-05), re-keyed that evening, results on 2026-11-06 and 11-21.
+    More than 10 days ago, so without the remap these picks are refunded."""
+    one = dict(starts="-38 days", seen=None, event=FF177, discipline="mt")
+    w.fight(OLD_CHAT, a="Chatpet Suablackmuaythai", b=SAIPETLEK, **one)
+    w.fight(NEW_CHAT, a="Chatpet NP Suablackmuaythai", b=SAIPETLEK,                # Chatpet (A) by decision
+            winner="a", method="Decision", rnd=3, finish=False, **one)
+    w.fight(OLD_JANK, a="Marats Jankovskis", b="Retsu Sashida", **{**one, "discipline": "kb"})
+    w.fight(NEW_JANK, a="Marat Jankovskij", b="Retsu Sashida",                     # Jankovskij (A) by decision
+            winner="a", method="Decision", rnd=3, finish=False, **{**one, "discipline": "kb"})
+    ufc = dict(starts="-23 days", seen=None, promotion="UFC", event="UFC Fight Night")
+    w.fight(OLD_HORI, a="Asu Almabayev", b="Kyoji Horiguchi", **ufc)
+    w.fight(NEW_HORI, a="Kyoji Horiguchi", b="Asu Almabayev",                      # Horiguchi (now A) by decision
+            winner="a", method="Decision", rnd=None, finish=False, **ufc)
+    for n in (1, 2):
+        w.player(n, balance=1000)
+    picks = {
+        "chatpet (a)":          w.pick(1, OLD_CHAT, "winner", "a", stake=100, odds=1.95, made="-39 days"),
+        "saipetlek (b)":        w.pick(2, OLD_CHAT, "winner", "b", stake=100, odds=1.83, made="-39 days"),
+        "jankovskis (a)":       w.pick(1, OLD_JANK, "winner", "a", stake=100, odds=1.68, made="-39 days"),
+        "sashida by KO":        w.pick(2, OLD_JANK, "method", "KO/TKO", stake=50, odds=1.90, made="-39 days"),
+        "almabayev (a on old)": w.pick(1, OLD_HORI, "winner", "a", stake=100, odds=2.06, made="-39 days"),
+        "horiguchi (b on old)": w.pick(2, OLD_HORI, "winner", "b", stake=100, odds=1.74, made="-39 days"),
+        "horiguchi distance":   w.pick(2, OLD_HORI, "distance", "yes", stake=10, odds=1.90, made="-39 days"),
+    }
+    report = {r["old_key"]: r for r in w.db.file(REMAP_SQL)}
+    assert [(report[k]["picks_moved"], report[k]["pending_left"], report[k]["flipped"], report[k]["result_on_new_key"])
+            for k in (OLD_CHAT, OLD_JANK, OLD_HORI)] == [("2", "0", "f", "a"), ("2", "0", "f", "a"), ("3", "0", "t", "a")]
+    assert {k: tuple(w.db.rows(f"select fight_key, selection from public.picks where id = {i}")[0].values())
+            for k, i in picks.items()} == {
+        "chatpet (a)": (NEW_CHAT, "a"), "saipetlek (b)": (NEW_CHAT, "b"),
+        "jankovskis (a)": (NEW_JANK, "a"), "sashida by KO": (NEW_JANK, "KO/TKO"),
+        "almabayev (a on old)": (NEW_HORI, "b"), "horiguchi (b on old)": (NEW_HORI, "a"),
+        "horiguchi distance": (NEW_HORI, "yes"),
+    }
+    assert w.settle() == 7
+    assert {k: w.state(i) for k, i in picks.items()} == {
+        "chatpet (a)": won(195), "saipetlek (b)": LOST,
+        "jankovskis (a)": won(168), "sashida by KO": LOST,
+        "almabayev (a on old)": LOST, "horiguchi (b on old)": won(174), "horiguchi distance": won(19),
+    }
+    assert (w.balance(1), w.balance(2)) == (1000 + 195 + 168, 1000 + 174 + 19)
 
 
 def test_remap_twice_changes_nothing_the_second_time(w):

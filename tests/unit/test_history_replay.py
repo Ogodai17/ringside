@@ -87,6 +87,49 @@ def test_respelled_bout_is_recognised_by_its_profile_links():
     assert rows[0]["became"] == "Panpayak v Lamnamoonlek TDed99 (no result)"
 
 
+def test_a_corrected_name_with_a_corrected_profile_link_is_offered_as_a_guess():
+    """onefc.com fixed 'Marats Jankovskis' and his profile link together, so
+    the links don't match either. Same opponent, nearly the same name: worth
+    showing, with a question mark, for a person to check."""
+    rows = hr.replay([
+        snap("t1", "ONE", fight("Marats Jankovskis", "Retsu Sashida", slugs=("marats-jankovskis", "retsu-sashida"))),
+        snap("t2", "ONE", fight("Marat Jankovskij", "Retsu Sashida", result=WIN, slugs=("marat-jankovskij", "retsu-sashida"))),
+    ])
+    assert rows[0]["became"] == "Marat Jankovskij v Retsu Sashida (settled; same fighter respelled?)"
+    assert rows[0]["became_key"] == hr.fight_key("ONE", "ONE Friday Fights 181", "Marat Jankovskij", "Retsu Sashida")
+    assert rows[0]["became_settled"] is True
+
+
+@pytest.mark.parametrize("new_a,new_b", [
+    ("Anusorn Jitmuangnon", "Petsuphan Lookmuangpet"),      # opponent replaced: same gym name, another fighter
+    ("Nuapayak Jitmuangnon", "Somebody Else"),              # opponent replaced
+    ("Nuapayak Jitmuangnom", "Petsuphan Lookmuangpit"),     # both names changed: nothing ties it to the old bout
+])
+def test_an_opponent_swap_is_not_offered_as_the_same_bout(new_a, new_b):
+    rows = hr.replay([
+        snap("t1", "ONE", fight("Nuapayak Jitmuangnon", "Petsuphan Lookmuangpet")),
+        snap("t2", "ONE", fight(new_a, new_b, result=WIN)),
+    ])
+    assert (rows[0]["became"], rows[0]["became_key"], rows[0]["became_settled"]) == ("", "", False)
+
+
+def test_respelled_twice_then_flipped_points_at_the_listing_that_got_the_result():
+    """Panpayak v Lamnamoonlek had three spellings before the flipped listing
+    took the result. Each old key should point at that one, not at the next
+    spelling in line."""
+    slugs = ("panpayak", "lamnamoonlek-tded99")
+    rows = hr.replay([
+        snap("t1", "ONE", fight("Panpayak", "Lamnamoonlek Torfunfarm", slugs=slugs)),
+        snap("t2", "ONE", fight("Panpayak", "Lamnamoonlek TDet99", slugs=slugs)),
+        snap("t3", "ONE", fight("Panpayak", "Lamnamoonlek TDed99", slugs=slugs)),
+        snap("t4", "ONE", fight("Lamnamoonlek TDed99", "Panpayak", result=WIN, slugs=slugs[::-1])),
+    ])
+    survivor = hr.fight_key("ONE", "ONE Friday Fights 181", "Lamnamoonlek TDed99", "Panpayak")
+    assert len(rows) == 3
+    assert {(r["became"], r["became_key"], r["became_settled"]) for r in rows} == {
+        ("Lamnamoonlek TDed99 v Panpayak (settled)", survivor, True)}
+
+
 def test_each_promotion_is_followed_through_its_own_file():
     """A newer ONE snapshot must not make UFC fights look vanished."""
     rows = hr.replay([
@@ -188,6 +231,66 @@ def test_cli_reads_a_real_history_with_odd_commits(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "Could not read" not in out
     assert "Nongbeer v Duisekhan" in out and "1 fights without a result as of 2026-12-14: 1 vanished, 0 open" in out
+
+
+def data_repo(path, versions):
+    """A repository with one commit of data/events.json per version."""
+    git(path, "init", "-q")
+    (path / "data").mkdir()
+    for n, content in enumerate(versions):
+        (path / "data" / "events.json").write_text(json.dumps(content), encoding="utf-8")
+        git(path, "add", "data/events.json")
+        git(path, "commit", "-q", "-m", f"data {n}")
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+def test_a_shallow_clone_says_its_history_is_incomplete(tmp_path, capsys):
+    """The bout was listed in the first commit and re-keyed in the second. A
+    clone holding only the newest commit can't know it ever existed — which
+    is how three renamed bouts were left out of the 2026-12 repair. The
+    report can't show them, so it has to say that it can't."""
+    card = [fight("Almabayev", "Horiguchi"), fight("Anane", "Rhenimi")]
+    flipped = [fight("Horiguchi", "Almabayev"), fight("Anane", "Rhenimi")]
+    full, shallow = tmp_path / "full", tmp_path / "shallow"
+    full.mkdir()
+    data_repo(full, [snap("", "", *card)[2], snap("", "", *flipped)[2], snap("", "", *flipped)[2] | {"scraped": 2}])
+    done = subprocess.run(["git", "clone", "-q", "--depth", "1", full.as_uri(), str(shallow)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+    assert hr.history_gap(full) == ""
+    assert hr.main(["--repo", str(full), "--as-of", "2026-12-01"]) == 0
+    whole = capsys.readouterr().out
+    assert "Almabayev v Horiguchi" in whole and "WARNING" not in whole
+
+    assert hr.history_gap(shallow).startswith("WARNING: INCOMPLETE HISTORY")
+    assert hr.main(["--repo", str(shallow), "--as-of", "2026-12-01"]) == 0
+    cut = capsys.readouterr().out
+    assert "Almabayev v Horiguchi" not in cut                       # the bout the clone can't see
+    lines = cut.strip().splitlines()
+    assert lines[0].startswith("WARNING: INCOMPLETE HISTORY") and lines[-1] == lines[0]    # said first and last
+    assert "git fetch --unshallow" in lines[0]
+
+
+def test_a_folder_that_is_not_a_repository_has_no_history_gap_to_report(tmp_path):
+    assert hr.history_gap(tmp_path) == ""       # reading the history reports the real problem
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+def test_until_stops_the_replay_at_a_commit(tmp_path, capsys):
+    """A report pinned to a commit reads the same however many cards have
+    been scraped since."""
+    card = [fight("Nongbeer", "Duisekhan"), fight("Anane", "Rhenimi")]
+    data_repo(tmp_path, [snap("", "", *card)[2], snap("", "", card[1])[2], snap("", "", fight("Anane", "Rhenimi", result=WIN))[2]])
+    commits = subprocess.run(["git", "-C", str(tmp_path), "log", "--reverse", "--format=%H"],
+                             capture_output=True, text=True).stdout.split()
+    upto = lambda c: states(hr.replay(hr.snapshots_from_git(tmp_path, until=c), as_of="2026-12-01"))
+    assert upto(commits[0]) == {}
+    assert upto(commits[1]) == {("Nongbeer", "Duisekhan"): "vanished"}
+    assert upto("HEAD") == {("Nongbeer", "Duisekhan"): "vanished"}
+    assert hr.main(["--repo", str(tmp_path), "--until", commits[0], "--as-of", "2026-12-01"]) == 0
+    assert "No fights were left without a result." in capsys.readouterr().out
+    assert hr.main(["--repo", str(tmp_path), "--until", commits[1], "--as-of", "2026-12-01"]) == 0
+    assert "Nongbeer v Duisekhan" in capsys.readouterr().out
 
 
 def test_cli_exits_0_whatever_goes_wrong(monkeypatch, capsys):
