@@ -113,7 +113,7 @@ def event_id(ev: dict) -> str:
     ids were saved — read from the event's saved address."""
     if ev.get("source_id"):
         return str(ev["source_id"])
-    url = ev.get("url") or ""
+    url = ev.get("url") if isinstance(ev.get("url"), str) else ""
     return one_event_id(url) if "/events/" in url else espn_event_id(url)
 
 
@@ -126,7 +126,8 @@ def fighter_id(fighter: dict) -> str:
         return ""
     if fighter.get("source_id"):
         return str(fighter["source_id"]).lower()
-    m = re.search(r"/athletes/([^/?#]+)", fighter.get("profile") or "")
+    profile = fighter.get("profile") if isinstance(fighter.get("profile"), str) else ""
+    m = re.search(r"/athletes/([^/?#]+)", profile)
     return m.group(1).lower() if m else ""
 
 
@@ -151,6 +152,7 @@ def is_placeholder(name: str) -> bool:
 
 
 RESPELLED_WORD = 0.8    # how alike two words must be to pass for one word spelled two ways
+RESPELLED_MIN = 8       # letters a name needs before one changed letter can pass for a respelling
 
 
 def names_close(a: str, b: str) -> bool:
@@ -159,9 +161,11 @@ def names_close(a: str, b: str) -> bool:
     'marats jankovskis' / 'marat jankovskij', 'moses mokharidx' / 'moses
     mokhari'. Deliberately word by word: many Thai fighters carry their gym's
     name ('Nuapayak Jitmuangnon', 'Anusorn Jitmuangnon'), so two different
-    people can share most of the letters of their full names."""
+    people can share most of the letters of their full names. And never for
+    a short name: 'Ranma' and 'Kanma', one letter apart, are as likely two
+    people as one."""
     wa, wb = a.split(), b.split()
-    if not wa or not wb or a == b:
+    if not wa or not wb or a == b or min(len("".join(wa)), len("".join(wb))) < RESPELLED_MIN:
         return False
     alike = lambda x, y: difflib.SequenceMatcher(None, x, y).ratio()
     if len(wa) == len(wb):
@@ -180,8 +184,8 @@ class _Corner:
         self.tba = is_placeholder(raw)
         self.name = norm_name(raw)
         self.id = "" if self.tba else fighter_id(fighter)
-        self.record = (fighter.get("record") or "").strip()
-        self.country = (fighter.get("country") or "").strip().lower()
+        self.record = str(fighter.get("record") or "").strip()
+        self.country = str(fighter.get("country") or "").strip().lower()
 
 
 class _Bout:

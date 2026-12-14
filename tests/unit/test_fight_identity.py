@@ -198,9 +198,17 @@ def test_names_that_read_like_one_name_respelled(a, b):
     ("jose henrique", "jose souza"),                         # the same man, but not a respelling
     ("panpayak jitmuangnon", "panpayak jitmuangnon"),        # the same name is not "respelled"
     ("", "panpayak"),
+    ("ranma", "kanma"), ("kaito", "kaido"), ("yuto ito", "yuta ito"),   # too short to tell a respelling from a namesake
 ])
 def test_names_that_do_not(a, b):
     assert not fid.names_close(a, b)
+
+
+def test_odd_values_in_a_saved_file_are_read_as_nothing_known():
+    assert fid.event_id({"url": 5}) == "" and fid.fighter_id({"profile": ["x"]}) == "" and fid.fighter_id(None) == ""
+    saved = fid.stamp_saved({"events": [card(bout({"name": "A", "record": 3, "country": None}, {"name": "B"})), "junk"]}, "ONE")
+    assert len(saved) == 1 and saved[0]["fights"][0]["key"]
+    assert how(card(bout(one("A", "a"), one("B", "b"))), saved[0])[0][0][2] == "same"
 
 
 def test_placeholders():
