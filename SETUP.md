@@ -138,7 +138,10 @@ normal payouts keep working on the old setup.
 
 - A bout that is dropped from a card, or never gets a result: its picks are
   refunded — once the card has started and the bout has been missing from it
-  for 3 days, and in any case 10 days after the start.
+  for 3 days, and in any case 10 days after the start. (Usually it doesn't
+  come to that any more: the scrapers now mark a pulled bout as cancelled
+  themselves, within a day or two — see "When a bout is pulled from a card"
+  below. The safety net is for what they can't be sure about.)
 - A bout that is in the database twice with the two fighters swapped (from
   before fights kept their key, see below): the picks on the older listing
   are settled on the real result, automatically.
@@ -186,7 +189,11 @@ data files the key the database already has for it.
   them** are as it should be (the same two fighters meeting again on a card
   with the same name, such as two "UFC Fight Night"s): nothing to do, it is
   only said so it can be found later.
-  **Many of them for one card in the same run** are something else: the card
+  The same goes for a bout that was **cancelled and then listed again**:
+  the run then also says "back after being cancelled" for it (see "When a
+  bout is pulled from a card" below). Nothing to do.
+  **Many of them for one card in the same run**, without "back after being
+  cancelled", are something else: the card
   was most likely saved before at another address and could not be
   recognised (its day changed too, or most of its bouts did). Its bouts now
   have second keys and the picks made so far are on the first ones. They are
@@ -194,7 +201,7 @@ data files the key the database already has for it.
   settle them on the results instead, a remap like step 2 has to run before
   the card starts. Pass the run's log on to whoever looks after the code.
 
-**A card stays in the data file until it is over**
+**A card stays in the data file until two weeks after it is over**
 
 A key lives in the data file, with its fight. A card that dropped out of
 the file for a run used to come back as a new card, and any bout whose
@@ -209,15 +216,88 @@ when a newly announced card pushed it out of the first four.) Now:
   as it was saved, and the run shows a yellow note "card not updated". One
   such note now and then is harmless. The same card every day means the
   reader needs a look.
-- A card that hasn't started and that the source no longer lists at all
-  (called off, or moved) is taken off the site, as before, and the run shows
-  a yellow note "card no longer listed", once. Picks on it are refunded 10
-  days after its date. If it is listed again later it comes back as a new
-  card — usually with the same keys, but not if a name or the corners
-  changed while it was away.
+- A finished card stays in the file for 14 days after its date, whatever
+  the source lists (a UFC card used to leave as soon as two newer ones had
+  finished). As long as one of its bouts has no result, it is read again on
+  every run, so a late result or a correction still arrives and is paid
+  out. After 14 days it leaves the file; by then the safety net has
+  refunded anything still open. ESPN's two latest finished cards stay on
+  the site however old they are, as before.
+- A card that hasn't started and that the source no longer lists: see the
+  next section.
 
-One thing the keys still can't do: a single bout that drops off its card
-for a run (the page or feed leaves it out) and then comes back is seen as
-new. If its names or corners had changed since it was first seen, it comes
-back under a new key and the picks made before are refunded by the safety
-net above.
+**When a bout is pulled from a card (nothing to do by hand)**
+
+onefc.com and ESPN don't announce that a bout is off. They just stop showing
+it. Nothing in the database changed for this, and there is no step by hand.
+
+*What players see*
+
+1. The first run that doesn't find the bout: it stays on the card, greyed
+   out, with "Off the card for now — no new picks". Picks already made wait.
+   Nothing is refunded yet, because a page is sometimes simply wrong.
+2. If the bout is back on a later run, the note goes away and nothing
+   happened.
+3. If it is still missing on a second run at least 20 hours after the first
+   (in practice: the next day), it is shown as "Bout cancelled — picks
+   refunded" and every pick on it gets its stake back at the next sync.
+4. If a bout that was cancelled is listed again after all, the refunds
+   stand. It appears on the card as a new bout that can be picked again.
+5. A bout that moves to another event is cancelled on the old card in the
+   same way and is a new bout on the new one. Picks don't move with it.
+
+*When the refund comes — the whole timeline*
+
+- **Before the card starts:** only the scrapers cancel a bout, by the rule
+  above: missing on 2 runs in a row, at least 20 hours apart. Runs in which
+  the page couldn't be read don't count. The database never refunds before
+  a card starts.
+- **While the card is on** (ONE: its day; UFC: the first 12 hours): nothing
+  is cancelled. The pages change by the hour then.
+- **After the card:** a bout that is not among the results is cancelled on
+  the first run that sees the results (ONE: the day after; UFC: 12 hours
+  after the start).
+- **If the scrapers couldn't be sure** (see the yellow notes below), the
+  database's safety net still applies as before: refunded once the card has
+  started and the bout has been off it for 3 days, and in any case 10 days
+  after the start. A bout that is "off the card for now" counts as off for
+  this from the first run that missed it.
+
+*A whole card that disappears*
+
+A card that hasn't started and is no longer on onefc.com's events page (or
+ESPN's calendar) is kept, and looked up directly: its own page on onefc.com,
+or ESPN's results for its day.
+
+- Still there: nothing changes, it keeps taking picks, and the run shows a
+  yellow note "card not on the events page" / "card not on the calendar"
+  every time. If you know the event is off, there is still nothing to do:
+  its picks are refunded 10 days after its date at the latest.
+- Not there either: the card is shown as "off the schedule for now" and
+  takes no new picks (yellow note "card no longer listed", once). After 3
+  such runs in a row over at least 48 hours it is declared cancelled: every
+  open bout becomes "Bout cancelled — picks refunded" (blue note "card
+  cancelled"). Listed again before that: nothing happened. Listed again
+  after that: its bouts come back as new bouts, the refunds stand.
+- A postponed card that keeps its address just changes its date. Every bout
+  keeps its key and its picks.
+
+*Notes in the run's log (GitHub Actions)*
+
+- Blue "bout cancelled" / "bouts cancelled" / "card cancelled": the scrapers
+  marked something as cancelled; the picks on it are refunded. For the
+  record only.
+- Yellow "read not trusted": half or more of a card's bouts were missing at
+  once. That is far more often a page that didn't load properly than a real
+  change, so nothing was counted or cancelled. The missing bouts show "Off
+  the card for now" until a run finds them again. If the card really was
+  rebuilt, the scrapers catch up from the next run on (the new bouts then
+  count as part of the card); if not, the safety net above refunds what is
+  left. The same note for the same card day after day means the page reader
+  needs a look.
+- Yellow "bouts not cancelled": after a card, more bouts were missing from
+  the results than can be believed (more than 2 and more than a quarter).
+  They are left open; the safety net refunds them 3 days after the card.
+- Yellow "card not updated … can't tell whether the card is off": a card
+  that left the list could not be looked up in this run (its page didn't
+  load, or no page could be read at all). Nothing was counted against it.
