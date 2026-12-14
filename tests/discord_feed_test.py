@@ -102,7 +102,7 @@ def main():
         check("Results are in" in kinds, "results post was made (day after an event)", str(kinds))
 
         saved = json.loads(state.read_text())
-        check(any(k.startswith("results:") for k in saved["posted"]), "results remembered in state")
+        check(any(k.startswith("results:") for k in saved["sent"]), "results remembered in state")
 
         # 3. second run on the same day posts nothing
         before = len(Hook.received)
@@ -114,8 +114,8 @@ def main():
         state2 = Path(td) / "state2.json"
         r = run(today, state2, hook_http)
         Hook.status = 204
-        saved2 = json.loads(state2.read_text()) if state2.exists() else {"posted": {}}
-        check(r.returncode == 1 and not saved2["posted"], "failed delivery is not marked as posted", r.stdout[-200:])
+        saved2 = json.loads(state2.read_text()) if state2.exists() else {"sent": {}}
+        check(r.returncode == 1 and not saved2["sent"], "failed delivery is not marked as posted", r.stdout[-200:])
 
         # 5. no webhooks configured → skip cleanly, state untouched
         r = run(today, Path(td) / "state3.json", "")

@@ -1,5 +1,18 @@
 name: Scrape Fight Cards
 
+# The order of the job, and why:
+#   1. scrape, odds, build the pages
+#   2. SAVE the data and pages to the repository (the site updates)
+#   3. sync the database and settle picks
+#   4. post to Discord — only now, when the site shows the results and the
+#      picks are paid out
+#   5. SAVE the Discord feed's memory of what it posted
+# Each save tries again if someone else pushed first (scraper/git_save.py).
+# A failed step in 2-5 doesn't stop the ones after it; the last step turns
+# the run red so GitHub emails you. One exception: if save 2 finds that main
+# has its own, different version of a file this run wrote, step 3 is skipped
+# as well (see the comment there).
+
 on:
   # Daily at 10:00 UTC (3am Pacific; GitHub often starts it hours late) —
   # cards, odds, results. Betting locks at event start regardless.
@@ -16,14 +29,18 @@ on:
     - cron: "30 5,7 * * 0"
   workflow_dispatch:
   # Rebuild pages right away when settings or templates change
-  # (scrapers are skipped on these runs)
+  # (scrapers and Discord are skipped on these runs).
+  # tests/** is deliberately not listed: a change to the tests alone changes
+  # nothing on the site or in the database, so it should not sync the
+  # database and settle picks. The "Tests" workflow checks those changes.
+  # None of the files this job saves (data/, previews/, the built pages) are
+  # listed either, so its own pushes can never start it again.
   push:
     branches: [main]
     paths:
       - site_config.json
       - "templates/**"
       - "scraper/**"
-      - "tests/**"
       - "supabase/**"
 
 # Never run two at once (both would commit data and settle picks).
@@ -39,7 +56,13 @@ jobs:
   scrape:
     runs-on: ubuntu-latest
     steps:
+      # The newest commit of the branch, not the commit that started this
+      # run: runs wait in a queue (see "concurrency"), and by the time this
+      # one starts the run before it has usually pushed fresh data. Starting
+      # from an older commit would end in two versions of the same data file.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
 
       - uses: actions/setup-python@v5
         with:
@@ -81,6 +104,46 @@ jobs:
       - name: Generate fight previews + sitemap (all promotions, one pass)
         run: python scraper/generate_previews.py --data data/events.json data/ufc_events.json --out previews
 
+      # Save the fresh data and pages first, so the site is up to date before
+      # picks are settled and before Discord hears about it. If someone else
+      # pushed to the branch meanwhile, git_save.py puts these files on top of
+      # their work and tries again (never a forced push). The Discord feed's
+      # memory file is left out here: it has its own save step further down.
+      # If the push fails the job carries on — the database sync below reads
+      # the fresh files from this checkout, not from GitHub — and the last
+      # step turns the run red. The script also tells the workflow how it
+      # went (steps.save.outputs.result: ok, not-pushed or clash).
+      # timeout-minutes is longer than the script's own worst case (about
+      # 8.5 minutes when GitHub never answers), so the script always gets to
+      # say why it gave up.
+      - name: Save data and pages
+        id: save
+        continue-on-error: true
+        timeout-minutes: 10
+        run: >-
+          python scraper/git_save.py
+          -m "Update fight card data $(date -u +%Y-%m-%d)"
+          --except data/discord_feed_state.json
+          data previews sitemap.xml
+          index.html about.html contact.html privacy.html 404.html manifest.webmanifest CNAME
+
+      # Push fights, odds and results into the database and settle picks.
+      # Needs the SUPABASE_SECRET_KEY repository secret; skips cleanly without it.
+      # Skipped in one case only: the save above reported a "clash" — while
+      # this run was working, main got its own, different version of a data
+      # file or page this run wrote (a fix by hand, say). Then there are two
+      # versions of the data, and this run's one will never be on the site.
+      # A payout or a refund can't be taken back, so picks are not settled on
+      # it. The next run starts from main's version and settles then.
+      # (A save that simply could not push does NOT skip this step.)
+      - name: Sync fights to database + settle picks
+        id: sync
+        if: steps.save.outputs.result != 'clash'
+        continue-on-error: true
+        env:
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: python scraper/sync_db.py
+
       # Post this week's cards and fresh results to Discord (feed only, no
       # picks). Needs the DISCORD_WEBHOOKS repository secret; skips without it.
       # The feed's own test runs first so a broken feed never posts junk.
@@ -90,30 +153,33 @@ jobs:
         continue-on-error: true
         run: python tests/discord_feed_test.py
 
+      # Only when the data is saved and picks are settled: a "Results are in
+      # — picks settled" post must be true, and its links must show the
+      # results. If either failed, nothing is posted and nothing is marked as
+      # posted; the next run that gets both through posts it then.
       - name: Post to Discord
         id: feed
-        if: github.event_name != 'push' && steps.feedtest.outcome == 'success'
+        if: github.event_name != 'push' && steps.feedtest.outcome == 'success' && steps.save.outcome == 'success' && steps.sync.outcome == 'success'
         continue-on-error: true
         env:
           DISCORD_WEBHOOKS: ${{ secrets.DISCORD_WEBHOOKS }}
         run: python scraper/discord_feed.py
 
-      - name: Commit updated site
-        run: |
-          git config user.name "Pick A Fight Bot"
-          git config user.email "bot@pickafight.now"
-          git add -A data/ previews/ sitemap.xml index.html about.html contact.html privacy.html 404.html manifest.webmanifest CNAME 2>/dev/null || git add -A data/ previews/ sitemap.xml index.html about.html contact.html privacy.html 404.html manifest.webmanifest
-          git diff --staged --quiet || git commit -m "Update fight card data $(date -u +%Y-%m-%d)"
-          git push
-
-      # Push fights, odds and results into the database and settle picks.
-      # Needs the SUPABASE_SECRET_KEY repository secret; skips cleanly without it.
-      - name: Sync fights to database + settle picks
-        id: sync
+      # Save what the feed just posted, or the next run would post it again
+      # (if this step fails, that is exactly what happens — once; the last
+      # step says so).
+      # Runs whenever the post step ran, even if it reported a problem (one
+      # webhook failing still leaves the others to remember). It saves this
+      # one file only and does not depend on the data save above.
+      - name: Save the Discord feed's memory
+        id: savefeed
+        if: steps.feed.outcome == 'success' || steps.feed.outcome == 'failure'
         continue-on-error: true
-        env:
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-        run: python scraper/sync_db.py
+        timeout-minutes: 10
+        run: >-
+          python scraper/git_save.py
+          -m "Update Discord feed memory $(date -u +%Y-%m-%d)"
+          data/discord_feed_state.json
 
       # Free Supabase projects pause after a week without traffic; one tiny
       # read a day keeps the community scorecard database awake.
@@ -136,7 +202,7 @@ jobs:
           EOF
 
       # Headless-Chrome stress test of the built site (42 checks). Runs after
-      # the commit so a test problem never blocks fresh fight data.
+      # the saves so a test problem never blocks fresh fight data.
       - name: Test site
         id: sitetest
         continue-on-error: true
@@ -145,10 +211,17 @@ jobs:
           python -m playwright install --with-deps chromium > /dev/null
           python tests/stress.py .
 
-      # Turn the run red (GitHub emails you) if a scraper failed, after
-      # everything else has been saved.
+      # Turn the run red (GitHub emails you) if a scraper, a save, the
+      # database sync, the Discord feed or the site test failed — after
+      # everything that could be saved has been saved.
       - name: Flag scraper failures
-        if: steps.one.outcome == 'failure' || steps.ufc.outcome == 'failure' || steps.sync.outcome == 'failure' || steps.sitetest.outcome == 'failure' || steps.feedtest.outcome == 'failure' || steps.feed.outcome == 'failure'
+        if: steps.one.outcome == 'failure' || steps.ufc.outcome == 'failure' || steps.save.outcome == 'failure' || steps.sync.outcome == 'failure' || steps.feedtest.outcome == 'failure' || steps.feed.outcome == 'failure' || steps.savefeed.outcome == 'failure' || steps.sitetest.outcome == 'failure'
         run: |
-          echo "::error::Failure — ONE scraper: ${{ steps.one.outcome }}, UFC scraper: ${{ steps.ufc.outcome }}, database sync: ${{ steps.sync.outcome }}, site test: ${{ steps.sitetest.outcome }}, Discord feed test: ${{ steps.feedtest.outcome }}, Discord post: ${{ steps.feed.outcome }}. Check the step logs above."
+          if [ "${{ steps.save.outputs.result }}" = "clash" ]; then
+            echo "::warning title=Picks not settled in this run::While this run was working, main got its own change to a data file or page this run also wrote. Nothing was saved, the database was not synced and picks were not settled, so that nothing is paid out on data the site will never show. Nothing to do: the next run starts from main's version and does all of it."
+          fi
+          if [ "${{ steps.savefeed.outcome }}" = "failure" ]; then
+            echo "::warning title=Discord posts may repeat once::The Discord feed's memory could not be saved. Whatever this run posted to Discord, the feed could not write down that it did, so the next run posts the same cards and results once more. Nothing to do: it stops after that one repeat."
+          fi
+          echo "::error::Failure — ONE scraper: ${{ steps.one.outcome }}, UFC scraper: ${{ steps.ufc.outcome }}, saving data and pages: ${{ steps.save.outcome }}, database sync: ${{ steps.sync.outcome }}, Discord feed test: ${{ steps.feedtest.outcome }}, Discord post: ${{ steps.feed.outcome }}, saving the Discord memory: ${{ steps.savefeed.outcome }}, site test: ${{ steps.sitetest.outcome }}. Check the step logs above."
           exit 1
