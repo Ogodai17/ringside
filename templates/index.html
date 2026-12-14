@@ -502,7 +502,16 @@ function mapFight(f,ev){
     market: f.odds_src==='market',
     methods, rounds,
     distance:["Goes the distance","Doesn't go the distance"],
-    result: f.result||null
+    result: f.result||null,
+    // "Off the card for now": the bout is kept in the data file, but the
+    // source has stopped showing it (f.missing) or its whole card (ev.unlisted).
+    // Nothing is refunded yet and it may come back, so it stays on the page —
+    // but it takes no picks meanwhile. (scraper/off_card.py)
+    off: !f.result && (!!f.missing || !!ev.unlisted),
+    // A cancelled bout that is on the card again as a NEW bout (its own key).
+    // The cancelled one stays in the data so a visitor's pick on it is still
+    // refunded, but it isn't listed a second time.
+    hidden: !!f.relisted && !!f.result && f.result.winner==='void'
   };
 }
 function mapEvent(ev,idx){
@@ -517,6 +526,8 @@ function mapEvent(ev,idx){
     start: ev.start||null,
     venue: esc(ev.venue||"TBD"),
     status: ev.status==='completed'?'completed':'upcoming',
+    // A card the source no longer lists at all (scraper/off_card.py)
+    offSchedule: ev.unlisted ? (ev.unlisted.cancelled ? 'cancelled' : 'off the schedule for now') : '',
     promotion,
     fights: fights.map(f=>mapFight(f,raw))
   };
@@ -632,7 +643,7 @@ function renderEventPicker(){
   document.getElementById('eventPicker').innerHTML = events.map((e,i)=>`
     <div class="event-tab ${i===activeEventIdx?'active':''}" onclick="switchEvent(${i})">
       <div class="ev-name">${e.promotion&&e.promotion!=='ONE'&&!e.name.startsWith(e.promotion)?'<span class="promo-tag promo-'+e.promotion.toLowerCase()+'">'+e.promotion+'</span> ':''}${e.name}</div>
-      <div class="ev-date">${fmtDate(e.date)}${eventLocked(e)&&e.status!=='completed'?' · started':''}</div>
+      <div class="ev-date">${fmtDate(e.date)}${e.offSchedule?' · '+e.offSchedule:eventLocked(e)&&e.status!=='completed'?' · started':''}</div>
       <div class="ev-venue">${e.venue}</div>
     </div>`).join('');
 }
@@ -642,20 +653,24 @@ function switchEvent(i){if(!events[i])return;activeEventIdx=i;renderEventPicker(
 function renderFights(){
   const ev = events[activeEventIdx];
   const promoTag = ev.promotion&&ev.promotion!=='ONE'&&!ev.name.startsWith(ev.promotion)?`<span class="promo-tag promo-${ev.promotion.toLowerCase()}">${ev.promotion}</span> `:'';
-  document.getElementById('eventHeader').innerHTML=`<h2>${promoTag}${ev.name}${ev.subtitle?': '+ev.subtitle:''}</h2><div class="event-meta">${fmtDate(ev.date)} · ${ev.venue}</div><button class="share-btn" onclick="sharePicks()">Share my picks</button>`;
-  document.getElementById('fight-cards').innerHTML = ev.fights.map(f=>{
+  document.getElementById('eventHeader').innerHTML=`<h2>${promoTag}${ev.name}${ev.subtitle?': '+ev.subtitle:''}</h2><div class="event-meta">${fmtDate(ev.date)} · ${ev.venue}${ev.offSchedule?' · '+ev.offSchedule:''}</div><button class="share-btn" onclick="sharePicks()">Share my picks</button>`;
+  document.getElementById('fight-cards').innerHTML = ev.fights.filter(f=>!f.hidden).map(f=>{
     // Betting closes once the event is over, even if the result hasn't been scraped yet
     const done = !!f.result || eventLocked(ev);
+    // Off the card for now: shown, but no picks (see mapFight). "closed" is
+    // everything that takes no picks; "done" only what is over.
+    const off = f.off && !done, closed = done || off;
     const res = f.result || {};
     const winnerName = res.winner==='a'?f.a.name:res.winner==='b'?f.b.name:'';
-    const resultBadge = !done ? '' : res.winner==='void'
+    const resultBadge = off ? `<div class="result-badge">Off the card for now — no new picks</div>`
+      : !done ? '' : res.winner==='void'
       ? `<div class="result-badge">Bout cancelled — picks refunded</div>`
       : res.winner==='draw'
       ? `<div class="result-badge">${res.method==='No Contest'?'No Contest':'Draw'}${res.round?' (Rd '+res.round+')':''} — picks refunded</div>`
       : f.result
       ? `<div class="result-badge">${winnerName} — ${res.method||'Finish'}${res.round?' (Rd '+res.round+')':''}</div>`
       : `<div class="result-badge">Betting closed — awaiting result</div>`;
-    const disabledAttr = done ? 'disabled style="opacity:0.5;pointer-events:none"' : '';
+    const disabledAttr = closed ? 'disabled style="opacity:0.5;pointer-events:none"' : '';
     return `
     <div class="fight-card ${done?'fight-completed':''}" id="fight-${f.id}">
       <div class="fight-main" onclick="toggleFight('${f.id}')">
@@ -673,20 +688,20 @@ function renderFights(){
           </div>
         </div>
         <div class="fight-odds" ${disabledAttr}>
-          <button class="odd-btn" onclick="event.stopPropagation();selectWinner('${f.id}','A')" ${done?'disabled':''}>
+          <button class="odd-btn" onclick="event.stopPropagation();selectWinner('${f.id}','A')" ${closed?'disabled':''}>
             <span class="label">${f.a.name}</span>
             <span class="value">${f.oddsA.toFixed(2)}</span>
           </button>
-          <button class="odd-btn" onclick="event.stopPropagation();selectWinner('${f.id}','B')" ${done?'disabled':''}>
+          <button class="odd-btn" onclick="event.stopPropagation();selectWinner('${f.id}','B')" ${closed?'disabled':''}>
             <span class="label">${f.b.name}</span>
             <span class="value">${f.oddsB.toFixed(2)}</span>
           </button>
         </div>
-        ${f.market&&!done?'<div class="market-tag" title="Median price across sportsbooks, updated daily. Your pick locks the odds when you place it.">market line</div>':''}
+        ${f.market&&!closed?'<div class="market-tag" title="Median price across sportsbooks, updated daily. Your pick locks the odds when you place it.">market line</div>':''}
         ${AFFILIATE_URL?`<div class="affiliate-row"><a class="affiliate-btn" href="${AFFILIATE_URL}" target="_blank" rel="noopener noreferrer nofollow sponsored"><svg viewBox="0 0 24 24"><path d="M10 6V8H5V19H16V14H18V20C18 20.55 17.55 21 17 21H4C3.45 21 3 20.55 3 20V7C3 6.45 3.45 6 4 6H10ZM21 3V11H19V6.41L11.21 14.21L9.79 12.79L17.59 5H13V3H21Z"/></svg>Bet for real</a></div>`:''}
-        ${done?'':'<div class="expand-hint">Tap for more markets</div>'}
+        ${closed?'':'<div class="expand-hint">Tap for more markets</div>'}
       </div>
-      ${done?'':`<div class="fight-markets">
+      ${closed?'':`<div class="fight-markets">
         <div class="market-group"><h4>Method of Victory</h4>
           <div class="market-options">${f.methods.map(m=>`<button class="market-btn" onclick="event.stopPropagation();selectMarket('${f.id}','method','${m}',${f.methods.length>2?2.8:1.9})">${m}</button>`).join('')}</div>
         </div>
@@ -1297,13 +1312,13 @@ function toggleFight(id){document.getElementById('fight-'+id).classList.toggle('
 function findFight(id){for(const ev of events)for(const f of ev.fights)if(f.id===id)return f;return null;}
 
 function selectWinner(fightId,side){
-  const f=findFight(fightId);if(!f)return;
+  const f=findFight(fightId);if(!f||f.off)return;
   const fighter=side==='A'?f.a:f.b;
   selectedPick={fightId,type:'winner',pick:fighter.name,side:side==='A'?'a':'b',odds:side==='A'?f.oddsA:f.oddsB,label:`${f.a.name} vs ${f.b.name}`};
   openBetSlip();
 }
 function selectMarket(fightId,type,pick,odds){
-  const f=findFight(fightId);if(!f)return;
+  const f=findFight(fightId);if(!f||f.off)return;
   selectedPick={fightId,type,pick,odds,label:`${f.a.name} vs ${f.b.name}`};
   openBetSlip();
 }
@@ -1334,6 +1349,10 @@ function placeBet(){
   if(s<=0||s>balance||!selectedPick)return;
   const ev=events.find(e=>e.fights.some(f=>f.id===selectedPick.fightId));
   if(!ev||eventLocked(ev)){closeBetSlip();showToast('Betting is closed for this event');renderFights();return;}
+  // The page may have been open since before the bout left its card. Checked
+  // here for visitors who aren't signed in; the database checks it for the rest.
+  const picked=findFight(selectedPick.fightId);
+  if(!picked||picked.off||picked.result){closeBetSlip();showToast(picked&&picked.off?'This bout is off the card for now':'Betting is closed for this fight');renderFights();return;}
   if(user){ placeBetServer(s); return; }
   balance-=s;
   bets.push({...selectedPick,stake:s,payout:payoutFor(s,selectedPick.odds),result:'pending',time:Date.now()});
