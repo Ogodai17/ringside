@@ -784,13 +784,20 @@ def test_a_card_we_do_not_have_yet_is_only_taken_from_the_top_of_the_list(tmp_pa
     assert [e["name"] for e in out["events"]] == ["ONE Friday Fights 183 & The Inner Circle 43"]
     assert ONE_URL.format(slug="onefightnight50") not in asked
 
-    one_today("2026-12-19")                                     # FN50's day, with FN50 saved: read once, by the re-check
-    write_saved(tmp_path, stamped(saved_card("onefightnight50")))
+    # FN50's day, with FN50 saved: read once, and by the re-check — which,
+    # unlike the read of an upcoming card, keeps a saved bout the page no
+    # longer shows (its picks are settled or refunded from there).
+    one_today("2026-12-19")
+    saved50 = saved_card("onefightnight50")
+    saved50["fights"].append(bout("Jordan Wilson", "jordan-wilson", "Chalamkhao Sitkhunma", "chalamkhao-sitkhunma", id=10))
+    write_saved(tmp_path, stamped(saved50))
     del asked[:]
     scrape.main()
     assert asked.count(ONE_URL.format(slug="onefightnight50")) == 1
     out = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
     assert [e["name"] for e in out["events"]].count("ONE Fight Night 50") == 1
+    fn50 = next(e for e in out["events"] if e["name"] == "ONE Fight Night 50")
+    assert pairs(fn50)[-1] == ("Jordan Wilson", "Chalamkhao Sitkhunma") and fn50["fight_count"] == 10
 
 
 def test_taking_off_a_card_that_is_no_longer_listed_is_said_in_the_log(tmp_path, monkeypatch, pages, one_today, capsys):
