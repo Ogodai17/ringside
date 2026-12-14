@@ -1,0 +1,31 @@
+name: Tests
+
+# Offline unit tests (saved pages in tests/fixtures/, no network, no secrets).
+# Runs on every pull request and on pushes to any branch except main — main
+# is where the daily scrape commits, and it has its own workflow.
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Unit tests
+        run: python -m pytest tests/unit -q
+
+      - name: Market odds checks
+        run: python tests/market_odds_test.py
