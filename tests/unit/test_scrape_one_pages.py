@@ -4,12 +4,11 @@ scraper/scrape.py parse_event() against the real saved onefc.com pages.
 "Today" is pinned to 2026-12-14 (the day the pages were saved) unless a test
 says otherwise. Expected values come from truth_one.py, which was read off
 the pages' bout blocks independently of the scraper.
-
-Tests marked xfail(strict=True) describe what the scraper SHOULD do for a
-known bug; the fix for that bug removes the marker.
 """
 import pytest
+from bs4 import BeautifulSoup
 
+import scrape
 import truth_one as truth
 
 ALL = list(truth.BOUTS)
@@ -22,7 +21,9 @@ def expected_result(res):
     if res == truth.NC:
         return {"winner": "draw", "method": "No Contest", "round": None}
     winner, method, rnd = res
-    return {"winner": winner, "method": method, "round": rnd}
+    # every win on the saved pages names its method, so "stopped early or
+    # not" is known for all of them
+    return {"winner": winner, "method": method, "round": rnd, "finish": method != "Decision"}
 
 
 # ── event header ────────────────────────────────────────────────────────────
@@ -54,22 +55,48 @@ def test_upcoming_event_has_no_results(parse_one, slug):
 def test_day_after_the_event_it_is_completed(parse_one):
     ev = parse_one("one-friday-fights-181", today="2026-12-05")
     assert ev["status"] == "completed"
-    assert ev["fights"][0]["result"] == {"winner": "a", "method": "Decision", "round": 3}
+    assert ev["fights"][0]["result"] == {"winner": "a", "method": "Decision", "round": 3, "finish": False}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="D3: event_is_past() uses date < today, so on fight day a page that "
-                   "already shows WIN stickers is still 'upcoming' and every result is dropped")
 def test_event_dated_today_with_results_on_the_page_is_past(parse_one):
+    """D3: the Friday 18:30 UTC results run happens on the event's own UTC
+    day. With "past = the day after" it could never read a result."""
     ev = parse_one("one-friday-fights-181", today="2026-12-04")
     assert ev["status"] == "completed"
-    assert ev["fights"][0]["result"] == {"winner": "a", "method": "Decision", "round": 3}
-    assert sum(1 for f in ev["fights"] if f["result"]) >= 12
+    assert ev["fights"][0]["result"] == {"winner": "a", "method": "Decision", "round": 3, "finish": False}
+    assert sum(1 for f in ev["fights"] if f["result"]) == 13
+
+
+@pytest.mark.parametrize("slug", truth.FINISHED)
+def test_fight_day_run_reads_the_same_results_as_the_next_day(parse_one, slug):
+    on_the_day = parse_one(slug, today=truth.EVENTS[slug]["date"])
+    assert on_the_day == parse_one(slug)
 
 
 def test_event_dated_today_without_results_stays_upcoming(parse_one):
     ev = parse_one("one-friday-fights-183", today="2026-12-18")
     assert ev["status"] == "upcoming"
     assert not any(f["result"] for f in ev["fights"])
+
+
+def test_results_on_a_page_dated_in_the_future_are_left_for_later(parse_one, capsys):
+    """Stickers alone never make an event past: the day must have come.
+    (A wrong date would otherwise settle a card that hasn't happened.)"""
+    ev = parse_one("one-friday-fights-181", today="2026-12-03")
+    assert ev["status"] == "upcoming"
+    assert [f["result"] for f in ev["fights"]] == [None] * 13
+    assert "::warning title=ONE results not read::" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("slug", truth.UPCOMING)
+def test_menu_and_names_on_an_upcoming_page_are_not_results(parse_one, slug, capsys):
+    """The old bug in detect_results()' docstring: "Results" in the site menu
+    and "Winner" inside a name once gave every upcoming bout a winner. An
+    upcoming page shows no sticker, so even on its own day it has no result."""
+    ev = parse_one(slug, today=truth.EVENTS[slug]["date"])
+    assert ev["status"] == "upcoming"
+    assert [f["result"] for f in ev["fights"]] == [None] * len(ev["fights"])
+    assert "::warning" not in capsys.readouterr().out
 
 
 # ── who fights whom ─────────────────────────────────────────────────────────
@@ -79,10 +106,7 @@ def test_bout_names_and_order(parse_one, slug):
     """A is the left-hand fighter on the page, B the right-hand one; fight keys
     are built from these names in this order."""
     got = [(f["fighter_a"]["name"], f["fighter_b"]["name"]) for f in parse_one(slug)["fights"]]
-    want = [(b[1], b[3]) for b in truth.BOUTS[slug]]
-    if slug == "one-friday-fights-181":  # the No Contest bout is bug A2, tested below
-        got, want = got[:NC_BOUT] + got[NC_BOUT + 1:], want[:NC_BOUT] + want[NC_BOUT + 1:]
-    assert got == want
+    assert got == [(b[1], b[3]) for b in truth.BOUTS[slug]]
 
 
 @pytest.mark.parametrize("slug", ALL)
@@ -116,66 +140,95 @@ def test_fighter_name_containing_winner_is_not_a_result(parse_one):
 @pytest.mark.parametrize("slug", truth.FINISHED)
 def test_results(parse_one, slug):
     got = [f["result"] for f in parse_one(slug)["fights"]]
-    want = [expected_result(b[5]) for b in truth.BOUTS[slug]]
-    if slug == "one-friday-fights-181":
-        got, want = got[:NC_BOUT] + got[NC_BOUT + 1:], want[:NC_BOUT] + want[NC_BOUT + 1:]
-    assert got == want
+    assert got == [expected_result(b[5]) for b in truth.BOUTS[slug]]
 
 
 def test_every_bout_with_a_winner_on_the_page_has_a_result(parse_one):
-    """...and no other bout is given a winner. (FF181's thirteenth bout was
-    a No Contest; what it should get is bug A2, below.)"""
+    """...and no other bout is given a winner. (FF181's thirteenth result
+    is a No Contest, below.)"""
     counts = {slug: sum(1 for f in parse_one(slug)["fights"] if (f["result"] or {}).get("winner") in ("a", "b"))
               for slug in truth.FINISHED}
     assert counts == {"one-friday-fights-181": 12, "one-friday-fights-182": 14, "one-samurai-6": 7}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="A2: the No Contest bout on FF181 gets no result at all")
 def test_every_bout_on_a_finished_page_has_a_result(parse_one):
     counts = {slug: sum(1 for f in parse_one(slug)["fights"] if f["result"]) for slug in truth.FINISHED}
     assert counts == {"one-friday-fights-181": 13, "one-friday-fights-182": 14, "one-samurai-6": 7}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="A2: the 'No Contest' sticker is mixed case, RESULT_MARK only matches "
-                   "upper case, so the sticker text becomes both fighters' names and the bout gets no result")
 def test_no_contest_bout_keeps_its_fighters_and_gets_a_result(parse_one):
+    """A2: the sticker reads "No Contest" / "NC" in mixed case. Read as text
+    it wasn't recognised and became both fighters' names; now its class
+    (sticker is-no-contest) says what it is and the names come from the
+    block's own name links."""
     f = parse_one("one-friday-fights-181")["fights"][NC_BOUT]
     assert (f["fighter_a"]["name"], f["fighter_b"]["name"]) == ("Kumanthong Jitmuangnon", "Berkbarn Lookmuangpet")
-    assert f["result"] is not None
-    # 'draw' is today's convention for a NO CONTEST marker, 'void' the one
-    # for a cancelled bout. settle_all() refunds signed-in players for
-    # either; guests only for 'void' (bug G1) — whether guests get their
-    # stake back for this bout is tested in test_guest_settlement.py.
-    assert f["result"]["winner"] in ("draw", "void")
-    assert f["result"]["method"] == "No Contest"
+    assert (f["fighter_a"]["profile"], f["fighter_b"]["profile"]) == (
+        truth.profile("kumanthong-jitmuangnon"), truth.profile("berkbarn-lookmuangpet"))
+    # 'draw' is the convention for a no-winner result, 'void' the one for a
+    # cancelled bout. settle_all() refunds signed-in players for either;
+    # guests only for 'void' (bug G1) — whether guests get their stake back
+    # for this bout is tested in test_guest_settlement.py.
+    # The sticker gives no round, so there is none to store.
+    assert f["result"] == {"winner": "draw", "method": "No Contest", "round": None}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="A2: no fighter on a results page may be named after a result sticker")
-def test_no_fighter_is_named_after_a_sticker(parse_one):
-    names = [f[s]["name"] for f in parse_one("one-friday-fights-181")["fights"] for s in ("fighter_a", "fighter_b")]
+@pytest.mark.parametrize("slug", ALL)
+def test_no_fighter_is_named_after_a_sticker(parse_one, slug):
+    ev = parse_one(slug)
+    names = [f[s]["name"] for f in ev["fights"] for s in ("fighter_a", "fighter_b")]
     assert [n for n in names if "No Contest" in n] == []
+    assert scrape.unreadable_names(ev["fights"]) == []
+    assert len(set(names)) == len(names)            # nobody is listed twice
+
+
+@pytest.mark.parametrize("slug", ALL)
+def test_saved_pages_raise_no_warnings(parse_one, slug, capsys):
+    parse_one(slug)
+    assert "::warning" not in capsys.readouterr().out
 
 
 # ── bout labels ─────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("slug", ["one-friday-fights-181", "one-friday-fights-182", "onefightnight50"])
+@pytest.mark.parametrize("slug", ALL)
 def test_labels_and_disciplines(parse_one, slug):
+    """Each bout's label is its own block's .title — so a catchweight bout
+    ("105 LBS Kickboxing", "102 LBS Muay Thai") has one too, and can't push
+    every later bout onto its neighbour's label (L1 / D1: SAMURAI 6's
+    kickboxing bout was once saved as "Lightweight MMA")."""
     got = [(f["label"], f["discipline"]) for f in parse_one(slug)["fights"]]
     assert got == [(b[0], truth.discipline(b[0])) for b in truth.BOUTS[slug]]
 
 
-@pytest.mark.parametrize("slug,first_catchweight", [("one-samurai-6", 5), ("one-friday-fights-183", 13)])
-def test_labels_before_a_catchweight_bout(parse_one, slug, first_catchweight):
-    """Labels are matched to bouts by position; they're right up to the first
-    catchweight bout ("105 LBS Kickboxing"), which the label finder skips."""
-    got = [(f["label"], f["discipline"]) for f in parse_one(slug)["fights"]][:first_catchweight]
-    assert got == [(b[0], truth.discipline(b[0])) for b in truth.BOUTS[slug]][:first_catchweight]
+@pytest.mark.parametrize("slug,n,label,disc", [
+    ("one-samurai-6", 5, "105 LBS Kickboxing", "kb"),
+    ("one-samurai-6", 6, "Lightweight MMA", "mma"),
+    ("one-friday-fights-183", 13, "102 LBS Muay Thai", "mt"),
+])
+def test_catchweight_bout_and_the_one_after_it(parse_one, slug, n, label, disc):
+    f = parse_one(slug)["fights"][n]
+    assert (f["label"], f["discipline"]) == (label, disc)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="L1 (found while building the harness, not in the original bug list): "
-                   "labels are paired with bouts by position and a catchweight label ('105 LBS Kickboxing') "
-                   "isn't recognised, so every later bout takes the next bout's label and discipline")
-@pytest.mark.parametrize("slug", ["one-samurai-6", "one-friday-fights-183"])
-def test_catchweight_bout_keeps_labels_aligned(parse_one, slug):
-    got = [(f["label"], f["discipline"]) for f in parse_one(slug)["fights"]]
-    assert got == [(b[0], truth.discipline(b[0])) for b in truth.BOUTS[slug]]
+# ── the event's day ─────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("slug", ALL)
+def test_date_is_the_day_the_page_says_the_event_starts(one_soup, slug):
+    page = one_soup(slug)
+    assert scrape.event_start_from_page(page) == truth.EVENTS[slug]["start"]
+    assert scrape.detect_event_date(page) == truth.EVENTS[slug]["start"][:10]
+
+
+@pytest.mark.parametrize("slug", ALL)
+def test_stated_start_beats_the_artwork_vote(one_soup, slug):
+    """D2: the artwork vote once dated FF181 a week early (2026-11-27, in
+    the data from 21 to 24 November). Here every artwork code of the page's
+    own event is rewritten to another day — the date doesn't move."""
+    own = truth.EVENTS[slug]["date"]
+    code = own[2:4] + own[5:7] + own[8:10]
+    html = str(one_soup(slug)).replace(f"/{code}-", "/261127-")
+    page = BeautifulSoup(html, "html.parser")
+    assert scrape.detect_event_date(page) == own
+    for tag in page.find_all("script", type="application/ld+json"):
+        tag.decompose()                              # ...and without it, the vote decides as before
+    assert scrape.detect_event_date(page) != own

@@ -108,6 +108,33 @@ def _valid_date(y: int, mo: int, d: int) -> str:
         return ""
 
 
+def event_start_from_page(soup: BeautifulSoup) -> str:
+    """The event's own start time as the page states it, e.g.
+    "2026-12-04T18:30:00+07:00" — from the structured-data block
+    (<script type="application/ld+json">, "@type": "Event") that onefc.com
+    puts on every event page. "" when the page has none, or has several
+    that disagree about the day."""
+    starts = []
+    for tag in soup.find_all("script", type="application/ld+json"):
+        try:
+            doc = json.loads(tag.string or tag.get_text() or "")
+        except ValueError:
+            continue
+        docs = doc if isinstance(doc, list) else [doc]
+        for d in list(docs):
+            if isinstance(d, dict) and isinstance(d.get("@graph"), list):
+                docs += d["@graph"]
+        for d in docs:
+            if not isinstance(d, dict):
+                continue
+            kinds = d.get("@type")
+            kinds = kinds if isinstance(kinds, list) else [kinds]
+            start = d.get("startDate")
+            if isinstance(start, str) and any(isinstance(k, str) and k.endswith("Event") for k in kinds):
+                starts.append(start.strip())
+    return starts[0] if len({s[:10] for s in starts}) == 1 else ""
+
+
 def detect_event_date(soup: BeautifulSoup, today: date | None = None) -> str:
     """Extract the event date as YYYY-MM-DD.
 
@@ -116,6 +143,16 @@ def detect_event_date(soup: BeautifulSoup, today: date | None = None) -> str:
     old bug that dated Oct 30 events as Sep 1).
     """
     today = today or date.today()
+
+    # 0) The page says when the event starts, in the arena's own time zone.
+    #    Its day is the event's day. The artwork vote below is a guess next to
+    #    this: every page also shows other events' artwork, and for four days
+    #    in November 2026 the vote dated FF181 a week early (FF180's Friday).
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})(?!\d)", event_start_from_page(soup))
+    if m:
+        iso = _valid_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if iso:
+            return iso
 
     # 1) onefc.com names event artwork like "261030-BKK-OFF176_TIC36-1800x1200px.jpg"
     #    (YYMMDD prefix). Take the most common code across og:image + <img> tags.
@@ -152,15 +189,25 @@ def detect_event_date(soup: BeautifulSoup, today: date | None = None) -> str:
     return ""
 
 
-def event_is_past(event_date: str, today: date | None = None) -> bool:
-    """True once the day after the event has started (results can exist)."""
+def event_is_past(event_date: str, today: date | None = None, results_shown: bool = False) -> bool:
+    """True once the day after the event has started — or on the day itself
+    when the page already shows results.
+
+    "Today" is the UTC day on GitHub. A Friday card in Bangkok is over by
+    Friday 15:00 UTC, and the extra results run is on Friday 18:30 UTC: with
+    "the day after" alone that run could never read a result, so picks waited
+    for the next day's run. results_shown must only ever come from the result
+    stickers / markers on fighters' profile links (see parse_event), never
+    from words found in the page text.
+    """
     if not event_date:
         return False
     today = today or date.today()
     try:
-        return date.fromisoformat(event_date) < today
+        day = date.fromisoformat(event_date)
     except ValueError:
         return False
+    return day < today or (day == today and results_shown)
 
 
 RESULT_MARK = re.compile(r"^\s*(WIN|WINNER|DRAW|NO\s*CONTEST|NC)(?![A-Za-z])")
@@ -171,8 +218,44 @@ RESULT_MARK_JOINED = re.compile(
     r"Majority|Decision|Disqualification|DQ|Draw|No Contest)\b)")
 
 
+# The sticker onefc.com puts inside each fighter's photo link:
+#   <a class="face face1" href=".../athletes/<slug>/"> <img> <div class="sticker is-win">…</div> </a>
+# Every photo link has one; it's empty until the bout has a result. The class
+# says what kind of result it is, so the wording and its case don't matter —
+# the No Contest sticker reads "No Contest" / "NC" in mixed case, which the
+# upper-case text markers above can't tell from a fighter's name.
+# ("is-draw" is a guess by analogy: no saved page has a draw. A draw sticker
+# with another class is still caught by its wording, below.)
+STICKER_OUTCOME = {"is-win": "WIN", "is-draw": "DRAW", "is-no-contest": "NO CONTEST"}
+# Any case is fine HERE because this is only ever matched against the text
+# of a sticker, never against a link that could be a fighter's name.
+STICKER_WORDS = re.compile(r"^\s*(WIN|WINNER|DRAW|NO\s*CONTEST|NC)(?![A-Za-z])", re.I)
+
+
+def sticker_mark(link) -> dict | None:
+    """Result marker from the sticker inside a fighter's photo link:
+    {"outcome": "WIN" | "DRAW" | "NO CONTEST" | …, "text": the sticker's text}.
+    None when the link has no sticker, the sticker is empty (no result yet)
+    or it says something this reader doesn't know."""
+    sticker = link.select_one(".sticker")
+    if sticker is None:
+        return None
+    text = sticker.get_text(" ", strip=True)
+    classes = sticker.get("class") or []
+    outcome = next((o for cls, o in STICKER_OUTCOME.items() if cls in classes), None)
+    if outcome is None:
+        m = STICKER_WORDS.match(text)
+        outcome = re.sub(r"\s+", " ", m.group(1).upper()) if m else None
+    return {"outcome": outcome, "text": text} if outcome else None
+
+
 def result_from_marks(fa: dict, fb: dict, marks: dict) -> dict | None:
-    """Read a bout result from onefc.com's WIN/DRAW profile-link markers."""
+    """Read a bout result from onefc.com's WIN/DRAW profile-link markers.
+
+    A win also says whether the bout was stopped early ("finish"), when the
+    sticker makes that knowable: a decision is not a finish, a knockout or
+    submission is, and so is a disqualification — which is no method anyone
+    could pick, so its method stays None and method picks are refunded."""
     ma, mb = marks.get(fa.get("_slug", "")), marks.get(fb.get("_slug", ""))
     if not ma and not mb:
         return None
@@ -185,7 +268,10 @@ def result_from_marks(fa: dict, fb: dict, marks: dict) -> dict | None:
         return {"winner": "draw", "method": "Draw" if outcome == "DRAW" else "No Contest", "round": rnd}
     if ma and mb:
         return None  # both marked as winner — don't guess
-    if re.search(r"\b(t?ko|knockout)\b", txt):
+    finish = None
+    if re.search(r"\b(disqualification|disqualified|dq)\b", txt):
+        method, finish = None, True
+    elif re.search(r"\b(t?ko|knockout)\b", txt):
         method = "KO/TKO"
     elif re.search(r"\b(submission|sub)\b", txt):
         method = "Submission"
@@ -193,7 +279,12 @@ def result_from_marks(fa: dict, fb: dict, marks: dict) -> dict | None:
         method = "Decision"
     else:
         method = None
-    return {"winner": "a" if ma else "b", "method": method, "round": rnd}
+    result = {"winner": "a" if ma else "b", "method": method, "round": rnd}
+    if method:
+        finish = method != "Decision"
+    if finish is not None:
+        result["finish"] = finish
+    return result
 
 
 def detect_results(soup: BeautifulSoup, fights: list[dict], event_past: bool, marks: dict | None = None):
@@ -272,27 +363,65 @@ def detect_results(soup: BeautifulSoup, fights: list[dict], event_past: bool, ma
             break
 
 
-def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
-    """Parse one event page into structured JSON."""
+def _athlete_slug(href: str) -> str:
+    """Profile slug of an athlete link ('' for any other link)."""
+    href = (href or "").rstrip("/")
+    return href.split("/")[-1].lower() if "/athletes/" in href else ""
 
-    # Title
-    title_el = soup.find("title")
-    raw_title = title_el.text.strip() if title_el else ""
-    event_name = raw_title.split(" - ")[0].split(" on ")[0].strip()
-    subtitle = ""
-    if ":" in event_name:
-        event_name, subtitle = event_name.split(":", 1)
-        event_name = event_name.strip()
-        subtitle = subtitle.strip()
 
-    # Venue — grab first meaningful location text
-    venue = ""
-    for s in soup.stripped_strings:
-        if any(kw in s for kw in ["Stadium", "Arena", "Buntai", "Coliseum", "Dome"]):
-            if len(s) < 80:
-                venue = s.strip()
-                break
+def read_matchups(soup: BeautifulSoup) -> tuple[list[dict], dict, list[str]]:
+    """The card as the page itself lays it out: one <div class="event-matchup">
+    per bout, holding
+      .title            the bout's own label ("Flyweight Muay Thai", "105 LBS Kickboxing")
+      a.face.face1/2    the two fighters' photo links, left and right, each
+                        with the result sticker inside (see sticker_mark)
+      .stats            a table with the two names as plain profile links
+    Returns (bouts, result marks by profile slug, problems). A name is only
+    ever read from a link WITHOUT a sticker, so a result can't become a name.
+    A block without two fighter links (an opponent still to be announced) is
+    not a bout yet and is left out; a block whose fighters can't be named goes
+    into problems, and the caller gives the page up."""
+    bouts, marks, problems = [], {}, []
+    for block in soup.select("div.event-matchup"):
+        faces = [block.select_one("a.face.face1[href]"), block.select_one("a.face.face2[href]")]
+        if not all(faces) or not all(_athlete_slug(f["href"]) for f in faces):
+            continue
+        pair = []
+        for face in faces:
+            slug = _athlete_slug(face["href"])
+            name = ""
+            for a in block.find_all("a", href=True):
+                if a is face or _athlete_slug(a["href"]) != slug or a.select_one(".sticker") is not None:
+                    continue
+                name = a.get_text(strip=True) or (a.get("title") or "").strip()
+                if len(name) > 1:
+                    break
+                name = ""
+            if not name:
+                problems.append(f"no name found for {face['href']}")
+            mark = sticker_mark(face)
+            if mark:
+                marks.setdefault(slug, mark)
+            else:
+                sticker = face.select_one(".sticker")
+                said = sticker.get_text(" ", strip=True) if sticker else ""
+                if said:
+                    # Not fatal: the bout just gets no result from this page.
+                    print(f"::warning title=ONE unknown result sticker::{slug}: \"{said[:60]}\" — "
+                          f"scraper/scrape.py sticker_mark() doesn't know this one; the bout gets no result.")
+            pair.append({"name": name, "href": face["href"], "slug": slug})
+        title = block.select_one(".title")
+        label = re.sub(r"\s+", " ", title.get_text(" ", strip=True)) if title else ""
+        bouts.append({"label": label, "a": pair[0], "b": pair[1]})
+    return bouts, marks, problems
 
+
+def read_athlete_links(soup: BeautifulSoup) -> tuple[list[dict], dict]:
+    """The card from a page WITHOUT bout blocks (older layout, or a redesign):
+    every athlete profile link in page order, two by two. Labels are matched
+    to bouts by position, which is why read_matchups() is preferred — one
+    label this misses ("105 LBS Kickboxing") shifts all the labels after it.
+    Returns (bouts, result marks by profile slug)."""
     # Discipline labels — collect them in order
     disc_labels = []
     for s in soup.stripped_strings:
@@ -315,6 +444,13 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
             continue
         if "/athletes/" in a["href"]:
             slug = href.split("/")[-1].lower()
+            # A link holding a result sticker is never a name, whatever it
+            # says ("No Contest" + "NC" once became both fighters' names).
+            if a.select_one(".sticker") is not None:
+                mark = sticker_mark(a)
+                if mark:
+                    result_marks.setdefault(slug, mark)
+                continue
             name = a.get_text(strip=True)
             mark = RESULT_MARK.match(a.get_text(" ", strip=True)) or RESULT_MARK_JOINED.match(name)
             if mark:
@@ -333,21 +469,83 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
             seen.add(al["slug"])
             unique.append(al)
 
-    # Pair fighters into bouts
+    bouts = []
+    for i in range(0, len(unique) - 1, 2):
+        n = i // 2
+        bouts.append({"label": disc_labels[n] if n < len(disc_labels) else "",
+                      "a": unique[i], "b": unique[i + 1]})
+    return bouts, result_marks
+
+
+# What a result sticker says when it's mistaken for a fighter's name:
+# "No ContestNC", "NC", "DRAW", "WIN", or a marker word followed by a method
+# with its round — "WIN TKO (R2) TKO (R2)". Deliberately NOT "starts with
+# Win": Win Ko Ko, Winner Sor Sommai, Draw Jitmuangnon and NC Fairtex are
+# people (or could be), and no person's name ends in "(R2)".
+STICKER_AS_NAME = re.compile(
+    r"^\s*(?:no\s*contest|nc)(?:[\s/]*(?:no\s*contest|nc))*\s*$"
+    r"|^\s*(?:draw|wins?|winner)\s*$"
+    r"|^\s*(?:no\s*contest|nc|draw|wins?|winner).*\(\s*r(?:ound)?\s*\d\s*\)", re.I)
+
+
+def unreadable_names(fights: list[dict]) -> list[str]:
+    """Reasons this card can't be what the page meant: a "fighter" named like
+    a result sticker, or a bout between two fighters of the same name."""
+    bad = []
+    for f in fights:
+        a, b = f["fighter_a"]["name"], f["fighter_b"]["name"]
+        bad += [f'"{n}" is a result, not a fighter' for n in (a, b)
+                if STICKER_AS_NAME.match(n) or RESULT_MARK_JOINED.match(n)]
+        if _fighter_key(a) == _fighter_key(b):
+            bad.append(f'"{a}" is listed against "{b}"')
+    return bad
+
+
+def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
+    """Parse one event page into structured JSON.
+
+    None means "no card could be read from this page" — no bouts on it yet,
+    or what was read can't be right (see unreadable_names). Callers keep the
+    card they saved earlier in that case; they never write a half-read one,
+    because fight keys are built from the names and a wrong name orphans
+    every pick on the bout."""
+
+    # Title
+    title_el = soup.find("title")
+    raw_title = title_el.text.strip() if title_el else ""
+    event_name = raw_title.split(" - ")[0].split(" on ")[0].strip()
+    subtitle = ""
+    if ":" in event_name:
+        event_name, subtitle = event_name.split(":", 1)
+        event_name = event_name.strip()
+        subtitle = subtitle.strip()
+
+    # Venue — grab first meaningful location text
+    venue = ""
+    for s in soup.stripped_strings:
+        if any(kw in s for kw in ["Stadium", "Arena", "Buntai", "Coliseum", "Dome"]):
+            if len(s) < 80:
+                venue = s.strip()
+                break
+
+    # Bouts: from the page's own bout blocks when it has them, else from
+    # the athlete links in page order. Never both: on a page with blocks the
+    # links-in-order reader would pair fighters across bouts whenever a
+    # block was left out.
+    if soup.select_one("div.event-matchup"):
+        bouts, result_marks, problems = read_matchups(soup)
+    else:
+        (bouts, result_marks), problems = read_athlete_links(soup), []
+
     # (Country/flag enrichment happens in enrich_fighters via profile pages)
     fights = []
-    for i in range(0, len(unique) - 1, 2):
-        fa = unique[i]
-        fb = unique[i + 1]
-        fight_idx = i // 2
-
-        label = disc_labels[fight_idx] if fight_idx < len(disc_labels) else f"Bout {fight_idx+1}"
-        disc = classify_discipline(label)
-
+    for i, bout in enumerate(bouts):
+        fa, fb = bout["a"], bout["b"]
+        label = bout["label"] or f"Bout {i+1}"
         fights.append({
-            "id": fight_idx + 1,
+            "id": i + 1,
             "label": label,
-            "discipline": disc,
+            "discipline": classify_discipline(label),
             "fighter_a": {
                 "name": fa["name"],
                 "country": "",
@@ -364,6 +562,12 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
             },
         })
 
+    problems += unreadable_names(fights)
+    if problems:
+        print(f"::warning title=ONE page not readable::{url}: {'; '.join(problems[:4])} — the page layout may have "
+              f"changed (scraper/scrape.py read_matchups). Card not updated from this page; the saved one is kept.")
+        return None
+
     if not fights:
         return None
 
@@ -373,7 +577,10 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
 
     # Date first — status and results depend on it
     event_date = detect_event_date(soup)
-    past = event_is_past(event_date)
+    past = event_is_past(event_date, results_shown=bool(result_marks))
+    if result_marks and not past:
+        print(f"::warning title=ONE results not read::{url} shows results but is dated "
+              f"{event_date or 'unknown'}, which hasn't come yet — results left for a later run.")
     detect_results(soup, fights, past, result_marks)
     for f in fights:
         f["fighter_a"].pop("_slug", None)
@@ -564,11 +771,18 @@ def mark_cancelled(missing: list[dict], saved_total: int, page_total: int, page_
     return n
 
 
-def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None = None) -> list[dict]:
+def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None = None,
+                          unread_urls: set | None = None) -> list[dict]:
     """Re-scrape events from the previous run that are no longer on the
     upcoming list: re-read pages for RECHECK_DAYS, then keep the saved card
-    until KEEP_FINISHED_DAYS so late visitors' picks still settle."""
+    until KEEP_FINISHED_DAYS so late visitors' picks still settle.
+
+    unread_urls: events that ARE on the upcoming list but whose page failed
+    to load or couldn't be read this run. Their saved cards are kept as they
+    are — a bad page must not take an upcoming card (and the picks on it)
+    off the site."""
     today = today or date.today()
+    unread_urls = unread_urls or set()
     try:
         previous = json.loads(out_file.read_text(encoding="utf-8")).get("events", [])
     except (OSError, ValueError):
@@ -582,6 +796,12 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
         try:
             age = (today - date.fromisoformat(ev_date)).days
         except ValueError:
+            continue
+        if age < 0 and url in unread_urls:
+            print(f"\n  [page not read, keeping saved card] {old.get('name')} ({ev_date})")
+            print(f"::warning title=ONE card not updated::{old.get('name')}: {url} didn't load or gave no "
+                  f"readable card this run — the card saved earlier is shown unchanged.")
+            kept.append(old)
             continue
         if age < 0 or age > KEEP_FINISHED_DAYS:
             continue  # still upcoming but unlisted (postponed?) or too old
@@ -644,10 +864,12 @@ def main():
     print(f"Found {len(event_links)} event links, scraping up to {args.max}")
 
     results = []
+    unread = set()  # listed, but the page didn't load or gave no readable card
     for ev in event_links[:args.max]:
         print(f"\n  [{ev['slug']}]")
         soup = fetch(ev["url"])
         if not soup:
+            unread.add(ev["url"])
             continue
 
         parsed = parse_event(soup, ev["url"])
@@ -659,13 +881,14 @@ def main():
 
             results.append(parsed)
         else:
-            print("  -> no fights found, skipping")
+            unread.add(ev["url"])
+            print("  -> no readable card, skipping")
 
     # Finished events drop off onefc.com's upcoming list, so without this
     # they'd vanish the day after (before results are read) and picks on
     # them would never settle. Re-check them by their saved URL.
     out_file = Path(args.out) / "events.json"
-    results += recheck_recent_events(out_file, {e["url"] for e in results})
+    results += recheck_recent_events(out_file, {e["url"] for e in results}, unread_urls=unread)
 
     # Safety net: never overwrite good data with an empty scrape.
     # Exit non-zero so the GitHub Actions run shows a red X.

@@ -212,7 +212,8 @@ def test_recheck_reads_results_onto_the_saved_card(tmp_path, pages, one_today):
     assert (ev["name"], ev["date"], ev["status"], ev["fight_count"]) == (saved["name"], "2026-12-11", "completed", 14)
     assert pairs(ev) == pairs(saved)
     assert [f["result"] for f in ev["fights"]] == [
-        {"winner": w, "method": m, "round": r} for (_l, _a, _sa, _b, _sb, (w, m, r)) in truth.BOUTS[slug]]
+        {"winner": w, "method": m, "round": r, "finish": m != "Decision"}
+        for (_l, _a, _sa, _b, _sb, (w, m, r)) in truth.BOUTS[slug]]
     # details fetched earlier survive, so profiles aren't fetched again
     assert ev["fights"][0]["fighter_a"]["record"] == "3-1-0"
     assert ev["fights"][0]["fighter_a"]["country_src"] == "profile"
@@ -232,8 +233,61 @@ def test_recheck_keeps_saved_order_and_names_when_the_results_page_differs(tmp_p
     ev = scrape.recheck_recent_events(write_saved(tmp_path, saved), scraped_urls=set())[0]
     got = ev["fights"][8]
     assert (got["fighter_a"]["name"], got["fighter_b"]["name"]) == ("Panpayak Jitmuangnon", "Lamnamoonlek TDet99")
-    assert got["result"] == {"winner": "a", "method": "Decision", "round": 3}
+    assert got["result"] == {"winner": "a", "method": "Decision", "round": 3, "finish": False}
     assert pairs(ev) == pairs(saved)
+
+
+def test_recheck_gives_the_no_contest_bout_its_result_under_its_saved_names(tmp_path, pages, one_today):
+    """A2, end to end: FF181's No Contest keeps the names (and so the fight
+    key) players picked on, and gets the result that refunds them."""
+    slug = "one-friday-fights-181"
+    saved = saved_card(slug)
+    pages({saved["url"]: load_one_html(slug)})
+    one_today("2026-12-05")
+    ev = scrape.recheck_recent_events(write_saved(tmp_path, saved), scraped_urls=set())[0]
+    assert pairs(ev) == pairs(saved)
+    assert ev["fight_count"] == 13 and sum(1 for f in ev["fights"] if f["result"]) == 13
+    nc = ev["fights"][5]
+    assert (nc["fighter_a"]["name"], nc["fighter_b"]["name"]) == ("Kumanthong Jitmuangnon", "Berkbarn Lookmuangpet")
+    assert nc["result"] == {"winner": "draw", "method": "No Contest", "round": None}
+    assert not any(f["result"]["winner"] == "void" for f in ev["fights"])     # nothing was "cancelled"
+
+
+def test_recheck_on_fight_day_reads_the_results_already_on_the_page(tmp_path, pages, one_today):
+    """D3: an event that has left the upcoming list is re-read on its own
+    day too. Nothing is cancelled that day (the card may still be going)."""
+    slug = "one-friday-fights-182"
+    saved = saved_card(slug)
+    saved["fights"].append(bout("Jordan Wilson", "jordan-wilson", "Chalamkhao Sitkhunma", "chalamkhao-sitkhunma", id=15))
+    pages({saved["url"]: load_one_html(slug)})
+    one_today("2026-12-11")
+    ev = scrape.recheck_recent_events(write_saved(tmp_path, saved), scraped_urls=set())[0]
+    assert ev["status"] == "completed"
+    assert sum(1 for f in ev["fights"] if f["result"]) == 14
+    assert ev["fights"][-1]["result"] is None
+
+
+# A results page on which the No Contest sticker has swallowed both names —
+# what the reader made of FF181 before it read stickers by their markup.
+def unreadable(slug):
+    html = load_one_html(slug)
+    for name in ("Kumanthong Jitmuangnon", "Berkbarn Lookmuangpet", "Jaradchai Maxjandee", "Sandro Bosi"):
+        html = html.replace(f"{name}                            </a>", "No ContestNC</a>")
+    return html
+
+
+def test_recheck_keeps_the_saved_card_when_the_page_is_given_up(tmp_path, pages, one_today, capsys):
+    slug = "one-friday-fights-181"
+    saved = saved_card(slug)
+    pages({saved["url"]: unreadable(slug)})
+    one_today("2026-12-05")
+    ev = scrape.recheck_recent_events(write_saved(tmp_path, saved), scraped_urls=set())[0]
+    assert pairs(ev) == pairs(saved)                      # names as saved, not "No ContestNC"
+    assert all(f["result"] is None for f in ev["fights"])  # and nothing cancelled or half-read
+    assert ev["status"] == "completed" and ev["fight_count"] == 13
+    out = capsys.readouterr().out
+    assert "::warning title=ONE page not readable::" in out
+    assert "::warning title=ONE results missing::" in out
 
 
 def test_recheck_cancels_a_saved_bout_missing_from_the_results_page(tmp_path, pages, one_today):
@@ -335,6 +389,69 @@ def test_main_keeps_the_old_file_when_nothing_could_be_scraped(tmp_path, monkeyp
         scrape.main()
     assert stop.value.code == 1
     assert (tmp_path / "events.json").read_text(encoding="utf-8") == before
+
+
+def test_main_keeps_the_saved_upcoming_card_when_its_page_is_given_up(tmp_path, monkeypatch, pages, one_today, capsys):
+    """parse_event() returns None for a page it can't trust. An event still
+    on the upcoming list used to be dropped from the file in that case (its
+    saved card is 'still upcoming but unlisted'), taking every bout off the
+    site — now the saved card stays exactly as it was."""
+    saved183, saved50 = saved_card("one-friday-fights-183"), saved_card("onefightnight50")
+    by_url = {scrape.EVENTS_URL: LISTING, saved183["url"]: unreadable("one-friday-fights-183"),
+              saved50["url"]: load_one_html("onefightnight50")}
+    asked = pages(by_url)
+    one_today("2026-12-14")
+    write_saved(tmp_path, saved183, saved50)
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--out", str(tmp_path), "--max", "4"])
+    scrape.main()
+    out = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
+    assert [e["name"] for e in out["events"]] == ["ONE Fight Night 50", "ONE Friday Fights 183 & The Inner Circle 43"]
+    assert out["events"][1] == saved183
+    assert asked.count(saved183["url"]) == 1               # not fetched a second time
+    said = capsys.readouterr().out
+    assert "::warning title=ONE page not readable::" in said      # why...
+    assert "::warning title=ONE card not updated::ONE Friday Fights 183" in said   # ...and what was done about it
+
+
+def test_main_keeps_the_saved_upcoming_card_when_its_page_does_not_load(tmp_path, monkeypatch, pages, one_today):
+    saved183, saved50 = saved_card("one-friday-fights-183"), saved_card("onefightnight50")
+    pages({scrape.EVENTS_URL: LISTING, saved50["url"]: load_one_html("onefightnight50")})
+    one_today("2026-12-14")
+    write_saved(tmp_path, saved183, saved50)
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--out", str(tmp_path), "--max", "4"])
+    scrape.main()
+    out = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
+    assert [e["name"] for e in out["events"]] == ["ONE Fight Night 50", "ONE Friday Fights 183 & The Inner Circle 43"]
+    assert out["events"][1] == saved183
+
+
+def test_upcoming_card_that_is_no_longer_listed_is_still_dropped(tmp_path, pages, one_today):
+    """Only a card whose page was tried and failed THIS run is kept; one
+    that has left the upcoming list before its date (postponed, pulled) goes,
+    as before."""
+    saved = saved_card("one-friday-fights-183")
+    pages({})
+    one_today("2026-12-14")
+    out = write_saved(tmp_path, saved)
+    assert scrape.recheck_recent_events(out, scraped_urls=set()) == []
+    assert scrape.recheck_recent_events(out, scraped_urls=set(), unread_urls={"https://www.onefc.com/events/other/"}) == []
+    assert scrape.recheck_recent_events(out, scraped_urls=set(), unread_urls={saved["url"]}) == [saved]
+    assert scrape.recheck_recent_events(out, scraped_urls={saved["url"]}, unread_urls={saved["url"]}) == []
+
+
+def test_main_on_fight_day_reads_results_from_a_card_still_on_the_upcoming_list(tmp_path, monkeypatch, pages, one_today):
+    """D3 through main(): the Friday 18:30 UTC run, FF182 still listed."""
+    listing = LISTING.replace("one-friday-fights-183", "one-friday-fights-182")
+    by_url = {scrape.EVENTS_URL: listing}
+    for slug in truth.BOUTS:
+        by_url[ONE_URL.format(slug=slug)] = load_one_html(slug)
+    pages(by_url)
+    one_today("2026-12-11")
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--out", str(tmp_path), "--max", "4"])
+    scrape.main()
+    ev = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))["events"][0]
+    assert (ev["name"], ev["status"]) == ("ONE Friday Fights 182 & The Inner Circle 42", "completed")
+    assert sum(1 for f in ev["fights"] if f["result"]) == 14
 
 
 A1 = ("A1: main() only merges with the saved card for events that have LEFT the upcoming list "
