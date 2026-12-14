@@ -205,28 +205,35 @@ def _same_person(x: _Corner, y: _Corner) -> bool:
     return bool(x.name) and x.name == y.name
 
 
-def _maybe_respelled(x: _Corner, y: _Corner, ids_follow_spelling: bool) -> bool:
+def _maybe_respelled(now: _Corner, was: _Corner, ids_follow_spelling: bool) -> bool:
     """Not sure, but plausible: the same person under a corrected name.
+    `now` is the fighter as freshly read, `was` the saved one.
 
     ids_follow_spelling: True for ONE, where a fighter's id is the last part
     of the profile address and is corrected together with the name
     (moses-mokharidx -> moses-mokhari). False for ESPN, whose athlete numbers
     never change: two different numbers are two different people."""
-    if x.tba or y.tba or not x.name or not y.name:
+    if now.tba or was.tba or not now.name or not was.name:
         return False
-    if x.id and y.id and x.id != y.id and not ids_follow_spelling:
+    if now.id and was.id and now.id != was.id and not ids_follow_spelling:
         return False
-    if x.country and y.country and x.country != y.country:
+    if now.country and was.country and now.country != was.country:
         return False
-    if names_close(x.name, y.name):
+    if names_close(now.name, was.name):
         return True
     # A UFC file saved before ids were kept has only names. ESPN once renamed
     # "Jose Henrique" to "José Souza" (the same man: same record, country and
-    # opponent). Accept that much and no more: a word in common, and the same
-    # record and country, both actually known.
-    if not ids_follow_spelling and not (x.id and y.id):
-        shared = {w for w in x.name.split() if len(w) >= 3} & set(y.name.split())
-        return bool(shared) and x.record != "" and x.record == y.record and x.country != "" and x.country == y.country
+    # opponent). Accept that much and no more:
+    #   * only for a saved fighter without an id — that is, only on the first
+    #     run after ids started being saved. Once we hold ESPN's number for
+    #     him, the number decides;
+    #   * the FIRST name is the same. A shared surname is not enough: "Jean
+    #     Silva" replaced by "Bruno Silva" is another fight;
+    #   * the same record and country, both actually known.
+    if not ids_follow_spelling and not was.id:
+        first_now, first_was = now.name.split()[0], was.name.split()[0]
+        return (len(first_now) >= 3 and first_now == first_was
+                and now.record != "" and now.record == was.record and now.country != "" and now.country == was.country)
     return False
 
 

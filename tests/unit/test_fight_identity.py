@@ -330,6 +330,33 @@ def test_a_name_espn_rewrote_is_recognised_in_a_file_without_ids_by_record_and_c
     assert how(fresh, saved, ids_follow_spelling=True)[0] == []
 
 
+def test_a_shared_surname_with_the_same_record_and_country_is_not_a_renamed_fighter():
+    """The rule above is for ONE fighter ESPN renamed. An opponent replaced by
+    a namesake ("Jean Silva" out, "Bruno Silva" in — Silva is the commonest
+    surname on a UFC card) is a different fight even when record and country
+    happen to agree: only the FIRST name staying the same counts."""
+    saved = saved_card(bout(ufc("Jon Jones", record="28-1-0", country="USA"),
+                            ufc("Jean Silva", record="10-2-0", country="Brazil")), promo="UFC")
+    fresh = card(bout(ufc("Jon Jones", "1", record="28-1-0", country="USA"),
+                      ufc("Bruno Silva", "2", record="10-2-0", country="Brazil")))
+    assert how(fresh, saved, ids_follow_spelling=False) == ([], ["Jon Jones v Jean Silva"])
+
+
+def test_the_record_and_country_rule_is_only_for_a_file_saved_without_ids():
+    """Once the saved fighter has ESPN's athlete number, the number says who
+    he is. A fresh fighter who comes without a number is then somebody we
+    can't recognise — never "the same man, renamed"."""
+    saved = saved_card(bout(ufc("Jonny Parsons", "11", record="9-3-0", country="USA"),
+                            ufc("Jose Henrique", "12", record="9-1-0", country="Brazil")), promo="UFC")
+    fresh = card(bout(ufc("Jonny Parsons", "11", record="9-3-0", country="USA"),
+                      ufc("José Souza", record="9-1-0", country="Brazil")))
+    assert how(fresh, saved, ids_follow_spelling=False) == ([], ["Jonny Parsons v Jose Henrique"])
+    # ...and a nearly identical name is still a respelling, number or not
+    close = card(bout(ufc("Jonny Parsons", "11", record="9-3-0", country="USA"),
+                      ufc("José Henriques", record="9-1-0", country="Brazil")))
+    assert how(close, saved, ids_follow_spelling=False)[0][0][2] == "respelled"
+
+
 def test_a_respelling_is_not_accepted_when_the_country_is_another():
     saved = saved_card(bout(one("Rasul Rahimov", "rasul-rahimov"), one("Moses Mokharidx", "moses-mokharidx", country="South Africa")))
     fresh = card(bout(one("Rasul Rahimov", "rasul-rahimov"), one("Moses Mokhari", "moses-mokhari", country="Kenya")))
