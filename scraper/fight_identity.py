@@ -411,8 +411,10 @@ def _carry(f: dict, s: dict, keep_main_event: bool) -> None:
             if k in s:
                 f[k] = s[k]
 
+    # ("missing" is the mark of a bout the page had stopped showing — see
+    # scraper/off_card.py. This bout is on the page, so the mark is not kept.)
     for k, v in s.items():
-        if k in SIDES or k in _ODDS_FIELDS or k in ("key", "result", "main_event"):
+        if k in SIDES or k in _ODDS_FIELDS or k in ("key", "result", "main_event", "missing"):
             continue
         if k not in f:
             f[k] = v
@@ -435,7 +437,9 @@ def merge_card(fresh_ev: dict, saved_ev: dict, ids_follow_spelling: bool) -> dic
         bout is turned back, result and all);
       * names, records, labels and the order of the card are the page's;
       * a saved result, sportsbook line and fighter details the fresh read
-        lacks are kept.
+        lacks are kept;
+      * a saved bout that was cancelled is not matched with a live bout on
+        the page (see below): the page's bout is then new.
 
     Bouts that are new get no key here (see give_first_keys). Saved bouts
     that are not on the fresh card are NOT added back — the caller decides
@@ -446,7 +450,22 @@ def merge_card(fresh_ev: dict, saved_ev: dict, ids_follow_spelling: bool) -> dic
        "renamed": [(old name, new name), …] fighters whose name changed}"""
     fresh = [f for f in fresh_ev.get("fights") or [] if isinstance(f, dict)]
     saved = [s for s in saved_ev.get("fights") or [] if isinstance(s, dict)]
-    pairs, unseen = match_bouts(fresh, saved, ids_follow_spelling)
+    # A saved bout that was cancelled is finished business: its picks were
+    # refunded, and a refund can't be taken back. If the same two fighters
+    # are on the page again as a live bout, that is a NEW bout — it gets its
+    # own key and can take picks — and the cancelled one stays as it is. So
+    # cancelled bouts are kept out of the matching, except against a bout
+    # the page itself shows as cancelled (the same bout, still cancelled).
+    live_saved = [s for s in saved if not _is_void(s)]
+    pairs, unseen = match_bouts(fresh, live_saved, ids_follow_spelling)
+    void_saved = [s for s in saved if _is_void(s)]
+    if void_saved:
+        paired = {id(f) for f, _s, _how, _flipped in pairs}
+        more, still_void = match_bouts([f for f in fresh if id(f) not in paired and _is_void(f)], void_saved, ids_follow_spelling)
+        pairs, unseen = pairs + more, unseen + still_void
+        # both lists back in the order of the cards they came from
+        pairs.sort(key=lambda p: next(i for i, f in enumerate(fresh) if f is p[0]))
+        unseen.sort(key=lambda s: next(i for i, x in enumerate(saved) if x is s))
     page_names_main_event = any(f.get("main_event") for f in fresh)
     renamed = []
     for f, s, _how, flipped in pairs:
@@ -457,6 +476,11 @@ def merge_card(fresh_ev: dict, saved_ev: dict, ids_follow_spelling: bool) -> dic
         _carry(f, s, keep_main_event=not page_names_main_event)
     paired = {id(f) for f, _s, _how, _flipped in pairs}
     return {"pairs": pairs, "new": [f for f in fresh if id(f) not in paired], "unseen": unseen, "renamed": renamed}
+
+
+def _is_void(fight: dict) -> bool:
+    r = fight.get("result")
+    return isinstance(r, dict) and r.get("winner") == "void"
 
 
 def vs(fight: dict) -> str:

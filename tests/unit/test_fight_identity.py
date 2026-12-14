@@ -575,7 +575,7 @@ def test_merge_reports_new_and_unseen_bouts_and_adds_neither():
 
 @pytest.mark.parametrize("saved_result,fresh_result,want", [
     ({"winner": "a", "method": "Decision", "round": 3}, None, {"winner": "a", "method": "Decision", "round": 3}),
-    ({"winner": "void", "method": "Cancelled", "round": None}, {"winner": "a", "method": "KO/TKO", "round": 1},
+    ({"winner": "void", "method": "Cancelled", "round": None}, {"winner": "void", "method": "Cancelled", "round": None},
      {"winner": "void", "method": "Cancelled", "round": None}),
     ({"winner": "draw", "method": "No Contest", "round": 2}, {"winner": "b", "method": "KO/TKO", "round": 2},
      {"winner": "b", "method": "KO/TKO", "round": 2}),
@@ -583,12 +583,59 @@ def test_merge_reports_new_and_unseen_bouts_and_adds_neither():
     (None, None, None),
 ])
 def test_merge_result_rules(saved_result, fresh_result, want):
-    """A saved result is never replaced by "no result"; a cancelled bout
-    stays cancelled; otherwise the page's result is the result."""
+    """A saved result is never replaced by "no result"; a bout the source
+    itself shows as cancelled stays the cancelled bout we had; otherwise the
+    page's result is the result."""
     saved = saved_card(bout(PANPAYAK, LAMNAMOONLEK, result=saved_result))
     fresh = card(bout(PANPAYAK, LAMNAMOONLEK, result=fresh_result))
     fid.merge_card(fresh, saved, True)
     assert fresh["fights"][0]["result"] == want
+    assert fresh["fights"][0]["key"] == saved["fights"][0]["key"]
+
+
+CANCELLED = {"winner": "void", "method": "Cancelled", "round": None}
+ANANE = one("Yonis Anane", "yonis-anane")
+RHENIMI = one("Abdessamie Rhenimi", "abdessamie-rhenimi")
+
+
+@pytest.mark.parametrize("fresh_result", [None, {"winner": "a", "method": "KO/TKO", "round": 1}])
+def test_a_cancelled_bout_is_never_matched_with_a_live_bout_on_the_page(fresh_result):
+    """A cancelled bout's picks were refunded, and that can't be taken back.
+    The same two fighters on the page again — open for picks, or with a real
+    result — are a NEW bout: nothing of the cancelled one is carried over to
+    it (no key, no "cancelled"), and the cancelled one is reported as not on
+    the page, unchanged, so the caller keeps it."""
+    saved = saved_card(bout(PANPAYAK, LAMNAMOONLEK, result=dict(CANCELLED)), bout(ANANE, RHENIMI))
+    fresh = card(bout(PANPAYAK, LAMNAMOONLEK, result=fresh_result), bout(ANANE, RHENIMI))
+    report = fid.merge_card(fresh, saved, True)
+    back = fresh["fights"][0]
+    assert "key" not in back and back["result"] == fresh_result
+    assert report["new"] == [back] and len(report["unseen"]) == 1 and report["unseen"][0] is saved["fights"][0]
+    assert saved["fights"][0]["result"] == CANCELLED
+    assert [fid.vs(f) for f, _s, _how, _flipped in report["pairs"]] == ["Yonis Anane v Abdessamie Rhenimi"]
+
+
+def test_the_bout_that_came_back_after_a_cancellation_is_matched_with_itself_from_then_on():
+    """Next run the file holds both: the cancelled bout and the new one with
+    its own key. The page's bout is the new one — also when the cancelled one
+    comes first in the file — so it is not given a third key."""
+    saved = saved_card(bout(PANPAYAK, LAMNAMOONLEK, result=dict(CANCELLED)), bout(PANPAYAK, LAMNAMOONLEK))
+    new_key = saved["fights"][1]["key"] = "fnewkey"
+    fresh = card(bout(LAMNAMOONLEK, PANPAYAK))
+    report = fid.merge_card(fresh, saved, True)
+    assert fresh["fights"][0]["key"] == new_key and fresh["fights"][0]["result"] is None
+    assert names(fresh) == [("Panpayak Jitmuangnon", "Lamnamoonlek TDed99")]      # kept the saved way round
+    assert report["new"] == [] and len(report["unseen"]) == 1 and report["unseen"][0] is saved["fights"][0]
+
+
+def test_the_mark_of_a_bout_that_was_off_the_card_is_not_carried_to_the_bout_on_the_page():
+    """"missing" says the page had stopped showing a bout (off_card.py). A
+    bout that is matched is on the page, so the mark stays behind."""
+    saved = saved_card(bout(PANPAYAK, LAMNAMOONLEK))
+    saved["fights"][0]["missing"] = {"since": "2026-12-08T10:00:00Z", "reads": 1}
+    fresh = card(bout(PANPAYAK, LAMNAMOONLEK))
+    fid.merge_card(fresh, saved, True)
+    assert fresh["fights"][0]["key"] == saved["fights"][0]["key"] and "missing" not in fresh["fights"][0]
 
 
 def test_merge_keeps_a_saved_result_on_its_fighter_when_the_page_swaps_the_corners():

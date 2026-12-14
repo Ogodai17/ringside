@@ -15,7 +15,7 @@ import re
 import sys
 import time
 from collections import Counter
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -23,6 +23,7 @@ import requests
 from bs4 import BeautifulSoup
 
 import fight_identity
+import off_card
 
 HEADERS = {
     "User-Agent": (
@@ -53,10 +54,19 @@ COUNTRY_FLAGS = {
 }
 
 
+# Addresses onefc.com answered "there is no such page" for in this run (HTTP
+# 404 or 410). That is an answer; a page that merely didn't load is not.
+NO_SUCH_PAGE = set()
+
+
 def fetch(url: str, retries: int = 2) -> BeautifulSoup | None:
     for attempt in range(retries + 1):
         try:
             r = requests.get(url, headers=HEADERS, timeout=15)
+            if r.status_code in (404, 410):
+                NO_SUCH_PAGE.add(url)
+                print(f"  [!] No such page: {url} (HTTP {r.status_code})", file=sys.stderr)
+                return None
             r.raise_for_status()
             return BeautifulSoup(r.text, "html.parser")
         except Exception as e:
@@ -716,9 +726,15 @@ def enrich_fighters(event: dict, delay: float = 0.5):
             time.sleep(delay)
 
 
-RECHECK_DAYS = 4         # re-read a finished event's page for results this long
-KEEP_FINISHED_DAYS = 14  # keep it on the site this long so late visitors' picks settle
-CANCELLED = {"winner": "void", "method": "Cancelled", "round": None}
+RECHECK_DAYS = 4         # re-read a finished event's page this long whatever it shows...
+KEEP_FINISHED_DAYS = off_card.KEEP_DAYS  # ...and for as long as a bout has no result, until it leaves the file (14 days)
+CANCELLED = off_card.CANCELLED
+
+
+def utc_now() -> datetime:
+    """The moment of this run. Marks on bouts that have left their card are
+    timed with it (scraper/off_card.py)."""
+    return datetime.now(timezone.utc)
 
 
 def _slug_of(fighter: dict) -> str:
@@ -737,14 +753,21 @@ def merge_previous(new_ev: dict, old_ev: dict, still_listed: bool = False) -> tu
     Which bout is which is decided in scraper/fight_identity.py, by the
     fighters' profile links rather than by how their names are spelled.
 
-    Also returns the saved bouts the page no longer shows.
+    Also returns the saved bouts the page no longer shows. They stay on the
+    card, after the page's own bouts: a bout that is pulled is kept in the
+    data file until its card leaves it (see scraper/off_card.py for what
+    happens to it there — this function only keeps it).
 
     still_listed=False (an event that has left onefc.com's upcoming list):
-      the saved event name, subtitle and venue are kept, and the bouts the
-      page no longer shows stay on the card so picks on them aren't orphaned.
+      the saved event name, subtitle and venue are kept.
     still_listed=True (an event on the upcoming list): the page's name,
-      subtitle and venue are used, and bouts the page no longer shows are
-      left off the card — as they always were for a listed event."""
+      subtitle and venue are used."""
+    report = _merge(new_ev, old_ev, still_listed)
+    return new_ev, report["unseen"]
+
+
+def _merge(new_ev: dict, old_ev: dict, still_listed: bool) -> dict:
+    """merge_previous(), returning fight_identity.merge_card()'s report."""
     if not still_listed:
         for k in ("name", "subtitle", "venue"):
             if old_ev.get(k):
@@ -753,12 +776,34 @@ def merge_previous(new_ev: dict, old_ev: dict, still_listed: bool = False) -> tu
     # and onefc.com corrects it together with the name.
     report = fight_identity.merge_card(new_ev, old_ev, ids_follow_spelling=True)
     fight_identity.say_what_changed(report, "ONE", new_ev.get("name") or "Event")
-    missing = report["unseen"]
-    if not still_listed:
-        # Bouts we had but the results page doesn't show: keep them so picks
-        # on them aren't orphaned.
-        new_ev["fights"].extend(missing)
-    return new_ev, missing
+    off_card.keep_on_card(new_ev, report["unseen"])
+    return report
+
+
+def card_phase(event_date: str, today: date) -> str:
+    """Where a card is in its life, by its day: not started (off_card.BEFORE),
+    its day (DURING — betting is closed and the page changes by the hour) or
+    over (OVER, from the day after). A card without a readable date counts as
+    not started."""
+    try:
+        age = (today - date.fromisoformat(event_date or "")).days
+    except (TypeError, ValueError):
+        return off_card.BEFORE
+    return off_card.BEFORE if age < 0 else off_card.DURING if age == 0 else off_card.OVER
+
+
+def merge_read_card(parsed: dict, old: dict, still_listed: bool, phase: str, now: datetime) -> dict:
+    """Everything that happens when a saved card's page was read again: the
+    merge (merge_previous) and then the bookkeeping for saved bouts the page
+    no longer shows — marked "off the card for now", counted, and cancelled
+    once that is certain (off_card.after_reading)."""
+    # Counted before merging — merging copies in results we already had
+    page_total = len(parsed["fights"])
+    page_with_result = sum(1 for f in parsed["fights"] if f.get("result"))
+    report = _merge(parsed, old, still_listed)
+    off_card.after_reading(parsed, report, now, phase, "ONE", page_total, page_with_result, ids_follow_spelling=True)
+    parsed["fight_count"] = len(parsed["fights"])
+    return parsed
 
 
 def mark_cancelled(missing: list[dict], saved_total: int, page_total: int, page_with_result: int) -> int:
@@ -766,33 +811,88 @@ def mark_cancelled(missing: list[dict], saved_total: int, page_total: int, page_
     Only trust that when the page clearly shows results (at least half of
     its bouts have one) AND it matched most of the saved card (at most 2
     bouts or a quarter missing) — so a half-loaded or mis-read page can
-    never cancel a whole card."""
-    if not page_total or page_with_result * 2 < page_total:
-        return 0
-    if not missing or len(missing) >= saved_total or len(missing) > max(2, saved_total // 4):
-        if missing:
-            print(f"::warning title=ONE bouts not cancelled::{len(missing)} of {saved_total} saved bouts "
-                  f"weren't found on the results page — too many to trust; left open for a human to check.")
-        return 0
-    n = 0
-    for f in missing:
-        if not f.get("result"):
-            f["result"] = dict(CANCELLED)
-            n += 1
-    return n
+    never cancel a whole card. (The rule itself lives in off_card.py, where
+    the UFC scraper uses it too.)"""
+    return off_card.results_page_cancels(missing, saved_total, page_total, page_with_result, "ONE")
+
+
+def _fighters_of(ev: dict | None) -> set:
+    """Every fighter of a card, by name and by profile link (a name may have
+    been respelled): to tell whether a page still shows the card we saved."""
+    return {x for f in (ev or {}).get("fights", []) for s in ("fighter_a", "fighter_b")
+            for x in (_fighter_key(f[s]["name"]), _slug_of(f[s])) if x}
+
+
+def shows_no_card(soup: BeautifulSoup) -> bool:
+    """A page that loaded and has no fight card on it at all: no bout block
+    and not one link to a fighter. (A page with bouts on it that this reader
+    can't make sense of is something else: unreadable, not empty.)"""
+    return not soup.select_one("div.event-matchup") and not any(
+        _athlete_slug(a["href"]) for a in soup.find_all("a", href=True))
+
+
+def read_unlisted_card(old: dict, today: date, now: datetime, others_read: bool = True) -> dict:
+    """A saved card that hasn't started and that onefc.com's events page no
+    longer lists. It is not taken off the site (it used to be): the events
+    page alone doesn't say the card is off, and a card that left the file
+    lost its fight keys. Its own page is asked instead.
+
+      * The page still shows the card: nothing happened — the card is
+        updated from it like a listed one (a new date included, if it was
+        postponed), and the run says so.
+      * onefc.com says there is no such page, or the page holds no card at
+        all, or another card altogether: counted, and after enough such runs
+        the card is declared cancelled (off_card.not_listed). Only in a run
+        in which another card's page WAS read properly (others_read) — if no
+        card page can be read at all, the trouble is with the site or with
+        this reader, not with this card.
+      * Anything else — the page didn't load, or it has bouts on it that
+        couldn't be read: no answer. The card stays exactly as saved and
+        nothing is counted, as for a listed card whose page fails."""
+    url, name, day = old["url"], old.get("name"), old.get("date") or "no date"
+    print(f"\n  [not on the events page] {name} ({day}) — asking its own page")
+    soup = fetch(url)
+    parsed = parse_event(soup, url) if soup else None
+    if parsed and _fighters_of(old) & _fighters_of(parsed):
+        ev = merge_read_card(parsed, old, True, card_phase(parsed.get("date"), today), now)
+        print(f"::warning title=ONE card not on the events page::{ev.get('name')} ({ev.get('date') or 'no date'}) is "
+              f"not on onefc.com's events page any more, but its own page ({url}) still shows the card. It stays on "
+              f"the site and keeps taking picks. If the event was called off, its picks are refunded once that page "
+              f"goes too, or 10 days after its date.")
+        return ev
+    gone = url in NO_SUCH_PAGE if soup is None else bool(parsed) or shows_no_card(soup)
+    if gone and others_read:
+        off_card.not_listed(old, now, "ONE", "onefc.com's events page")
+    else:
+        why = ("no other card's page could be read in this run either" if gone
+               else "its own page didn't load" if soup is None else "its own page couldn't be read")
+        print(f"::warning title=ONE card not updated::{name} ({day}) is not on onefc.com's events page any more, and "
+              f"{why} — so this run can't tell whether the card is off. It is kept exactly as saved; nothing is "
+              f"counted against it.")
+    return old
 
 
 def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None = None,
-                          unread_urls: set | None = None) -> list[dict]:
-    """Re-scrape events from the previous run that are no longer on the
-    upcoming list: re-read pages for RECHECK_DAYS, then keep the saved card
-    until KEEP_FINISHED_DAYS so late visitors' picks still settle.
+                          unread_urls: set | None = None, now: datetime | None = None,
+                          others_read: bool = True) -> list[dict]:
+    """Every event from the previous run that the upcoming list didn't cover
+    in this one. None of them is dropped before its time:
+
+      * a finished event stays for KEEP_FINISHED_DAYS (14) after its day, so
+        late results arrive and late visitors' picks still settle. Its page
+        is re-read for RECHECK_DAYS, and after that for as long as one of
+        its bouts still has no result;
+      * an event that hasn't started and has left the upcoming list is kept
+        and its own page is asked (read_unlisted_card).
 
     unread_urls: events that ARE on the upcoming list but whose page failed
     to load or couldn't be read this run. Their saved cards are kept as they
     are — a bad page must not take an upcoming card (and the picks on it)
-    off the site."""
+    off the site.
+    others_read: was any listed card's page read properly in this run? (See
+    read_unlisted_card.)"""
     today = today or date.today()
+    now = now or utc_now()
     unread_urls = unread_urls or set()
     # The saved events, each fight with its key (see fight_identity.stamp_saved)
     previous = fight_identity.load_saved(out_file, "ONE")
@@ -815,21 +915,21 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
             print(f"\n  [page not read, keeping saved card] {old.get('name')} ({ev_date or 'no date'})")
             print(f"::warning title=ONE card not updated::{old.get('name')}: {url} didn't load or gave no "
                   f"readable card this run — the card saved earlier is shown unchanged.")
+            old.pop("unlisted", None)       # it is on the events page (again)
             kept.append(old)
             continue
         if age is None or age < 0:
-            # Not started, and onefc.com doesn't list it any more (called
-            # off? postponed?): taken off, as it always was. Said out loud,
-            # because if it is listed again later it will be read as a new
-            # card. (Printed once: after this run it isn't in the file.)
-            print(f"::warning title=ONE card no longer listed::{old.get('name')} ({ev_date or 'no date'}) is not on "
-                  f"onefc.com's events page any more and was taken off the site. Picks on it are refunded 10 days "
-                  f"after its date. If onefc.com lists it again, it comes back as a new card.")
+            # Not started, and onefc.com's events page doesn't list it any
+            # more (called off? postponed?). Kept, and its own page is asked.
+            # A card declared cancelled that never had a date can't age out
+            # by its date: it goes 14 days after it was declared cancelled.
+            if not (age is None and off_card.cancelled_long_ago(old, now)):
+                kept.append(read_unlisted_card(old, today, now, others_read))
             continue
         if age > KEEP_FINISHED_DAYS:
             continue  # too old
-        if age > RECHECK_DAYS:
-            kept.append(old)  # results are settled by now; keep as saved
+        if age > RECHECK_DAYS and all(f.get("result") for f in old.get("fights", [])):
+            kept.append(old)  # every bout has its result; keep as saved
             continue
 
         print(f"\n  [re-check finished] {old.get('name')} ({ev_date})")
@@ -837,19 +937,12 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
         parsed = parse_event(soup, url) if soup else None
         # Is this still the card we saved? At least one fighter in common,
         # by name or by profile link (a name may have been respelled).
-        names = lambda e: {x for f in (e or {}).get("fights", []) for s in ("fighter_a", "fighter_b")
-                           for x in (_fighter_key(f[s]["name"]), _slug_of(f[s])) if x}
-        if parsed and names(old) & names(parsed):
-            # Count before merging — merging copies in results we already had
-            page_total = len(parsed["fights"])
-            page_with_result = sum(1 for f in parsed["fights"] if f.get("result"))
-            ev, missing = merge_previous(parsed, old)
+        if parsed and _fighters_of(old) & _fighters_of(parsed):
+            # A saved bout the results page doesn't show is kept; from the
+            # day after the event it is cancelled when the page clearly
+            # shows the card's results (off_card.after_reading).
+            ev = merge_read_card(parsed, old, False, off_card.OVER if age > 0 else off_card.DURING, now)
             ev["date"] = ev_date or ev.get("date")
-            if age > 0:
-                n_cx = mark_cancelled(missing, len(old.get("fights", [])), page_total, page_with_result)
-                if n_cx:
-                    print(f"::notice title=ONE bouts cancelled::{ev.get('name')}: {n_cx} bout(s) not on the "
-                          f"results page — marked cancelled, picks refunded")
         else:
             # Page failed or looks totally different — keep what we had.
             print("  -> couldn't re-read the page, keeping saved card", file=sys.stderr)
@@ -889,6 +982,8 @@ def main():
     print("=== Pick A Fight Scraper ===")
     print(f"Fetching {EVENTS_URL}...")
 
+    now = utc_now()
+    NO_SUCH_PAGE.clear()
     listing = fetch(EVENTS_URL)
     if not listing:
         print("Could not load events page.", file=sys.stderr)
@@ -920,6 +1015,18 @@ def main():
     to_come = {fight_identity.event_id(ev) for ev in saved if not _has_started(ev, date.today())}
     to_read = event_links[:args.max] + [e for e in event_links[args.max:]
                                         if fight_identity.one_event_id(e["url"]) in to_come]
+    # A saved card that hasn't started and is not on the list under its
+    # address may be on it under a NEW address, further down than --max.
+    # Before such a card is treated as gone (recheck_recent_events), the rest
+    # of the list is read too — only to look for it: a card found there that
+    # we don't have is still not taken. (Not for a card that was already
+    # declared cancelled: there is nothing left to save on it.)
+    called_off = {fight_identity.event_id(ev) for ev in saved
+                  if isinstance(ev.get("unlisted"), dict) and ev["unlisted"].get("cancelled")}
+    only_to_look = []
+    if to_come - listed_now - called_off:
+        only_to_look = [e for e in event_links if e not in to_read]
+        to_read = to_read + only_to_look
 
     results = []
     unread = set()  # listed, but the page didn't load or gave no readable card
@@ -934,7 +1041,7 @@ def main():
         if parsed:
             print(f"  -> {parsed['fight_count']} fights")
 
-            if args.enrich:
+            if args.enrich and ev not in only_to_look:
                 enrich_fighters(parsed)
 
             old = fight_identity.find_event(parsed, saved)
@@ -946,12 +1053,14 @@ def main():
                 if old:
                     moved.append(old)
                     fight_identity.say_moved("ONE", parsed, old)
+                elif ev in only_to_look:
+                    print("  -> not a card we have; not taken (further down the list than --max)")
+                    continue
             if old:
-                parsed, gone = merge_previous(parsed, old, still_listed=True)
-                # Saved, but not on the page this run. Today they are simply
-                # left off the card (as before); listed here so the log shows it.
-                for f in gone:
-                    print(f"  [no longer on the page] {fight_identity.vs(f)} (key {f.get('key')})")
+                # Saved bouts the page doesn't show this run stay on the card,
+                # marked "off the card for now"; they are only cancelled when
+                # that is certain (scraper/off_card.py).
+                parsed = merge_read_card(parsed, old, True, card_phase(parsed.get("date"), date.today()), now)
             results.append(parsed)
         else:
             unread.add(ev["url"])
@@ -964,7 +1073,7 @@ def main():
     # one too — otherwise its saved copy would be kept next to it, and the
     # same keys would be in the file twice.)
     done_urls = {e["url"] for e in results} | {m["url"] for m in moved if m.get("url")}
-    results += recheck_recent_events(out_file, done_urls, unread_urls=unread)
+    results += recheck_recent_events(out_file, done_urls, unread_urls=unread, now=now, others_read=bool(results))
 
     # Bouts seen for the first time get their fight key here, once. Every
     # other bout already carries the key it was given when it was first seen.
