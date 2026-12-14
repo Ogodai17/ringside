@@ -1,6 +1,6 @@
 """
 The fixtures themselves: that the trimmed onefc.com pages are what
-tests/fixtures/README.md says they are, and that the hand-checked tables in
+tests/_fixtures/README.md says they are, and that the hand-checked tables in
 truth_one.py / truth_ufc.py agree with the saved pages.
 
 The bout reader below is test code only. It reads the page's own bout
@@ -16,7 +16,7 @@ from bs4 import BeautifulSoup, Comment
 
 import truth_one
 import truth_ufc
-from saved import FIXTURES, load_espn, load_one_html
+from saved import FIXTURES, ROOT, load_espn, load_one_html
 
 ONE_PAGES = list(truth_one.BOUTS)
 
@@ -82,6 +82,22 @@ def test_page_was_trimmed_as_documented(slug):
     for name in ("style", "svg", "noscript", "template"):
         assert page.find_all(name) == [], name
     assert page.find_all(string=lambda s: isinstance(s, Comment)) == []
+
+
+def test_saved_pages_are_not_published_with_the_site():
+    """pickafight.now is GitHub Pages built from the repo root by Jekyll, so
+    every file in the repo is served unless Jekyll leaves it out — which it
+    does for folders starting with an underscore. A copy of an onefc.com page
+    (with its sign-up form) must never be served from our domain."""
+    assert FIXTURES.name.startswith("_")
+    # .nojekyll switches Jekyll off, and then underscore folders are published too
+    assert not (ROOT / ".nojekyll").exists()
+    # an "include:" line in a Jekyll config is the other way to publish them
+    for cfg in ("_config.yml", "_config.yaml", "_config.toml"):
+        assert not (ROOT / cfg).exists() or "_fixtures" not in (ROOT / cfg).read_text(encoding="utf-8")
+    in_published_folders = [p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").rglob("*.htm*")
+                            if not any(part.startswith(("_", ".")) for part in p.relative_to(ROOT).parts[:-1])]
+    assert in_published_folders == []
 
 
 def test_fixture_sizes_stay_small():

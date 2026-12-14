@@ -1,5 +1,5 @@
 """
-What the saved onefc.com pages in tests/fixtures/ really say, bout by bout.
+What the saved onefc.com pages in tests/_fixtures/ really say, bout by bout.
 
 Read off each page's <div class="event-matchup"> blocks by hand-checked
 script, NOT produced by scraper/scrape.py — so tests can compare the

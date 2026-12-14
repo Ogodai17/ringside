@@ -3,6 +3,12 @@
 Real pages, saved once on **2026-12-14** and never fetched again by the tests.
 `python -m pytest tests/unit -q` reads them offline. They are data, not code.
 
+The folder name starts with an underscore on purpose. pickafight.now is GitHub
+Pages built from the repo root, and Pages (Jekyll) skips folders whose name
+starts with `_`, so these copies of other sites' pages are not served from our
+domain. Don't rename it to `fixtures`, and don't add a `.nojekyll` file to the
+repo without moving these first (`tests/unit/test_fixtures.py` checks both).
+
 ## ONE Championship (onefc.com event pages)
 
 | File | Page | State when saved |
@@ -29,7 +35,7 @@ attributes and text once the removed elements are taken out of the original.
 
 To add a page: save it, then
 
-    python tests/trim_onefc_fixture.py saved_page.html tests/fixtures/one_<slug>.html
+    python tests/trim_onefc_fixture.py saved_page.html tests/_fixtures/one_<slug>.html
 
 (it refuses to write if the trimmed page doesn't match the original), and add
 its bouts to `tests/unit/truth_one.py`.

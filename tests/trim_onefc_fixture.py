@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Shrink a saved onefc.com event page so it can live in tests/fixtures/.
+Shrink a saved onefc.com event page so it can live in tests/_fixtures/.
 
 Removes only what no parser reads: <script> blocks (except the
 application/ld+json ones, which carry the event's start time), <style>,
@@ -8,7 +8,7 @@ application/ld+json ones, which carry the event's start time), <style>,
 byte for byte, so the bout markup (.event-matchup, .face, .sticker, .title)
 is exactly what the live site served.
 
-Usage: python tests/trim_onefc_fixture.py saved_page.html tests/fixtures/one_<slug>.html
+Usage: python tests/trim_onefc_fixture.py saved_page.html tests/_fixtures/one_<slug>.html
 
 No network. After writing, it re-reads both files and checks that the
 trimmed page still has the same tags, attributes and text as the original

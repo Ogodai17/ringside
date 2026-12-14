@@ -7,7 +7,7 @@ names in A-then-B order, so a re-read must never rename or flip a bout
 players have already picked on.
 
 Nothing here touches the network: scrape.fetch is replaced by a function
-that hands back the saved pages from tests/fixtures/.
+that hands back the saved pages from tests/_fixtures/.
 """
 import json
 

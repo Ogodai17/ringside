@@ -1,9 +1,12 @@
-"""Where the saved pages live and how to load them (see tests/fixtures/README.md)."""
+"""Where the saved pages live and how to load them (see tests/_fixtures/README.md)."""
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ROOT / "tests" / "fixtures"
+# The underscore matters: the site is GitHub Pages built from the repo root,
+# and Pages (Jekyll) leaves out folders whose name starts with "_". Without
+# it these copies of onefc.com pages would be served from pickafight.now.
+FIXTURES = ROOT / "tests" / "_fixtures"
 ONE_URL = "https://www.onefc.com/events/{slug}/"
 
 

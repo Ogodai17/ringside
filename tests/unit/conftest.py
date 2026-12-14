@@ -1,7 +1,7 @@
 """
 Shared setup for the unit tests (python -m pytest tests/unit -q).
 
-Everything here runs offline against the saved pages in tests/fixtures/.
+Everything here runs offline against the saved pages in tests/_fixtures/.
 The scrapers read "today" from the clock, so tests pin it: `one_today`
 swaps the `date` name inside scraper/scrape.py and `ufc_now` swaps
 `datetime` inside scraper/scrape_ufc.py — the scraper code is not touched.

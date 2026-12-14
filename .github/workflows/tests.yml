@@ -1,6 +1,6 @@
 name: Tests
 
-# Offline unit tests (saved pages in tests/fixtures/, no network, no secrets).
+# Offline unit tests (saved pages in tests/_fixtures/, no network, no secrets).
 # Runs on every pull request and on pushes to any branch except main — main
 # is where the daily scrape commits, and it has its own workflow.
 on:

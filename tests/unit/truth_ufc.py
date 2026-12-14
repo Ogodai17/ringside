@@ -1,5 +1,5 @@
 """
-What the saved ESPN scoreboards in tests/fixtures/ really say, bout by bout.
+What the saved ESPN scoreboards in tests/_fixtures/ really say, bout by bout.
 
 Read straight from the JSON (competitors sorted by their "order" field),
 NOT produced by scraper/scrape_ufc.py. Fetched 2026-12-14, all three cards

@@ -186,7 +186,7 @@ def test_discover_events():
 
 
 # ── athlete profile fields ──────────────────────────────────────────────────
-# (No profile page is saved in tests/fixtures; this markup follows the
+# (No profile page is saved in tests/_fixtures; this markup follows the
 # description in extract_country()'s own docstring.)
 
 PROFILE = """<div class="attributes">
