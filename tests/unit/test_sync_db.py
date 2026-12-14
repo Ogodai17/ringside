@@ -229,16 +229,30 @@ def test_unusable_result_is_treated_as_open(rows, result):
     assert result_fields(row) == {}
 
 
-def test_rows_for_a_real_card(rows, parse_ufc):
-    """UFC 335 as scraped from the saved scoreboard, with odds added: every
-    bout gets a row, and only bouts with a winner in the feed carry a result."""
+@pytest.fixture
+def ufc_335_rows(rows, parse_ufc):
+    """UFC 335 as scraped from the saved scoreboard, with odds added."""
     import odds
     ev = parse_ufc("20261212")
     odds.add_odds({"events": [ev]})
-    out = rows(ufc=[ev])
+    return rows(ufc=[ev])
+
+
+def test_rows_for_a_real_card(ufc_335_rows):
+    """Every bout gets a row, and the twelve with a winner in the feed carry
+    that winner. (The thirteenth, Hooper v Padilla, had no winner: bug A4, below.)"""
+    out = ufc_335_rows
     assert len(out) == 13
     assert len({r["fight_key"] for r in out}) == 13
-    open_rows = [(r["fighter_a"], r["fighter_b"]) for r in out if "result_winner" not in r]
-    assert open_rows == [("Chase Hooper", "Chris Padilla")]          # bug A4: should be refunded
+    decided = [r for r in out if r.get("result_winner") in ("a", "b")]
+    assert len(decided) == 12
+    assert ("Chase Hooper", "Chris Padilla") not in [(r["fighter_a"], r["fighter_b"]) for r in decided]
     main_event = out[0]
     assert (main_event["fight_key"], main_event["rounds"], main_event["result_winner"]) == ("f20dw5b", 5, "b")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="A4: Hooper v Padilla finished with no winner, the scraper gives "
+                   "it no result, so its row is sent as still open and settle_all() never refunds the picks on it")
+def test_no_row_of_a_finished_card_is_left_open(ufc_335_rows):
+    open_rows = [(r["fighter_a"], r["fighter_b"]) for r in ufc_335_rows if "result_winner" not in r]
+    assert open_rows == []

@@ -122,9 +122,18 @@ def test_results(parse_one, slug):
     assert got == want
 
 
-def test_every_finished_bout_but_the_no_contest_has_a_result(parse_one):
-    counts = {slug: sum(1 for f in parse_one(slug)["fights"] if f["result"]) for slug in truth.FINISHED}
+def test_every_bout_with_a_winner_on_the_page_has_a_result(parse_one):
+    """...and no other bout is given a winner. (FF181's thirteenth bout was
+    a No Contest; what it should get is bug A2, below.)"""
+    counts = {slug: sum(1 for f in parse_one(slug)["fights"] if (f["result"] or {}).get("winner") in ("a", "b"))
+              for slug in truth.FINISHED}
     assert counts == {"one-friday-fights-181": 12, "one-friday-fights-182": 14, "one-samurai-6": 7}
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="A2: the No Contest bout on FF181 gets no result at all")
+def test_every_bout_on_a_finished_page_has_a_result(parse_one):
+    counts = {slug: sum(1 for f in parse_one(slug)["fights"] if f["result"]) for slug in truth.FINISHED}
+    assert counts == {"one-friday-fights-181": 13, "one-friday-fights-182": 14, "one-samurai-6": 7}
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="A2: the 'No Contest' sticker is mixed case, RESULT_MARK only matches "

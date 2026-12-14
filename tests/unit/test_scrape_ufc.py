@@ -183,9 +183,12 @@ def test_bout_that_ended_early_is_a_finish_in_that_round(parse_ufc, key):
         assert (r["winner"], r["round"], r["finish"]) == (b[6], b[7], True), b[0]
 
 
-def test_result_counts(parse_ufc):
-    counts = {key: sum(1 for f in parse_ufc(key)["fights"] if f["result"]) for key in CARDS}
-    # one bout on each of UFC 334 and UFC 335 has no winner in the feed (bug A4 below)
+def test_every_bout_with_a_winner_in_the_feed_has_a_result(parse_ufc):
+    """...and no bout without one is given a winner. (One bout on each of
+    UFC 334 and UFC 335 has no winner in the feed; what those two should get
+    is bug A4, below.)"""
+    counts = {key: sum(1 for f in parse_ufc(key)["fights"] if (f["result"] or {}).get("winner") in ("a", "b"))
+              for key in CARDS}
     assert counts == {"20261114": 12, "20261205": 14, "20261212": 12}
 
 
@@ -214,6 +217,12 @@ def test_every_finish_carries_its_method(parse_ufc, key):
 A4 = ("A4: a finished bout with no winner flag (draw or no contest) gets result None, so its picks "
       "are never refunded; and 'Split Draw' / 'Majority Draw' read as 'Decision' because the "
       "decision words are checked before 'draw'")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=A4)
+def test_every_bout_of_a_finished_card_has_a_result(parse_ufc):
+    counts = {key: sum(1 for f in parse_ufc(key)["fights"] if f["result"]) for key in CARDS}
+    assert counts == {"20261114": 13, "20261205": 14, "20261212": 13}
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=A4)
