@@ -306,6 +306,22 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- ───────────────────────── settlement (sync job only) ─────────────────────────
+-- Is t the same bout as o, listed the other way round? Same card (promotion,
+-- event name and date), same two names, corners swapped. The feeds do this
+-- now and then (four bouts in the first six weeks, three of them UFC), and
+-- every time it makes a new fight_key: the result lands on the new row while
+-- the early picks sit on the old one. The date is part of the test because
+-- every UFC Fight Night is called "UFC Fight Night" — a rematch months later
+-- is not the same bout.
+create or replace function public.flipped_twin(o public.fights, t public.fights)
+returns boolean
+language sql immutable as $$
+  select t.fight_key <> o.fight_key
+     and t.promotion = o.promotion and t.event_name = o.event_name
+     and t.event_date is not distinct from o.event_date
+     and t.fighter_a = o.fighter_b and t.fighter_b = o.fighter_a;
+$$;
+
 -- Safety net: is this fight past the point where a result can still settle
 -- what's pending on it? settle_all() refunds picks left on such a fight, so a
 -- bout that was dropped, renamed, moved or never given a result can't hold a
@@ -324,8 +340,20 @@ $$;
 --           part tells "this bout left the card" from "the scraper is down"
 --           or "the whole event went missing": then nothing on the card is
 --           fresh, and only rule 1 applies.
+--           Not for a bout that is on the card the other way round
+--           (flipped_twin): it didn't leave, it was re-keyed. settle_all()
+--           gives it its twin's result; only rule 1 gives up on it.
 -- A fight with no date at all counts its 10 days from when it was last found;
 -- p_made (when the pick or take was made) is the clock only if it never was.
+--
+-- Known limit: a bout that was re-keyed because a NAME was respelled looks
+-- exactly like a dropped bout plus a new one, and rule 2 refunds its picks
+-- once the card has started although the fight gets a real result under the
+-- new spelling (six bouts in the first six weeks, all ONE). Telling those
+-- apart needs fight keys that don't depend on spelling. Until then: refunded,
+-- never lost — but a refund can't be turned back into a pick afterwards, so
+-- a repair like supabase/oneoff/2026-12-02-remap-renamed-bouts.sql has to
+-- run before the card starts.
 create or replace function public.fight_expired(f public.fights, p_made timestamptz)
 returns boolean
 language plpgsql stable set search_path = public as $$
@@ -334,6 +362,7 @@ begin
   if coalesce(starts, f.last_seen_at, p_made) < now() - interval '10 days' then return true; end if;
   if starts is null or starts > now() then return false; end if;
   if f.last_seen_at is null or f.last_seen_at >= now() - interval '3 days' then return false; end if;
+  if exists (select 1 from fights g where flipped_twin(f, g)) then return false; end if;
   return exists (
     select 1 from fights g
     where g.promotion = f.promotion and g.event_name = f.event_name
@@ -341,9 +370,12 @@ begin
       and g.last_seen_at > now() - interval '1 day');
 end $$;
 
--- Same rules as the site: winner picks settle on any result (draw = refund);
--- method/round/distance settle once the finish type is known; a finish of
--- unknown type refunds method picks.
+-- First, a bout the feed re-listed with its corners swapped (flipped_twin)
+-- takes the result of its twin, mirrored, so the picks made on the old
+-- listing are settled on what really happened.
+-- Then the same rules as the site: winner picks settle on any result (draw =
+-- refund); method/round/distance settle once the finish type is known; a
+-- finish of unknown type refunds method picks.
 -- Then the expiry sweep: whatever is still pending on a fight that
 -- fight_expired() has given up on is refunded (status 'void', stake back).
 -- That covers bouts with no result at all, and method/round/distance picks
@@ -358,6 +390,19 @@ declare k record; outcome text; pay bigint; n integer := 0;
   -- range" and undo the whole run for everyone.
   top constant bigint := 2147483647;
 begin
+  -- The old listing's "a" is its twin's "b". Method, round and finish don't
+  -- depend on the corner. Only when betting on the old listing closed no
+  -- later than the twin's start: then every pick on it was made before the
+  -- fight. If the start was moved earlier after the flip that isn't certain,
+  -- so the old listing stays without a result and the sweep refunds it.
+  update fights o
+     set result_winner = case t.result_winner when 'a' then 'b' when 'b' then 'a' else t.result_winner end,
+         result_method = t.result_method, result_round = t.result_round, result_finish = t.result_finish
+    from fights t
+   where o.result_winner is null and t.result_winner is not null and flipped_twin(o, t)
+     and coalesce(o.starts_at, o.event_date::timestamp at time zone 'UTC')
+         <= coalesce(t.starts_at, t.event_date::timestamp at time zone 'UTC');
+
   for k in
     select p.id, p.user_id, p.market, p.selection, p.stake, p.odds,
            f.result_winner w, f.result_method m, f.result_round r, f.result_finish fin
@@ -635,7 +680,8 @@ grant execute on function public.my_account(), public.set_username(text),
 revoke all on function public.create_league(text), public.join_league(text), public.leave_league(uuid),
   public.my_leagues(), public.league_table(uuid, text), public.post_take(text, text, text),
   public.delete_take(bigint), public.vote_take(bigint, boolean), public.report_take(bigint),
-  public.fight_takes(text[]), public.grade_takes(), public.fight_expired(public.fights, timestamptz)
+  public.fight_takes(text[]), public.grade_takes(), public.fight_expired(public.fights, timestamptz),
+  public.flipped_twin(public.fights, public.fights)
   from public, anon, authenticated;
 grant execute on function public.fight_takes(text[]) to anon, authenticated;
 grant execute on function public.create_league(text), public.join_league(text), public.leave_league(uuid),

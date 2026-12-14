@@ -305,7 +305,8 @@ def test_setup_adds_the_column_to_a_database_from_before_it_existed(w):
 
 @pytest.mark.parametrize("role", ["anon", "authenticated"])
 @pytest.mark.parametrize("call", ["public.settle_all()", "public.grade_takes()",
-                                  "public.fight_expired(f, now()) from public.fights f"])
+                                  "public.fight_expired(f, now()) from public.fights f",
+                                  "public.flipped_twin(f, f) from public.fights f"])
 def test_players_cannot_run_settlement(w, role, call):
     w.fight("fgrant1")
     assert "permission denied for function" in w.db.error(f"set role {role};\nselect {call};")
@@ -558,6 +559,204 @@ def test_rule_2_boundary_just_over_three_days(w):
     p = w.pick(1, "fgone4", "winner", "a", made="-6 days")
     assert w.settle() == 1
     assert (w.state(p), w.balance(1)) == (refunded(100), 5000)
+
+
+# ── a bout the feed re-listed with its corners swapped ──────────────────────
+
+DEC_B = dict(winner="b", method="Decision", rnd=3, finish=False)
+
+
+def twins(w, *, old_seen="-12 days", new_seen="now", starts="-6 hours", result=None, **card):
+    """'Almabayev v Horiguchi' (the old listing, where the early picks are)
+    and 'Horiguchi v Almabayev' (what the feed lists now), on one card."""
+    w.fight("fold", a="Asu Almabayev", b="Kyoji Horiguchi", starts=starts, seen=old_seen, **card)
+    w.fight("fnew", a="Kyoji Horiguchi", b="Asu Almabayev", starts=starts, seen=new_seen, **(result or {}), **card)
+    w.fight("fsib", starts=starts, seen="now", **card)       # the rest of the card, still arriving
+
+
+def result_on(w, key):
+    r = w.db.rows(f"select result_winner, result_method, result_round, result_finish from public.fights where fight_key = '{key}'")[0]
+    return r["result_winner"], r["result_method"], r["result_round"], r["result_finish"]
+
+
+def test_picks_on_a_flipped_bout_are_settled_on_the_real_result(w):
+    """ESPN listed Almabayev v Horiguchi, then Horiguchi v Almabayev: a new
+    fight_key, and the result landed there. Horiguchi won by decision — 'a'
+    on the new listing, 'b' on the old one."""
+    for n in (1, 2):
+        w.player(n, balance=1000)
+    twins(w, result=dict(winner="a", method="Decision", rnd=3, finish=False))
+    picks = {
+        "almabayev (a on old)": w.pick(1, "fold", "winner", "a", stake=100, odds=2.06, made="-20 days"),
+        "horiguchi (b on old)": w.pick(2, "fold", "winner", "b", stake=100, odds=1.74, made="-20 days"),
+        "by decision":          w.pick(1, "fold", "method", "Decision", stake=50, odds=2.80, made="-20 days"),
+        "by KO":                w.pick(2, "fold", "method", "KO/TKO", stake=50, odds=2.80, made="-20 days"),
+        "in round 3":           w.pick(1, "fold", "round", "3", stake=20, odds=3.50, made="-20 days"),
+        "goes the distance":    w.pick(2, "fold", "distance", "yes", stake=10, odds=1.90, made="-20 days"),
+        "horiguchi (a on new)": w.pick(1, "fnew", "winner", "a", stake=30, odds=1.63, made="-2 days"),
+    }
+    backed_almabayev, backed_horiguchi = w.take(1, "fold", "a", made="-20 days"), w.take(2, "fold", "b", made="-20 days")
+    assert w.settle() == 7
+    assert {k: w.state(i) for k, i in picks.items()} == {
+        "almabayev (a on old)": LOST,
+        "horiguchi (b on old)": won(174),
+        "by decision":          won(140),
+        "by KO":                LOST,
+        "in round 3":           LOST,                    # a decision: no round pick wins
+        "goes the distance":    won(19),
+        "horiguchi (a on new)": won(48),                 # 30 x 1.63 = 48.9
+    }
+    assert (w.balance(1), w.balance(2)) == (1000 + 140 + 48, 1000 + 174 + 19)
+    assert (w.take_status(backed_almabayev), w.take_status(backed_horiguchi)) == ("aged_badly", "aged_well")
+    assert result_on(w, "fold") == ("b", "Decision", 3, False)
+    assert result_on(w, "fnew") == ("a", "Decision", 3, False)
+    before = w.everything()
+    assert w.settle() == 0
+    assert w.everything() == before
+
+
+@pytest.mark.parametrize("on_new,on_old,outcomes", [
+    (dict(winner="b", method="KO/TKO", rnd=2, finish=True),          ("a", "KO/TKO", 2, True),        "W L W"),
+    (dict(winner="a", method="Submission", rnd=1, finish=True),      ("b", "Submission", 1, True),    "L W L"),
+    (dict(winner="a"),                                               ("b", None, None, None),         "L W P"),
+    (dict(winner="draw", method="Draw", rnd=3, finish=False),        ("draw", "Draw", 3, False),      "V V V"),
+    (dict(winner="void"),                                            ("void", None, None, None),      "V V V"),
+])
+def test_the_twins_result_is_mirrored_corner_for_corner(w, on_new, on_old, outcomes):
+    w.player(1, balance=1000)
+    twins(w, result=on_new)
+    ids = [w.pick(1, "fold", "winner", "a", stake=100, odds=2.00, made="-20 days"),
+           w.pick(1, "fold", "winner", "b", stake=100, odds=2.00, made="-20 days"),
+           w.pick(1, "fold", "round", "2", stake=100, odds=3.50, made="-20 days")]
+    w.settle()
+    assert result_on(w, "fold") == on_old
+    wins = (200, 200, 350)                       # what each pick pays if it wins
+    assert [w.state(i) for i in ids] == [
+        {"W": won(wins[n]), "L": LOST, "V": refunded(100), "P": PENDING}[o] for n, o in enumerate(outcomes.split())]
+
+
+def test_a_flipped_bout_waits_for_its_twins_result_instead_of_being_refunded(w):
+    """The corners were swapped 12 days before the card. The old listing
+    hasn't been found since and the rest of the card is fresh — which is
+    what a dropped bout looks like, and at the first sync after the start
+    its picks used to be refunded, hours before a fight with a real winner."""
+    w.player(1, balance=900)
+    twins(w, starts="-2 hours")
+    p, t = w.pick(1, "fold", "winner", "b", stake=100, odds=1.74, made="-20 days"), w.take(1, "fold", "b", made="-20 days")
+    assert w.settle() == 0
+    assert (w.state(p), w.take_status(t), w.balance(1)) == (PENDING, "open", 900)
+    # the result arrives on the new listing
+    w.db.run("update public.fights set result_winner = 'a', result_method = 'Decision', result_round = 3, "
+             "result_finish = false where fight_key = 'fnew';")
+    assert w.settle() == 1
+    assert (w.state(p), w.take_status(t), w.balance(1)) == (won(174), "aged_well", 1074)
+
+
+def test_a_flipped_bout_that_never_gets_a_result_is_refunded_after_ten_days(w):
+    """Rule 1 gives up on everything, twin or not: nothing waits forever."""
+    w.player(1, balance=900)
+    twins(w, starts="-11 days", old_seen="-20 days", new_seen="-9 days")
+    old, new = w.pick(1, "fold", "winner", "b", stake=60, made="-25 days"), w.pick(1, "fnew", "winner", "a", stake=40, made="-12 days")
+    assert w.settle() == 2
+    assert (w.state(old), w.state(new), w.balance(1)) == (refunded(60), refunded(40), 1000)
+
+
+def test_flipped_rows_from_before_the_column_settle_too(w):
+    """The four bouts flipped before this version: neither row was ever
+    stamped. Whichever of setup.sql and the one-off remap is run first, the
+    picks on the old listing end up settled on the real result."""
+    w.player(1, balance=900)
+    twins(w, old_seen=None, new_seen=None, starts="-30 days", result=DEC_B)
+    p = w.pick(1, "fold", "winner", "a", stake=100, odds=2.06, made="-40 days")
+    assert w.settle() == 1
+    assert (w.state(p), w.balance(1)) == (won(206), 1106)       # not refunded by the 10-day rule
+
+
+def test_a_result_on_the_stale_listing_reaches_the_fresh_one(w):
+    """The other way round: the result was read under the old order, then the
+    feed flipped the bout and the new listing has none."""
+    w.player(1, balance=900)
+    w.fight("fold", a="Asu Almabayev", b="Kyoji Horiguchi", starts="-6 hours", seen="-1 day", **DEC_B)
+    w.fight("fnew", a="Kyoji Horiguchi", b="Asu Almabayev", starts="-6 hours", seen="now")
+    p = w.pick(1, "fnew", "winner", "a", stake=100, odds=1.63)
+    assert w.settle() == 1
+    assert (w.state(p), w.balance(1), result_on(w, "fnew")) == (won(163), 1063, ("a", "Decision", 3, False))
+
+
+def test_a_listing_with_its_own_result_keeps_it(w):
+    w.player(1, balance=900)
+    w.fight("fold", a="Asu Almabayev", b="Kyoji Horiguchi", starts="-6 hours", seen="-1 day", winner="a", method="KO/TKO", rnd=1, finish=True)
+    w.fight("fnew", a="Kyoji Horiguchi", b="Asu Almabayev", starts="-6 hours", seen="now", **DEC_B)
+    w.settle()
+    assert result_on(w, "fold") == ("a", "KO/TKO", 1, True)
+    assert result_on(w, "fnew") == ("b", "Decision", 3, False)
+
+
+@pytest.mark.parametrize("other,why", [
+    (dict(a="Kyoji Horiguchi", b="Asu Almabayev", promotion="UFC"), "another promotion"),
+    (dict(a="Kyoji Horiguchi", b="Asu Almabayev", event="ONE Other Night"), "another event"),
+    (dict(a="Kyoji Horiguchi", b="Asu Almabayev", starts="-30 hours"), "same event name, another date: a rematch on a later 'UFC Fight Night'"),
+    (dict(a="Asu Almabayev", b="Kyoji  Horiguchi"), "same order, one name respelled"),
+    (dict(a="Kyoji Horiguchi", b="Asu Almabaev"), "swapped, but one name is spelled differently"),
+    (dict(a="Kyoji Horiguchi", b="Someone Else"), "an opponent swap"),
+])
+def test_only_the_same_card_and_the_same_two_names_swapped_make_a_twin(w, other, why):
+    """Anything else is not known to be the same fight: no result is copied,
+    and a bout that left its card is refunded as before."""
+    w.player(1, balance=900)
+    w.fight("fold", a="Asu Almabayev", b="Kyoji Horiguchi", starts="-6 hours", seen="-4 days")
+    w.fight("fsib", starts="-6 hours", seen="now")
+    w.fight("fother", **{"starts": "-6 hours", "seen": "now", **other}, **DEC_B)
+    p = w.pick(1, "fold", "winner", "a", stake=100, odds=2.06, made="-20 days")
+    assert w.settle() == 1, why
+    assert (w.state(p), w.balance(1)) == (refunded(100), 1000), why
+    assert result_on(w, "fold") == (None, None, None, None), why
+
+
+def test_a_bout_listed_as_the_same_name_twice_is_not_its_own_twin(w):
+    """The scraper once read both corners of a No Contest as 'No ContestNC'."""
+    w.player(1, balance=900)
+    w.fight("fnc", a="No ContestNC", b="No ContestNC", starts="-6 hours", seen="-4 days")
+    w.fight("fsib", starts="-6 hours", seen="now")
+    p = w.pick(1, "fnc", "winner", "a", stake=100, made="-20 days")
+    assert w.settle() == 1                                      # left the card: refunded, not shielded by itself
+    assert (w.state(p), w.balance(1)) == (refunded(100), 1000)
+
+
+@pytest.mark.parametrize("old_start,new_start,copied,why", [
+    ("-6 hours", "-6 hours", True, "same start"),
+    ("-8 hours", "-6 hours", True, "the card was moved later after the flip: the old listing closed first"),
+    ("-6 hours", "-8 hours", False, "the card was moved earlier after the flip: the old listing was still open "
+                                    "after the real start, so a pick on it may have been made knowing the result"),
+])
+def test_the_result_is_copied_only_if_the_old_listing_closed_before_the_fight(w, old_start, new_start, copied, why):
+    w.player(1, balance=900)
+    twins(w, result=DEC_B)
+    for key, start in (("fold", old_start), ("fnew", new_start)):       # same card date, another start time
+        w.db.run(f"update public.fights set starts_at = {w.at(start)} where fight_key = '{key}';")
+    p = w.pick(1, "fold", "winner", "a", stake=100, odds=2.06, made="-20 days")
+    assert w.settle() == (1 if copied else 0), why
+    assert (w.state(p), w.balance(1)) == ((won(206), 1106) if copied else (PENDING, 900)), why
+    assert result_on(w, "fold")[0] == ("a" if copied else None), why
+
+
+def test_a_date_only_listing_closes_at_midnight_utc(w):
+    """ONE rows from before start times were read: betting closed when the
+    date began, which is never after the twin's start on that date."""
+    w.player(1, balance=900)
+    twins(w, result=DEC_B)
+    w.db.run("update public.fights set starts_at = null where fight_key = 'fold';")
+    p = w.pick(1, "fold", "winner", "a", stake=100, odds=2.06, made="-20 days")
+    assert w.settle() == 1
+    assert (w.state(p), w.balance(1)) == (won(206), 1106)
+
+
+def test_no_new_picks_on_the_old_listing_of_a_flipped_bout(w):
+    w.player(1, balance=1000)
+    twins(w, starts="+2 days", old_seen="-1 day")
+    assert "This bout is no longer on the card" in w.db.error(place(w, 1, "fold"))
+    w.db.run(place(w, 1, "fnew"))
+    assert w.balance(1) == 900
 
 
 # ── a scraper outage must not refund anything ───────────────────────────────
@@ -1015,6 +1214,28 @@ def test_remap_covers_the_bouts_rekeyed_on_the_first_day_of_accounts(w):
         "almabayev (a on old)": LOST, "horiguchi (b on old)": won(174), "horiguchi distance": won(19),
     }
     assert (w.balance(1), w.balance(2)) == (1000 + 195 + 168, 1000 + 174 + 19)
+
+
+def test_without_the_remap_respelled_bouts_are_refunded_and_flipped_ones_settled(w):
+    """The wrong order: the new setup.sql is pasted and settle_all() runs
+    before the remap. A bout that was only flipped still settles on the real
+    result (flipped_twin). A respelled name can't be recognised by the
+    database, so those picks are refunded for good — why the remap is first."""
+    one = dict(starts="-38 days", seen=None, event=FF177, discipline="mt")
+    w.fight(OLD_CHAT, a="Chatpet Suablackmuaythai", b=SAIPETLEK, **one)
+    w.fight(NEW_CHAT, a="Chatpet NP Suablackmuaythai", b=SAIPETLEK, winner="a", method="Decision", rnd=3, finish=False, **one)
+    ufc = dict(starts="-23 days", seen=None, promotion="UFC", event="UFC Fight Night")
+    w.fight(OLD_HORI, a="Asu Almabayev", b="Kyoji Horiguchi", **ufc)
+    w.fight(NEW_HORI, a="Kyoji Horiguchi", b="Asu Almabayev", winner="a", method="Decision", rnd=None, finish=False, **ufc)
+    w.player(1, balance=1000)
+    respelled = w.pick(1, OLD_CHAT, "winner", "a", stake=100, odds=1.95, made="-39 days")
+    flipped = w.pick(1, OLD_HORI, "winner", "b", stake=100, odds=1.74, made="-39 days")
+    assert w.settle() == 2
+    assert (w.state(respelled), w.state(flipped)) == (refunded(100), won(174))
+    report = {r["old_key"]: r for r in w.db.file(REMAP_SQL)}             # too late for the respelled one
+    assert [(report[k]["picks_moved"], report[k]["already_settled"]) for k in (OLD_CHAT, OLD_HORI)] == [("0", "1"), ("0", "1")]
+    assert w.settle() == 0
+    assert (w.state(respelled), w.state(flipped), w.balance(1)) == (refunded(100), won(174), 1274)
 
 
 def test_remap_twice_changes_nothing_the_second_time(w):
