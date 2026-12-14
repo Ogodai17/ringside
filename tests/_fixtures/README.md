@@ -75,3 +75,15 @@ build it from a finished card (see `as_scheduled()` in
 these pages (names, sides, results). They were read off the pages
 independently of the scrapers, and `tests/unit/test_fixtures.py` checks they
 still agree with the files here.
+
+## Discord feed (`discord_2026-12-14/`)
+
+Copies of our own three files in `data/` as they were on `main` on
+2026-12-14, the day before the Discord feed began remembering posts per
+webhook: `events.json`, `ufc_events.json` and `discord_feed_state.json` in
+its **old layout** (a plain list of `card:<event title>` /
+`results:<event title>` lines). `tests/unit/test_discord_feed.py` uses them
+to check that the new feed, on its first run over the old file, posts nothing
+the old feed had already posted and leaves out nothing it would still have
+posted. The live files in `data/` are rewritten every day, so the tests need
+a copy that stands still.
