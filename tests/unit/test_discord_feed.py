@@ -923,6 +923,89 @@ def test_an_old_line_does_not_hide_a_later_event_with_the_same_title(run, discor
     assert summary(discord, HOOK_A) == [("cards", ["UFC Fight Night"]), ("results", ["UFC Fight Night"])]
 
 
+def old_file_with(run, extra_lines, extra_ufc=()):
+    """main's data and memory file of 2026-12-14, plus some lines in the old
+    list and some UFC events on the calendar."""
+    run.copy_data(SNAPSHOT)
+    old = json.loads((SNAPSHOT / "discord_feed_state.json").read_text())
+    old["posted"].update(extra_lines)
+    run.state_file(json.dumps(old))
+    ufc = json.loads((SNAPSHOT / "ufc_events.json").read_text())
+    ufc["events"] = list(extra_ufc) + ufc["events"]
+    (run.tmp / "data" / "ufc_events.json").write_text(json.dumps(ufc))
+
+
+ESPN_C = "https://www.espn.com/mma/fightcenter/_/id/600070003/league/ufc"
+
+
+@pytest.mark.parametrize("named_by_then", [True, False], ids=["headliner named by then", "still without a headliner"])
+def test_an_old_line_does_not_mark_a_card_that_is_not_due_yet_as_sent(run, discord, named_by_then):
+    """The old list says "card:ufc-fight-night" was posted on 8 December.
+    That was some earlier Fight Night: the old feed never announced more
+    than a week ahead. The Fight Night of 26 December is on the calendar
+    under the same bare title. On its first run the feed filed that line
+    under the 26 December event as "sent to everyone", and its real
+    announcement never went out."""
+    later_card = upcoming("UFC Fight Night", "2026-12-26", ESPN_C)
+    old_file_with(run, {"card:ufc-fight-night": "2026-12-08T10:00:00+00:00"}, [later_card])
+    code, said = run("2026-12-14", [HOOK_A], now="2026-12-14T10:00:00+00:00")       # the feed's first run
+    assert code == 0 and discord.tried == [] and "nothing new to post" in said
+    assert "card:espn:600070003" not in run.state()["sent"]
+    assert "card:one:one-friday-fights-183" in run.state()["sent"], "the cards that ARE due were taken over from the old list"
+
+    if named_by_then:
+        later_card = dict(later_card, subtitle="Named vs Now")
+    old_file = run.state_path.read_text()
+    old_file_with(run, {}, [later_card])
+    run.state_file(old_file)
+    code, _ = run("2026-12-19", [HOOK_A], now="2026-12-19T10:00:00+00:00")           # a week before: due now
+    assert code == 0
+    assert what_was_posted(discord) == (["UFC Fight Night: Named vs Now" if named_by_then else "UFC Fight Night"], [])
+    assert run.state()["sent"]["card:espn:600070003"]["to"] == {fp(HOOK_A): "2026-12-19T10:00:00+00:00"}
+
+
+def test_on_the_first_run_a_card_that_was_announced_and_then_moved_is_not_announced_again(run, discord):
+    """The other side of the test above, and the reason old lines are read
+    generously at all: the old feed announced "ONE Friday Fights 190" on 4
+    December for the 11th, then the event was moved to the 18th. On the
+    feed's first run (14 December) it is due again by its new date — and
+    must not go out twice."""
+    moved = "https://www.onefc.com/events/one-friday-fights-190/"
+    run.state_file(json.dumps({"posted": {"card:one-friday-fights-190": "2026-12-04T10:00:00+00:00"}}))
+    run.data(one=[upcoming("ONE Friday Fights 190", "2026-12-18", moved)])
+    code, said = run("2026-12-14", [HOOK_A], now="2026-12-14T10:00:00+00:00")
+    assert code == 0 and discord.tried == [] and "nothing new to post" in said
+    assert run.state()["sent"]["card:one:one-friday-fights-190"]["everyone"] is True
+    # ...and it stays that way on the runs after the first.
+    code, _ = run("2026-12-15", [HOOK_A], now="2026-12-15T10:00:00+00:00")
+    assert discord.tried == []
+
+
+def test_after_the_first_run_an_old_line_only_counts_when_the_dates_fit_exactly(run, discord):
+    """A Fight Night that only comes onto the calendar after the feed's
+    first run, 13 days after a line with its bare title: by the old feed's
+    own rule (a week ahead at most) that line can't be its announcement."""
+    run.state_file(json.dumps({"posted": {"card:ufc-fight-night": "2026-12-08T10:00:00+00:00"}}))
+    run.data()
+    run("2026-12-14", [HOOK_A], now="2026-12-14T10:00:00+00:00")                     # first run: nothing on the calendar
+    assert run.state()["sent"] == {} and run.state()["version"] == 2
+    run.data(ufc=[upcoming("UFC Fight Night", "2026-12-21", ESPN_C)])
+    run("2026-12-15", [HOOK_A], now="2026-12-15T10:00:00+00:00")
+    assert what_was_posted(discord) == (["UFC Fight Night"], [])
+
+
+@pytest.mark.parametrize("event_day,stamp,generous,exact", [
+    ("2026-12-18", "2026-12-11T02:58:37+00:00", True, True),       # a week ahead: fits either way
+    ("2026-12-12", "2026-12-04T10:00:00+00:00", True, False),      # 8 days ahead: only if the event was moved
+    ("2026-12-26", "2026-12-08T10:00:00+00:00", True, False),      # the case in the tests above
+    ("2026-12-30", "2026-12-08T10:00:00+00:00", False, False),     # more than three weeks: never
+])
+def test_a_card_line_read_generously_and_exactly(event_day, stamp, generous, exact):
+    assert feed.old_entry_fits("card", {"date": event_day}, stamp) is generous
+    assert feed.old_entry_fits("card", {"date": event_day}, stamp, moved_later=False) is exact
+    assert (feed.old_entry({"posted": {"card:x": stamp}}, "card", {"name": "X", "date": event_day}) is not None) is exact
+
+
 @pytest.mark.parametrize("kind,event_day,stamp,fits", [
     ("card", "2026-12-18", "2026-12-11T02:58:37+00:00", True),     # announced a week ahead
     ("card", "2026-12-05", "2026-12-04T18:32:14+00:00", True),     # announced the day before

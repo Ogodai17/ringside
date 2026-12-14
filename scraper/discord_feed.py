@@ -205,15 +205,17 @@ def empty_state() -> dict:
     return {"_about": ABOUT, "version": 2, "posted": {}, "sent": {}, "webhooks": {}}
 
 
-def load_state() -> dict:
-    """The memory file, in today's shape whatever shape it was saved in.
+def load_state() -> tuple[dict, bool]:
+    """The memory file, in today's shape whatever shape it was saved in, and
+    whether it was still the old feed's file (a plain list by event title,
+    no 'sent' part yet) — see honour_old_list for why that matters.
 
     Raises StateUnreadable if the file is there but can't be understood.
     Treating that as "nothing was ever posted" would post a week of cards
     and results all over again."""
     state = empty_state()
     if not STATE_PATH.exists():
-        return state
+        return state, False
     try:
         saved = json.loads(STATE_PATH.read_text(encoding="utf-8"))
     except (ValueError, OSError) as e:
@@ -222,11 +224,12 @@ def load_state() -> dict:
         raise StateUnreadable("it is not laid out the way this feed writes it")
     if not all(isinstance(v, dict) for k in ("sent", "webhooks") for v in saved.get(k, {}).values()):
         raise StateUnreadable("an entry under 'sent' or 'webhooks' is not laid out the way this feed writes it")
+    from_old_feed = "sent" not in saved
     state.update(saved)
     state["_about"], state["version"] = ABOUT, 2
     for k in ("posted", "sent", "webhooks"):
         state[k] = dict(state.get(k) or {})
-    return state
+    return state, from_old_feed
 
 
 def state_text(state: dict) -> str:
@@ -242,14 +245,15 @@ def save_state(state: dict) -> None:
     os.replace(tmp, STATE_PATH)
 
 
-def old_entry_fits(kind: str, ev: dict, stamp: str) -> bool:
+def old_entry_fits(kind: str, ev: dict, stamp: str, moved_later: bool = True) -> bool:
     """Could this line of the old by-title list be about this event?
 
     Titles repeat ("UFC Fight Night"), so the dates have to agree as well: a
-    card was announced at most WINDOW_DAYS before the event (allowing for an
-    event that was moved later since), results within RESULTS_MAX_AGE_DAYS
-    after it. If a date can't be read, believe the list: posting twice is the
-    mistake this guards against."""
+    card was announced at most WINDOW_DAYS before the event, results within
+    RESULTS_MAX_AGE_DAYS after it. With `moved_later`, a card line may also
+    be up to RESCHEDULE_SLACK_DAYS older than that: the event was announced
+    and then moved to a later day. If a date can't be read, believe the
+    list: posting twice is the mistake this guards against."""
     d = event_day(ev)
     try:
         posted = date.fromisoformat(str(stamp)[:10])
@@ -259,30 +263,47 @@ def old_entry_fits(kind: str, ev: dict, stamp: str) -> bool:
         return True
     days_before_event = (d - posted).days
     if kind == "card":
-        return -1 <= days_before_event <= WINDOW_DAYS + RESCHEDULE_SLACK_DAYS
+        return -1 <= days_before_event <= WINDOW_DAYS + (RESCHEDULE_SLACK_DAYS if moved_later else 0)
     return -(RESULTS_MAX_AGE_DAYS + 2) <= days_before_event <= 1
 
 
-def old_entry(state: dict, kind: str, ev: dict) -> str | None:
+def old_entry(state: dict, kind: str, ev: dict, moved_later: bool = False) -> str | None:
     """When the old by-title list says this was posted, else None."""
     old = state.get("posted")
     if not isinstance(old, dict):
         return None
     stamp = old.get(f"{kind}:{event_slug(ev)}")
-    return stamp if isinstance(stamp, str) and old_entry_fits(kind, ev, stamp) else None
+    return stamp if isinstance(stamp, str) and old_entry_fits(kind, ev, stamp, moved_later) else None
 
 
-def honour_old_list(state: dict, events: list[dict]) -> None:
+def honour_old_list(state: dict, events: list[dict], today: date, first_run: bool) -> None:
     """Before the memory was kept per webhook, the file was a plain list of
     "card:<event title>" lines. Whatever that list says was posted is copied
     into the new memory as sent to everyone — under the event's source, so a
-    later rename can't bring it back. Nothing already posted is posted again."""
+    later rename can't bring it back. Nothing already posted is posted again.
+
+    How far a line is believed depends on when it is read:
+
+      * On the first run with the old file (`first_run`), a card line also
+        counts for an event that was announced and then moved up to two
+        weeks later — but only for an event that has started or is due for
+        its announcement today. Those are the events the old feed can
+        really have announced.
+      * An event further in the future is left alone. The old feed never
+        announced anything more than a week ahead, so a line with its title
+        is about an earlier event of the same name ("UFC Fight Night" is
+        every Fight Night's title until its headliner is known). Marking it
+        as sent now would keep its real announcement from ever going out.
+      * On every later run the dates have to fit exactly: by then everything
+        the old feed announced has its own entry from the first run."""
     for ev in events:
+        d = event_day(ev)
+        not_far_off = d is None or (d - today).days <= WINDOW_DAYS
         for kind in ("card", "results"):
             key = item_key(kind, ev)
             if key in state["sent"]:
                 continue
-            stamp = old_entry(state, kind, ev)
+            stamp = old_entry(state, kind, ev, moved_later=first_run and not_far_off)
             if stamp:
                 state["sent"][key] = {"title": event_title(ev), "at": stamp, "everyone": True}
 
@@ -731,13 +752,13 @@ def main(argv: list[str] | None = None) -> int:
     site_url = cfg["site_url"]
     events = load_events()
     try:
-        state = load_state()
+        state, first_run = load_state()
     except StateUnreadable as e:
         print(f"::error title=Discord feed memory unreadable::{STATE_PATH.name} can't be read ({e}). Nothing was "
               f"posted, because without the memory everything from this week would be posted again. If the file "
               f"was edited by hand, undo that edit (on GitHub: open the file, then History); it must stay valid JSON.")
         return 1
-    honour_old_list(state, events)
+    honour_old_list(state, events, today, first_run)
 
     cards, results = due_cards(events, today), due_results(events, today)
     hooks = webhooks_from_env()
