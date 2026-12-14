@@ -196,6 +196,15 @@ begin
      or (f.starts_at is null and f.event_date is not null and current_date >= f.event_date) then
     raise exception 'Betting is closed for this fight';
   end if;
+  -- A bout the sync job has stopped finding (dropped from its card, or listed
+  -- again under another key) takes no new picks: nothing placed on it now
+  -- could be settled, only refunded when the card starts — a free place to
+  -- park Chang. "Stopped finding" = a later sync stamped other bouts and not
+  -- this one. Compared with the newest stamp, not the clock, so a sync that
+  -- isn't running closes nothing; a bout never stamped is left open.
+  if f.last_seen_at < (select max(g.last_seen_at) from fights g) then
+    raise exception 'This bout is no longer on the card';
+  end if;
   if p_stake is null or p_stake < 1 then raise exception 'invalid stake'; end if;
   o := market_odds(f, p_market, p_selection);
   insert into accounts (user_id) values (auth.uid()) on conflict do nothing;

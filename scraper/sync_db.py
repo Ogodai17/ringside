@@ -69,7 +69,9 @@ def rows_from_data(seen_at=None):
     """One row per fight in the data files. Every row carries last_seen_at =
     seen_at (one timestamp for the whole run, now if not given): settle_all()
     reads it to tell a bout that dropped off its card from one still listed,
-    and refunds picks stranded on the former (fight_expired() in setup.sql)."""
+    and refunds picks stranded on the former (fight_expired() in setup.sql).
+    place_pick() reads it too: a bout whose stamp is older than the newest
+    one was not in the latest run, and takes no new picks."""
     seen_at = seen_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = []
     for name, default_promo in (("events.json", "ONE"), ("ufc_events.json", "UFC")):
@@ -137,6 +139,8 @@ def push_fights(url, key, rows, send=call):
 
     def push(batches):
         # Two batches: rows without a result never overwrite a stored result with null.
+        # Open bouts go first so they are never behind the newest last_seen_at,
+        # not even between the two requests (place_pick() would turn them away).
         for batch in batches:
             if batch:
                 send(url, key, "/rest/v1/fights?on_conflict=fight_key", batch, prefer=upsert)

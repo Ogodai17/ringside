@@ -356,6 +356,61 @@ def test_place_pick_then_settle_end_to_end(w):
     assert w.balance(1) == 4700 + 450 + 95       # 250 x 1.80, 50 x 1.90
 
 
+# ── place_pick: a bout the sync job no longer finds takes no new picks ─────
+
+def place(w, player, key, stake=100):
+    return (f"set test.uid = '{uid(player)}';\nset role authenticated;\n"
+            f"select * from public.place_pick('{key}', 'winner', 'a', {stake});")
+
+
+def test_no_new_picks_on_a_bout_that_left_its_card(w):
+    """Before the sweep such a pick was stuck; with it, it is a certain
+    refund when the card starts — a free place to park a balance (and to
+    collect the daily top-up meanwhile)."""
+    w.player(1, balance=5000)
+    w.fight("fleft1", starts="+3 days", seen="-1 day")      # in yesterday's sync, not in today's
+    w.fight("fstay1", starts="+3 days", seen="now")
+    assert "This bout is no longer on the card" in w.db.error(place(w, 1, "fleft1", 5000))
+    assert w.balance(1) == 5000
+    assert w.db.value("select count(*) from public.picks") == 0
+    w.db.run(place(w, 1, "fstay1"))                         # the listed one is open as ever
+    assert w.balance(1) == 4900
+
+
+@pytest.mark.parametrize("mine,others,why", [
+    ("-5 days", "-5 days", "the sync job isn't running: nothing is newer, so nothing has left"),
+    ("-5 days", None, "the others were never stamped"),
+    (None, "now", "never stamped (a row from before the column, or a sync that doesn't stamp)"),
+    (None, None, "nothing is stamped yet: the database was upgraded before the sync job"),
+    ("now", "-1 day", "it is the newest itself"),
+])
+def test_picks_stay_open_when_the_stamps_cannot_say_the_bout_left(w, mine, others, why):
+    w.player(1, balance=5000)
+    w.fight("fopen1", starts="+3 days", seen=mine)
+    w.fight("fopen2", starts="+3 days", seen=others)
+    w.db.run(place(w, 1, "fopen1"))
+    assert w.balance(1) == 4900, why
+
+
+def test_a_bout_that_comes_back_takes_picks_again(w):
+    w.player(1, balance=5000)
+    w.fight("fback2", starts="+3 days", seen="-1 day")
+    w.fight("fstay2", starts="+3 days", seen="now")
+    assert "no longer on the card" in w.db.error(place(w, 1, "fback2"))
+    w.db.run("update public.fights set last_seen_at = (select max(last_seen_at) from public.fights) where fight_key = 'fback2';")
+    w.db.run(place(w, 1, "fback2"))
+    assert w.balance(1) == 4900
+
+
+def test_a_finished_bout_still_says_betting_is_closed(w):
+    """Results come in a second batch: for a moment a finished bout carries
+    an older stamp than the open ones. It was closed anyway, and says so."""
+    w.player(1, balance=5000)
+    w.fight("fdone1", starts="-3 hours", seen="-1 day", winner="a", method="Decision", rnd=3, finish=False)
+    w.fight("fstay3", starts="+3 days", seen="now")
+    assert "Betting is closed for this fight" in w.db.error(place(w, 1, "fdone1"))
+
+
 # ── normal settlement: unchanged behaviour ──────────────────────────────────
 
 # (market, selection, stake, odds in cents)
