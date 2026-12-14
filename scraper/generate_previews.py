@@ -13,6 +13,7 @@ import re
 import sys
 from pathlib import Path
 
+import off_card
 import site_config
 
 CFG = site_config.load()
@@ -206,7 +207,16 @@ def featured_fights(event: dict) -> list[dict]:
     """Main + co-main of upcoming events get their own matchup page."""
     if event.get("status") == "completed":
         return []
-    return [f for f in event.get("fights", [])[:2] if f.get("fighter_a", {}).get("name") and f.get("fighter_b", {}).get("name")]
+    # Only bouts that are on the card right now: not cancelled ones, and not
+    # ones that are off the card for now (scraper/off_card.py).
+    return [f for f in off_card.on_the_card(event)[:2] if f.get("fighter_a", {}).get("name") and f.get("fighter_b", {}).get("name")]
+
+
+def shown_fights(event: dict) -> list[dict]:
+    """The bouts a preview page lists. A cancelled bout that was listed again
+    is on the card as a new bout; its cancelled twin ("relisted") is kept in
+    the data file for the refunds only and isn't shown a second time."""
+    return [f for f in event.get("fights", []) if not (off_card.is_void(f) and f.get("relisted"))]
 
 
 def slugify(text: str) -> str:
@@ -305,6 +315,9 @@ def fighter_block(f: dict, odds: float) -> str:
 def result_line(fight: dict) -> str:
     r = fight.get("result")
     if not r:
+        # Kept in the data file although the page no longer shows it
+        if isinstance(fight.get("missing"), dict):
+            return '\n      <div class="result-badge">Off the card for now</div>'
         return ""
     if r.get("winner") == "void":
         return '\n      <div class="result-badge">Bout cancelled</div>'
@@ -324,7 +337,7 @@ def result_line(fight: dict) -> str:
 def build_preview_html(event: dict, idx: int) -> str:
     name, subtitle = event.get("name", "Event"), event.get("subtitle", "")
     status = "completed" if event.get("status") == "completed" else "upcoming"
-    fights = event.get("fights", [])
+    fights = shown_fights(event)
     title_full = f"{name}: {subtitle}" if subtitle else name
     slug = slugify(title_full)
     url = f"{BASE}previews/{slug}.html"
@@ -519,7 +532,7 @@ def main():
         with open(out_file, "w", encoding="utf-8") as f:
             f.write(html)
 
-        fight_count = len(event.get("fights", []))
+        fight_count = len(shown_fights(event))
         status = event.get("status", "upcoming")
         # Main / co-main matchup pages for upcoming events
         fights_dir = out_dir / "fights"

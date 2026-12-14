@@ -42,6 +42,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scraper"))
 
+import off_card  # noqa: E402  (which bouts are really on a card right now)
 import site_config  # noqa: E402
 from generate_previews import slugify  # noqa: E402
 from fight_identity import key_of  # noqa: E402  (a fight's saved key; never worked out from names here)
@@ -179,7 +180,9 @@ def cards_embed(events: list[dict], site_url: str) -> dict:
     for ev in events:
         d = event_day(ev)
         slug = event_slug(ev)
-        fights = ev.get("fights", [])
+        # Only bouts that are on the card: not the ones kept in the data file
+        # after they were cancelled or while they are off the card for now.
+        fights = off_card.on_the_card(ev)
         head = f"**{event_title(ev)}**\n{fmt_date(d)} · {ev.get('venue') or ev['promotion']} · {len(fights)} bouts"
         bouts = [bout_line(f) for f in fights[:MAX_BOUTS_CARD]]
         if len(fights) > MAX_BOUTS_CARD:
@@ -199,7 +202,9 @@ def cards_embed(events: list[dict], site_url: str) -> dict:
 def results_embed(events: list[dict], verdicts: dict[str, dict], site_url: str) -> dict:
     parts = []
     for ev in events:
-        fights = [f for f in ev.get("fights", []) if f.get("result")]
+        # (a cancelled bout that was listed again is on the card as a new
+        # bout; its cancelled twin — "relisted" — isn't reported a second time)
+        fights = [f for f in ev.get("fights", []) if f.get("result") and not f.get("relisted")]
         fights.sort(key=lambda f: (f["result"].get("winner") == "void"))  # cancelled bouts last
         head = f"**{event_title(ev)}** — results"
         lines = []
@@ -235,7 +240,9 @@ def pick_cards(events: list[dict], state: dict, today: date) -> list[dict]:
             continue
         if "card:" + event_slug(ev) in state["posted"]:
             continue
-        if not ev.get("fights"):
+        # Nothing to announce on a card with no bout on it right now: every
+        # bout cancelled, or the whole card off the schedule (off_card.py).
+        if not off_card.on_the_card(ev):
             continue
         out.append(ev)
     out.sort(key=lambda e: (e.get("date", ""), e.get("name", "")))
@@ -256,6 +263,10 @@ def pick_results(events: list[dict], state: dict, today: date) -> list[dict]:
         with_result = sum(1 for f in fights if f.get("result"))
         # Wait until most of the card has settled so one early result doesn't post a half card.
         if with_result < max(1, len(fights) // 2):
+            continue
+        # A card on which nothing was fought (called off: every bout
+        # cancelled) has no results to post.
+        if not any(f.get("result") and not off_card.is_void(f) for f in fights):
             continue
         if "results:" + event_slug(ev) in state["posted"]:
             continue
