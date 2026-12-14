@@ -238,49 +238,69 @@ def method_from_status(status: dict) -> str | None:
 WINNER_DETAIL = "Unofficial Winner "
 
 
+def winner_lines(comp: dict) -> list[str]:
+    """What the bout's "Unofficial Winner …" lines say, without the prefix."""
+    said = []
+    for d in comp.get("details") or []:
+        kind = d.get("type") if isinstance(d, dict) else None
+        text = kind.get("text") if isinstance(kind, dict) else None
+        if isinstance(text, str) and text.startswith(WINNER_DETAIL):
+            said.append(text[len(WINNER_DETAIL):])
+    return said
+
+
 def method_from_details(comp: dict) -> str | None:
     """How the bout ended, from its "Unofficial Winner …" play-by-play line.
 
     This is the only place the feed says KO vs submission. ESPN keeps just
     the newest ten lines, so the line can be missing — and one saved bout has
-    two that disagree (first "Submission", then "Kotko"): the newer line
-    (higher id) is the scorer's correction, so the newest wins."""
-    lines = []
-    for d in comp.get("details") or []:
-        kind = d.get("type") if isinstance(d, dict) else None
-        text = kind.get("text") if isinstance(kind, dict) else None
-        if isinstance(text, str) and text.startswith(WINNER_DETAIL):
-            try:
-                order = int(d.get("id"))
-            except (TypeError, ValueError):
-                order = -1
-            lines.append((order, text[len(WINNER_DETAIL):]))
-    if not lines:
+    two that disagree (Cavalcanti v Montague, UFC 335: "Submission" and
+    "Kotko"). Nothing in the feed says which of the two is right, and a
+    settled pick can't be undone, so lines that disagree name no method: the
+    bout is stored as a finish of unknown type (method picks get their stake
+    back; winner, round and distance picks still settle) and the run says
+    which bout it was."""
+    said = winner_lines(comp)
+    methods = {method_from_text(text) for text in said}
+    if len(methods) > 1:
+        print(f"::warning title=UFC method not read::bout {comp.get('id')}: ESPN names more than one way it ended "
+              f"({' / '.join(said)[:80]}) — method picks on it are refunded, not settled on a guess.")
         return None
-    # max() keeps the first of equals: lines without a usable id stay in
-    # feed order, which is newest first. Only the newest line counts, even
-    # when its wording is unknown — an older line is one that was corrected.
-    return method_from_text(max(lines, key=lambda x: x[0])[1])
+    return methods.pop() if methods else None
 
 
-def judges_scored_a_draw(competitors: list[dict]) -> bool:
-    """True when the judges' cards are in the feed and nobody won on them.
-    Only used to tell a draw from a no contest once a bout has no winner.
+def _cards_won(competitors: list[dict]) -> tuple[int, int, int] | None:
+    """(judges' cards fighter A is ahead on, cards B is ahead on, number of
+    cards) — None when the feed has no cards for the bout, or not three each.
 
     Each fighter of a bout that went to the judges carries
     linescores[0].linescores = one total per judge, in the same judge order
-    for both. A fighter needs two of three cards to win; 28-28, 28-28, 29-27
-    (Medić v Holland, UFC 334) is a majority draw."""
+    for both."""
     cards = []
     for c in competitors:
         total = (c.get("linescores") or [{}])[0] or {}
         cards.append([j.get("value") for j in total.get("linescores") or []])
     a, b = cards
     if len(a) < 3 or len(a) != len(b) or not all(isinstance(x, (int, float)) for x in a + b):
-        return False
-    won_a = sum(1 for x, y in zip(a, b) if x > y)
-    won_b = sum(1 for x, y in zip(a, b) if y > x)
-    return won_a * 2 <= len(a) and won_b * 2 <= len(a)
+        return None
+    return sum(1 for x, y in zip(a, b) if x > y), sum(1 for x, y in zip(a, b) if y > x), len(a)
+
+
+def judges_scored_a_draw(competitors: list[dict]) -> bool:
+    """True when the judges' cards are in the feed and nobody won on them.
+    Only used to tell a draw from a no contest once a bout has no winner.
+
+    A fighter needs two of three cards to win; 28-28, 28-28, 29-27
+    (Medić v Holland, UFC 334) is a majority draw."""
+    won = _cards_won(competitors)
+    return won is not None and won[0] * 2 <= won[2] and won[1] * 2 <= won[2]
+
+
+def judges_named_a_winner(competitors: list[dict]) -> bool:
+    """True when the judges' cards are in the feed and one fighter is ahead
+    on most of them."""
+    won = _cards_won(competitors)
+    return won is not None and not (won[0] * 2 <= won[2] and won[1] * 2 <= won[2])
 
 
 _diag_printed = False
@@ -323,7 +343,8 @@ def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
         winner = next((("a", "b")[i] for i, c in enumerate(competitors) if c.get("winner")), None)
         # The play-by-play line is the one place ESPN names the method today;
         # the status text is where it used to be.
-        method = method_from_details(comp) or method_from_status(status)
+        stated = method_from_details(comp) or method_from_status(status)
+        method = stated
         # The final round + clock tell us whether it went the distance
         # (last round, 5:00) or ended early, whatever else is missing.
         sched = ((comp.get("format") or {}).get("regulation") or {}).get("periods") or 3
@@ -350,6 +371,17 @@ def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
                 "round": None if method == "Decision" or not period else period,
                 "finish": finish,
             }
+        elif event_over and (stated or winner_lines(comp) or judges_named_a_winner(competitors)):
+            # No winner flag, but the feed itself says somebody won: a
+            # winner line, a method in the status, or judges' cards with one
+            # fighter ahead. Both real bouts nobody won have none of these.
+            # The flag is what's missing, so wait for it rather than refund
+            # — a refund can't be taken back if the flag turns up later, and
+            # a bout that never gets one is refunded by the database's expiry
+            # sweep (fight_expired in supabase/setup.sql).
+            print(f"::warning title=UFC bout has no winner::bout {comp.get('id')}, {fighters[0]['name']} v "
+                  f"{fighters[1]['name']}: ESPN shows it finished and names how it was won or scored, but flags "
+                  f"neither fighter as the winner — no result written; picks wait.")
         elif event_over:
             # Finished, and ESPN names no winner: nobody won, so every pick
             # gets its stake back. Only once the whole card is long over —

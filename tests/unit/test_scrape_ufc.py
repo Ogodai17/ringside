@@ -211,16 +211,17 @@ def test_every_finish_carries_its_method(parse_ufc, key):
     fights = by_names(parse_ufc(key))
     for b in truth.BOUTS[key]:
         if b[6] and not truth.went_the_distance(b):
-            # 401936998 carries both 'Kotko' and 'Submission'; which of the
-            # two is pinned in test_newest_winner_line_wins below
-            allowed = {truth.METHOD_OF_DETAIL[d] for d in b[9]}
-            assert fights[(b[4], b[5])]["result"]["method"] in allowed, b[0]
+            # 401936998 carries both 'Kotko' and 'Submission': no method, see
+            # test_winner_lines_that_disagree_name_no_method below
+            said = {truth.METHOD_OF_DETAIL[d] for d in b[9]}
+            assert fights[(b[4], b[5])]["result"]["method"] == (said.pop() if len(said) == 1 else None), b[0]
 
 
 @pytest.mark.parametrize("key", CARDS)
 def test_every_result_with_a_winner_exactly(parse_ufc, key):
     """All 38 bouts with a winner, whole result: a decision has no round and
-    is not a finish; a finish has its method, its round and finish True."""
+    is not a finish; a finish has its method, its round and finish True —
+    the one finish the feed describes two ways has its round and no method."""
     fights = by_names(parse_ufc(key))
     for b in truth.BOUTS[key]:
         if not b[6]:
@@ -228,7 +229,7 @@ def test_every_result_with_a_winner_exactly(parse_ufc, key):
         if truth.went_the_distance(b):
             want = {"winner": b[6], "method": "Decision", "round": None, "finish": False}
         else:
-            how = "KO/TKO" if b[0] == "401936998" else truth.METHOD_OF_DETAIL[b[9][0]]
+            how = None if b[0] == "401936998" else truth.METHOD_OF_DETAIL[b[9][0]]
             want = {"winner": b[6], "method": how, "round": b[7], "finish": True}
         assert fights[(b[4], b[5])]["result"] == want, b[0]
 
@@ -265,26 +266,65 @@ def test_method_from_details_agrees_with_the_feed_bout_by_bout():
                 assert got == truth.METHOD_OF_DETAIL[b[9][0]], b[0]
 
 
-def test_newest_winner_line_wins():
+def test_winner_lines_that_disagree_name_no_method(capsys):
     """Cavalcanti v Montague (UFC 335) has two: "Unofficial Winner
-    Submission" (line 27815), then "Results", then "Unofficial Winner Kotko"
-    (27817). The later line is the scorer's correction."""
+    Submission" (line 27815) and "Unofficial Winner Kotko" (27817), with
+    "Results" between them. The feed doesn't say which one stands, and the
+    lines before them (takedown, submission attempt, round end, fight over)
+    are how the five other submissions in the saved feeds end. So neither is
+    believed: a finish in round 2 of unknown type — method picks are
+    refunded, the others settle — and the run names the bout."""
     comp = competition("20261212", "401936998")
-    lines = [(d["id"], d["type"]["text"]) for d in comp["details"] if d["type"]["text"].startswith("Unofficial")]
-    assert sorted(lines) == [("27815", "Unofficial Winner Submission"), ("27817", "Unofficial Winner Kotko")]
-    assert su.method_from_details(comp) == "KO/TKO"
+    lines = [(d["id"], d["type"]["text"]) for d in sorted(comp["details"], key=lambda d: int(d["id"]))]
+    assert lines[-6:] == [("27812", "Submission Attempt"), ("27813", "Round End"), ("27814", "Fight Over"),
+                          ("27815", "Unofficial Winner Submission"), ("27816", "Results"),
+                          ("27817", "Unofficial Winner Kotko")]
+    assert su.winner_lines(comp) == ["Kotko", "Submission"]
+    assert su.method_from_details(comp) is None
     comp["details"].reverse()                      # whatever order the feed lists them in
-    assert su.method_from_details(comp) == "KO/TKO"
-    assert su.parse_bout(comp, 1)["result"] == {"winner": "b", "method": "KO/TKO", "round": 2, "finish": True}
+    assert su.method_from_details(comp) is None
+    capsys.readouterr()
+    assert su.parse_bout(comp, 1)["result"] == {"winner": "b", "method": None, "round": 2, "finish": True}
+    out = capsys.readouterr().out
+    assert out.count("::warning title=UFC method not read::bout 401936998") == 1
+    assert "Submission" in out and "Kotko" in out
 
 
-def test_newest_winner_line_counts_even_when_its_wording_is_unknown():
-    """A corrected line must not come back because its correction is in
-    words this reader doesn't know: unknown means method None, not the old one."""
-    lines = [detail("Unofficial Winner Kotko", "27815"), detail("Results", "27816"),
-             detail("Unofficial Winner Doctor Stoppage", "27817")]
-    assert su.method_from_details({"details": lines}) is None
-    assert su.method_from_details({"details": lines[::-1]}) is None
+def test_only_one_bout_in_the_saved_feeds_has_winner_lines_that_disagree(capsys):
+    for key in CARDS:
+        for comp in load_espn(key)["events"][0]["competitions"]:
+            su.method_from_details(comp)
+    assert capsys.readouterr().out.count("::warning") == 1
+
+
+@pytest.mark.parametrize("texts,method", [
+    (["Kotko", "Submission"], None), (["Submission", "Kotko"], None),
+    (["Decision", "Kotko"], None), (["Kotko", "Submission", "Kotko"], None),
+    (["Kotko", "No Contest"], None), (["Decision", "Draw"], None),
+    # a wording this reader doesn't know may be the one that stands
+    (["Kotko", "Doctor Stoppage"], None), (["Doctor Stoppage", "Kotko"], None),
+    # the same thing said twice, or in two spellings, is one method
+    (["Kotko", "Kotko"], "KO/TKO"), (["Kotko", "Knockout"], "KO/TKO"),
+    (["Unanimous Decision", "Decision"], "Decision"), (["Split Draw", "Draw"], "Draw"),
+    (["Doctor Stoppage", "Dq"], None),
+])
+def test_method_from_several_winner_lines(texts, method, capsys):
+    lines = [detail("Unofficial Winner " + t, str(27815 + 2 * i)) for i, t in enumerate(texts)]
+    lines.insert(1, detail("Results", "27816"))
+    assert su.method_from_details({"id": "1", "details": lines}) == method
+    assert su.method_from_details({"id": "1", "details": lines[::-1]}) == method
+    # ids don't matter either
+    assert su.method_from_details({"id": "1", "details": [{"type": d["type"]} for d in lines]}) == method
+    warned = "::warning title=UFC method not read::bout 1:" in capsys.readouterr().out
+    assert warned is (len({su.method_from_text(t) for t in texts}) > 1)
+
+
+def test_winner_lines_that_disagree_fall_back_to_the_clock_for_a_bout_that_went_the_distance():
+    """Three full rounds is a decision whatever the lines say; the finish
+    flag and the missing round follow from that."""
+    comp = competition("20261212", "401913651")     # Moreno v Johnson: 3 rounds, 5:00
+    comp["details"] = [detail("Unofficial Winner Decision", "1"), detail("Unofficial Winner Kotko", "2")]
+    assert su.parse_bout(comp, 1)["result"] == {"winner": "a", "method": "Decision", "round": None, "finish": False}
 
 
 def detail(text, line_id="9"):
@@ -325,9 +365,6 @@ def test_method_from_details_survives_odd_feeds(details):
 def test_winner_line_without_a_usable_id_is_still_read():
     assert su.method_from_details({"details": [{"id": None, "type": {"text": "Unofficial Winner Kotko"}},
                                                {"type": {"text": 7}}]}) == "KO/TKO"
-    # two lines, no ids to order them by: the feed lists the newest first
-    assert su.method_from_details({"details": [{"type": {"text": "Unofficial Winner Kotko"}},
-                                               {"type": {"text": "Unofficial Winner Submission"}}]}) == "KO/TKO"
 
 
 def test_unknown_winner_line_degrades_to_the_clock():
@@ -441,6 +478,21 @@ def test_judges_scored_a_draw_survives_odd_feeds(competitors):
     assert su.judges_scored_a_draw(competitors) is False
 
 
+@pytest.mark.parametrize("cards_a,cards_b,named", [
+    ([30, 30, 30], [27, 27, 27], True),
+    ([29, 29, 28], [28, 28, 29], True),        # split decision
+    ([29, 29, 28], [28, 28, 28], True),        # majority decision
+    ([28, 28, 29], [28, 28, 27], False),       # majority draw
+    ([28, 28, 28], [28, 28, 28], False),
+    ([30, 30], [27, 27], False),               # not three cards: not trusted
+    ([], [], False),
+])
+def test_judges_named_a_winner(cards_a, cards_b, named):
+    assert su.judges_named_a_winner(scored(cards_a, cards_b)) is named
+    assert su.judges_named_a_winner(scored(cards_b, cards_a)) is named
+    assert not (named and su.judges_scored_a_draw(scored(cards_a, cards_b)))
+
+
 def test_real_scorecards_name_the_same_winner_as_the_feed():
     """Every decision in the saved feeds: the fighter flagged as winner is
     ahead on at least two cards, and none of them is level."""
@@ -454,6 +506,7 @@ def test_real_scorecards_name_the_same_winner_as_the_feed():
             ahead = sum(1 for x, y in zip(a, b) if x > y), sum(1 for x, y in zip(a, b) if y > x)
             assert ahead[0 if fighters[0]["winner"] else 1] >= 2, comp["id"]
             assert su.judges_scored_a_draw(fighters) is False
+            assert su.judges_named_a_winner(fighters) is True
             checked += 1
     assert checked == 22
 
@@ -480,6 +533,82 @@ def test_no_winner_is_only_reported_once_the_card_is_long_over(espn_event, ufc_n
     assert result_at(12.1) == (0, 1)       # the next daily run
     assert su.parse_bout(competition(card, comp_id), 1)["result"] is None
     assert su.parse_bout(competition(card, comp_id), 1, event_over=True)["result"]["winner"] == "draw"
+
+
+# "Nobody won" is only believed when nothing in the feed says somebody did.
+# A bout whose winner flag is merely missing must wait for it: a refund
+# can't be taken back when the flag turns up.
+
+def flag_missing(comp_id="401913651", card="20261212"):
+    comp = competition(card, comp_id)          # default: Moreno v Johnson, 30-27 30-27 29-28, "Decision"
+    for c in comp["competitors"]:
+        c["winner"] = False
+    return comp
+
+
+def test_no_refund_when_the_cards_and_the_winner_line_name_a_winner(capsys):
+    comp = flag_missing()
+    a, b = sorted(comp["competitors"], key=lambda c: c["order"])
+    assert su.judges_named_a_winner([a, b]) and su.winner_lines(comp) == ["Decision"]
+    assert su.parse_bout(copy.deepcopy(comp), 1)["result"] is None
+    capsys.readouterr()
+    assert su.parse_bout(comp, 1, event_over=True)["result"] is None
+    out = capsys.readouterr().out
+    assert out.count("::warning title=UFC bout has no winner::bout 401913651, Brandon Moreno v Charles Johnson") == 1
+
+
+@pytest.mark.parametrize("keep", ["cards", "winner line", "status text"])
+def test_any_one_sign_of_a_winner_is_enough_to_wait(capsys, keep):
+    comp = flag_missing()
+    if keep != "cards":
+        for c in comp["competitors"]:
+            c.pop("linescores")
+    if keep != "winner line":
+        comp["details"] = [d for d in comp["details"] if not d["type"]["text"].startswith("Unofficial")]
+    if keep == "status text":
+        comp["status"]["result"] = {"name": "Decision - Unanimous"}
+    assert su.parse_bout(comp, 1, event_over=True)["result"] is None
+    assert "::warning title=UFC bout has no winner::" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("line", ["Kotko", "Submission", "Dq", "Doctor Stoppage"])
+def test_stopped_bout_with_a_winner_line_and_no_flag_waits_too(capsys, line):
+    comp = flag_missing("401913649")           # Oliveira v Lopes: over at 0:58 of round 1, no cards
+    comp["details"] = [detail("Fight Over", "1"), detail("Unofficial Winner " + line, "2"), detail("Results", "3")]
+    assert su.parse_bout(comp, 1, event_over=True)["result"] is None
+    assert "::warning title=UFC bout has no winner::" in capsys.readouterr().out
+
+
+def test_without_any_sign_of_a_winner_the_same_bouts_are_refunded(capsys):
+    """Take the cards, the line and the status text away and what is left
+    is what the feed shows for the two real bouts nobody won."""
+    comp = flag_missing()
+    for c in comp["competitors"]:
+        c.pop("linescores")
+    comp["details"] = [d for d in comp["details"] if not d["type"]["text"].startswith("Unofficial")]
+    assert su.parse_bout(comp, 1, event_over=True)["result"] == {
+        "winner": "draw", "method": "No Contest", "round": 3, "finish": False}
+    assert "::warning" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("card,comp_id", [("20261114", "401922640"), ("20261212", "401937587")])
+def test_the_real_bouts_nobody_won_show_no_sign_of_a_winner(card, comp_id, capsys):
+    comp = competition(card, comp_id)
+    fighters = sorted(comp["competitors"], key=lambda c: c["order"])
+    assert su.winner_lines(comp) == [] and su.method_from_status(comp["status"]) is None
+    assert su.judges_named_a_winner(fighters) is False
+    assert su.parse_bout(comp, 1, event_over=True)["result"]["winner"] == "draw"
+    assert "::warning" not in capsys.readouterr().out
+
+
+def test_a_draw_or_no_contest_said_in_words_is_still_reported_without_a_flag():
+    comp = flag_missing()
+    comp["details"] = [detail("Unofficial Winner Majority Draw")]
+    assert su.parse_bout(comp, 1, event_over=True)["result"]["method"] == "Draw"
+    comp = flag_missing("401913649")
+    comp["details"] = [detail("Unofficial Winner No Contest")]
+    assert su.parse_bout(comp, 1, event_over=True)["result"] == {
+        "winner": "draw", "method": "No Contest", "round": 1, "finish": True}
 
 
 def test_winners_are_reported_at_once(espn_event, ufc_now):

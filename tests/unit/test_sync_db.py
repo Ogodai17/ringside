@@ -306,7 +306,9 @@ def test_ufc_finishes_are_sent_with_their_method(ufc_335_rows):
         "result_winner": "b", "result_method": "KO/TKO", "result_round": 1, "result_finish": True}
     finishes = [r for r in ufc_335_rows if r["result_finish"] is True and r["result_winner"] in ("a", "b")]
     assert len(finishes) == 6
-    assert sorted(r["result_method"] for r in finishes) == ["KO/TKO"] * 5 + ["Submission"]
+    # ...all but Cavalcanti v Montague, which ESPN describes as a submission
+    # AND a knockout: method null, so that one bout's method picks are refunded
+    assert sorted(r["result_method"] or "" for r in finishes) == [""] + ["KO/TKO"] * 4 + ["Submission"]
     decisions = [r for r in ufc_335_rows if r["result_method"] == "Decision"]
     assert len(decisions) == 6 and all(r["result_finish"] is False and r["result_round"] is None for r in decisions)
 
