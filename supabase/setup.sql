@@ -320,11 +320,14 @@ $$;
 -- ───────────────────────── settlement (sync job only) ─────────────────────────
 -- Is t the same bout as o, listed the other way round? Same card (promotion,
 -- event name and date), same two names, corners swapped. The feeds do this
--- now and then (four bouts in the first six weeks, three of them UFC), and
--- every time it makes a new fight_key: the result lands on the new row while
--- the early picks sit on the old one. The date is part of the test because
--- every UFC Fight Night is called "UFC Fight Night" — a rematch months later
--- is not the same bout.
+-- now and then (four bouts in the first six weeks, three of them UFC). Until
+-- December 2026 every such swap made a new fight_key: the result landed on
+-- the new row while the early picks sat on the old one. The scrapers now
+-- keep a bout's key and which fighter is "a" when the corners are swapped
+-- (scraper/fight_identity.py), so no new twins are made; this stays for the
+-- rows from before, and as a net should a swap ever slip through. The date
+-- is part of the test because every UFC Fight Night is called "UFC Fight
+-- Night" — a rematch months later is not the same bout.
 create or replace function public.flipped_twin(o public.fights, t public.fights)
 returns boolean
 language sql immutable as $$
@@ -358,14 +361,22 @@ $$;
 -- A fight with no date at all counts its 10 days from when it was last found;
 -- p_made (when the pick or take was made) is the clock only if it never was.
 --
--- Known limit: a bout that was re-keyed because a NAME was respelled looks
--- exactly like a dropped bout plus a new one, and rule 2 refunds its picks
--- once the card has started although the fight gets a real result under the
--- new spelling (six bouts in the first six weeks, all ONE). Telling those
--- apart needs fight keys that don't depend on spelling. Until then: refunded,
+-- What rule 2 no longer has to catch: a bout whose NAME was respelled. It
+-- used to get a new key, which looked exactly like a dropped bout plus a new
+-- one (six bouts in the first six weeks, all ONE), and its picks were
+-- refunded although the fight got a real result. Since December 2026 a fight
+-- keeps the key it was first given — the scrapers recognise it by who is
+-- fighting, not by spelling, and save the key with it in the data files
+-- (scraper/fight_identity.py) — so those picks stay put and are settled on
+-- the result.
+-- What rule 2 still refunds, on purpose: a bout that really left its card;
+-- a bout whose opponent was replaced (a different fight, which gets a new
+-- key); and the rare bout the scrapers could not be sure about (both names
+-- changed at once, or two bouts it could be). There they take the careful
+-- side and treat it as a new bout, and the run's log says so. Refunded,
 -- never lost — but a refund can't be turned back into a pick afterwards, so
--- a repair like supabase/oneoff/2026-12-02-remap-renamed-bouts.sql has to
--- run before the card starts.
+-- settling such a bout on its result instead needs a repair like
+-- supabase/oneoff/2026-12-02-remap-renamed-bouts.sql before the card starts.
 create or replace function public.fight_expired(f public.fights, p_made timestamptz)
 returns boolean
 language plpgsql stable set search_path = public as $$

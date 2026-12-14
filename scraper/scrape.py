@@ -22,6 +22,8 @@ from urllib.parse import urljoin
 import requests
 from bs4 import BeautifulSoup
 
+import fight_identity
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -524,9 +526,9 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
 
     None means "no card could be read from this page" — no bouts on it yet,
     or what was read can't be right (see unreadable_names). Callers keep the
-    card they saved earlier in that case; they never write a half-read one,
-    because fight keys are built from the names and a wrong name orphans
-    every pick on the bout."""
+    card they saved earlier in that case; they never write a half-read one:
+    a wrong name would go up on the site, and a bout that can't be told from
+    the saved one would be taken for a new fight."""
 
     # Title
     title_el = soup.find("title")
@@ -617,6 +619,9 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
         "date": event_date,
         "venue": venue,
         "url": url,
+        # The last part of the page's address ("one-friday-fights-181"): how
+        # this event is found again next run, whatever onefc.com calls it by then.
+        "source_id": fight_identity.one_event_id(url),
         "status": "completed" if completed else "upcoming",
         "fight_count": len(fights),
         "fights": fights,
@@ -724,54 +729,35 @@ def _fighter_key(name: str) -> str:
     return re.sub(r"\s+", " ", (name or "").strip().lower())
 
 
-def merge_previous(new_ev: dict, old_ev: dict) -> tuple[dict, list[dict]]:
-    """Carry over fighter details (country, record...) and any result we
-    already had, so a re-check never loses data or re-fetches profiles.
-    Also returns the saved bouts the new page no longer shows."""
-    # Picks are keyed on event name + fighter names (A then B), so keep the
-    # saved name and each bout's A/B order exactly as players saw them.
-    for k in ("name", "subtitle", "venue"):
-        if old_ev.get(k):
-            new_ev[k] = old_ev[k]
-    old_by_pair, old_by_slug = {}, {}
-    for f in old_ev.get("fights", []):
-        key = (_fighter_key(f["fighter_a"]["name"]), _fighter_key(f["fighter_b"]["name"]))
-        old_by_pair[key] = f
-        slugs = (_slug_of(f["fighter_a"]), _slug_of(f["fighter_b"]))
-        if all(slugs):
-            old_by_slug[slugs] = f
-    matched = set()
-    for f in new_ev.get("fights", []):
-        a, b = _fighter_key(f["fighter_a"]["name"]), _fighter_key(f["fighter_b"]["name"])
-        sa, sb = _slug_of(f["fighter_a"]), _slug_of(f["fighter_b"])
-        # Same bout by name, or by profile link if a name's spelling changed
-        old = old_by_pair.get((a, b)) or old_by_slug.get((sa, sb))
-        if old is None and ((b, a) in old_by_pair or (sb, sa) in old_by_slug):
-            # Results page lists this bout the other way round — flip it back.
-            old = old_by_pair.get((b, a)) or old_by_slug[(sb, sa)]
-            f["fighter_a"], f["fighter_b"] = f["fighter_b"], f["fighter_a"]
-            r = f.get("result")
-            if r and r.get("winner") in ("a", "b"):
-                r["winner"] = "b" if r["winner"] == "a" else "a"
-        if old is None:
-            continue
-        matched.add(id(old))
-        f["fighter_a"]["name"], f["fighter_b"]["name"] = old["fighter_a"]["name"], old["fighter_b"]["name"]
-        for side in ("fighter_a", "fighter_b"):
-            for k, v in old[side].items():
-                if k not in f[side] or not f[side][k]:
-                    f[side][k] = v
-        for k in ("odds", "id", "label", "discipline", "main_event"):
-            if k in old and k not in f:
-                f[k] = old[k]
-        old_r = old.get("result")
-        # A cancelled bout stays cancelled: its picks were already refunded
-        if old_r and (old_r.get("winner") == "void" or not f.get("result")):
-            f["result"] = old_r
-    # Bouts we had but the results page doesn't show: keep them so picks
-    # on them aren't orphaned.
-    missing = [f for f in old_ev.get("fights", []) if id(f) not in matched]
-    new_ev["fights"].extend(missing)
+def merge_previous(new_ev: dict, old_ev: dict, still_listed: bool = False) -> tuple[dict, list[dict]]:
+    """Bring what the saved card knows into the card just read from the page:
+    each bout's fight key and which fighter is "A", fighter details (country,
+    record...) and any result we already had — so a re-read never moves a
+    pick to another key, never loses data and never re-fetches profiles.
+    Which bout is which is decided in scraper/fight_identity.py, by the
+    fighters' profile links rather than by how their names are spelled.
+
+    Also returns the saved bouts the page no longer shows.
+
+    still_listed=False (an event that has left onefc.com's upcoming list):
+      the saved event name, subtitle and venue are kept, and the bouts the
+      page no longer shows stay on the card so picks on them aren't orphaned.
+    still_listed=True (an event on the upcoming list): the page's name,
+      subtitle and venue are used, and bouts the page no longer shows are
+      left off the card — as they always were for a listed event."""
+    if not still_listed:
+        for k in ("name", "subtitle", "venue"):
+            if old_ev.get(k):
+                new_ev[k] = old_ev[k]
+    # ids_follow_spelling: a ONE fighter's id is the end of the profile link,
+    # and onefc.com corrects it together with the name.
+    report = fight_identity.merge_card(new_ev, old_ev, ids_follow_spelling=True)
+    fight_identity.say_what_changed(report, "ONE", new_ev.get("name") or "Event")
+    missing = report["unseen"]
+    if not still_listed:
+        # Bouts we had but the results page doesn't show: keep them so picks
+        # on them aren't orphaned.
+        new_ev["fights"].extend(missing)
     return new_ev, missing
 
 
@@ -808,15 +794,18 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
     off the site."""
     today = today or date.today()
     unread_urls = unread_urls or set()
-    try:
-        previous = json.loads(out_file.read_text(encoding="utf-8")).get("events", [])
-    except (OSError, ValueError):
+    # The saved events, each fight with its key (see fight_identity.stamp_saved)
+    previous = fight_identity.load_saved(out_file, "ONE")
+    if previous is None:
         return []
+    # An event is "the same event" by the last part of its address, so a
+    # trailing slash more or less can't make it be handled twice.
+    scraped = {fight_identity.one_event_id(u) for u in scraped_urls}
 
     kept = []
     for old in previous:
         url, ev_date = old.get("url"), old.get("date") or ""
-        if not url or url in scraped_urls:
+        if not url or url in scraped_urls or fight_identity.event_id(old) in scraped:
             continue
         try:
             age = (today - date.fromisoformat(ev_date)).days
@@ -828,8 +817,17 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
                   f"readable card this run — the card saved earlier is shown unchanged.")
             kept.append(old)
             continue
-        if age is None or age < 0 or age > KEEP_FINISHED_DAYS:
-            continue  # still upcoming but unlisted (postponed?) or too old
+        if age is None or age < 0:
+            # Not started, and onefc.com doesn't list it any more (called
+            # off? postponed?): taken off, as it always was. Said out loud,
+            # because if it is listed again later it will be read as a new
+            # card. (Printed once: after this run it isn't in the file.)
+            print(f"::warning title=ONE card no longer listed::{old.get('name')} ({ev_date or 'no date'}) is not on "
+                  f"onefc.com's events page any more and was taken off the site. Picks on it are refunded 10 days "
+                  f"after its date. If onefc.com lists it again, it comes back as a new card.")
+            continue
+        if age > KEEP_FINISHED_DAYS:
+            continue  # too old
         if age > RECHECK_DAYS:
             kept.append(old)  # results are settled by now; keep as saved
             continue
@@ -837,8 +835,10 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
         print(f"\n  [re-check finished] {old.get('name')} ({ev_date})")
         soup = fetch(url)
         parsed = parse_event(soup, url) if soup else None
-        names = lambda e: {_fighter_key(f[s]["name"]) for f in (e or {}).get("fights", [])
-                           for s in ("fighter_a", "fighter_b")}
+        # Is this still the card we saved? At least one fighter in common,
+        # by name or by profile link (a name may have been respelled).
+        names = lambda e: {x for f in (e or {}).get("fights", []) for s in ("fighter_a", "fighter_b")
+                           for x in (_fighter_key(f[s]["name"]), _slug_of(f[s])) if x}
         if parsed and names(old) & names(parsed):
             # Count before merging — merging copies in results we already had
             page_total = len(parsed["fights"])
@@ -868,6 +868,15 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
     return kept
 
 
+def _has_started(ev: dict, today: date) -> bool:
+    """Is this saved event's day here (or past)? An event saved without a
+    readable date counts as not started, as in recheck_recent_events()."""
+    try:
+        return date.fromisoformat(ev.get("date") or "") <= today
+    except (TypeError, ValueError):
+        return False
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser()
@@ -888,9 +897,33 @@ def main():
     event_links = discover_events(listing)
     print(f"Found {len(event_links)} event links, scraping up to {args.max}")
 
+    # The cards as the previous run saved them. Every card read below is
+    # merged with its saved self, so a bout keeps its fight key and its A/B
+    # order whatever the page calls the fighters today. No saved file (the
+    # very first run) or an unreadable one: every bout is simply new.
+    out_file = Path(args.out) / "events.json"
+    saved = fight_identity.load_saved(out_file, "ONE") or []
+    keys_in_use = fight_identity.keys_in(saved) | fight_identity.keys_in(
+        fight_identity.load_saved(Path(args.out) / "ufc_events.json", "UFC"))
+
+    # Every event onefc.com lists right now, by the last part of its address.
+    listed_now = {fight_identity.one_event_id(e["url"]) for e in event_links}
+    moved = []      # saved cards found again under a new address in this run
+
+    # A fight's key lives in the data file, with the fight. A card that left
+    # the file for a run would come back as a new card, and any bout whose
+    # names or corners had changed since it was first seen would come back
+    # under another key, leaving its picks behind. So a card we have that
+    # hasn't started is read on every run for as long as onefc.com lists it —
+    # also when newly announced events have pushed it further down the list
+    # than --max. Cards we don't have yet are still only taken from the top.
+    to_come = {fight_identity.event_id(ev) for ev in saved if not _has_started(ev, date.today())}
+    to_read = event_links[:args.max] + [e for e in event_links[args.max:]
+                                        if fight_identity.one_event_id(e["url"]) in to_come]
+
     results = []
     unread = set()  # listed, but the page didn't load or gave no readable card
-    for ev in event_links[:args.max]:
+    for ev in to_read:
         print(f"\n  [{ev['slug']}]")
         soup = fetch(ev["url"])
         if not soup:
@@ -904,6 +937,21 @@ def main():
             if args.enrich:
                 enrich_fighters(parsed)
 
+            old = fight_identity.find_event(parsed, saved)
+            if not old:
+                # Not found by its address. Before taking it for a new card:
+                # is it a saved card whose address onefc.com has changed?
+                old = fight_identity.find_moved_event(
+                    parsed, saved, listed_now | {fight_identity.event_id(m) for m in moved}, ids_follow_spelling=True)
+                if old:
+                    moved.append(old)
+                    fight_identity.say_moved("ONE", parsed, old)
+            if old:
+                parsed, gone = merge_previous(parsed, old, still_listed=True)
+                # Saved, but not on the page this run. Today they are simply
+                # left off the card (as before); listed here so the log shows it.
+                for f in gone:
+                    print(f"  [no longer on the page] {fight_identity.vs(f)} (key {f.get('key')})")
             results.append(parsed)
         else:
             unread.add(ev["url"])
@@ -912,8 +960,15 @@ def main():
     # Finished events drop off onefc.com's upcoming list, so without this
     # they'd vanish the day after (before results are read) and picks on
     # them would never settle. Re-check them by their saved URL.
-    out_file = Path(args.out) / "events.json"
-    results += recheck_recent_events(out_file, {e["url"] for e in results}, unread_urls=unread)
+    # (A card found again under a new address counts as read under its old
+    # one too — otherwise its saved copy would be kept next to it, and the
+    # same keys would be in the file twice.)
+    done_urls = {e["url"] for e in results} | {m["url"] for m in moved if m.get("url")}
+    results += recheck_recent_events(out_file, done_urls, unread_urls=unread)
+
+    # Bouts seen for the first time get their fight key here, once. Every
+    # other bout already carries the key it was given when it was first seen.
+    fight_identity.give_first_keys(results, "ONE", keys_in_use)
 
     # Safety net: never overwrite good data with an empty scrape.
     # Exit non-zero so the GitHub Actions run shows a red X.

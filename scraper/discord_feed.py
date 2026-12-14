@@ -73,7 +73,7 @@ sys.path.insert(0, str(ROOT / "scraper"))
 
 import site_config  # noqa: E402
 from generate_previews import slugify  # noqa: E402
-from sync_db import fight_key  # noqa: E402
+from fight_identity import key_of  # noqa: E402  (a fight's saved key; never worked out from names here)
 
 DATA_FILES = (("events.json", "ONE"), ("ufc_events.json", "UFC"))
 STATE_PATH = ROOT / "data" / "discord_feed_state.json"
@@ -445,9 +445,7 @@ def results_embed(events: list[dict], verdicts: dict[str, dict], site_url: str) 
         head = f"**{event_title(ev)}** — results"
         lines = []
         for f in fights[:MAX_BOUTS_RESULTS]:
-            key = fight_key(ev["promotion"], ev.get("name", "Event"),
-                            f["fighter_a"].get("name", ""), f["fighter_b"].get("name", ""))
-            lines.append(result_line(f, verdicts.get(key)))
+            lines.append(result_line(f, verdicts.get(key_of(ev["promotion"], ev.get("name", "Event"), f))))
         if len(fights) > MAX_BOUTS_RESULTS:
             lines.append(f"…and {len(fights) - MAX_BOUTS_RESULTS} more on the site")
         links = f"[Full card + People's Scorecard]({site_url}previews/{event_slug(ev)}.html)"
@@ -559,6 +557,14 @@ def plan(state: dict, hooks: list["Hook"], cards: list[dict], results: list[dict
 
 # ---------- fan verdicts (optional, needs the scorecard database) ----------
 
+def decision_keys(events: list[dict]) -> list[str]:
+    """Fight keys of the bouts that went to a decision — the ones fans may
+    have scored. The key is the one saved with the fight in the data file."""
+    return [key_of(ev["promotion"], ev.get("name", "Event"), f)
+            for ev in events for f in ev.get("fights", [])
+            if (f.get("result") or {}).get("method") == "Decision"]
+
+
 def fetch_verdicts(events: list[dict], cfg: dict) -> dict[str, dict]:
     """{fight_key: {"a": n, "b": n, "draw": n}} from fan_verdicts(); {} if no database."""
     try:
@@ -567,12 +573,7 @@ def fetch_verdicts(events: list[dict], cfg: dict) -> dict[str, dict]:
         api = None
     if not api:
         return {}
-    keys = []
-    for ev in events:
-        for f in ev.get("fights", []):
-            if (f.get("result") or {}).get("method") == "Decision":
-                keys.append(fight_key(ev["promotion"], ev.get("name", "Event"),
-                                      f["fighter_a"].get("name", ""), f["fighter_b"].get("name", "")))
+    keys = decision_keys(events)
     out: dict[str, dict] = {}
     for i in range(0, len(keys), 100):
         chunk = keys[i:i + 100]

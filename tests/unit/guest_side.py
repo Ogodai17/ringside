@@ -20,7 +20,7 @@ import sync_db
 TEMPLATE = Path(__file__).resolve().parents[2] / "templates" / "index.html"
 # resolveResults() and everything it needs to turn a data-file fight into the
 # object it settles against
-FUNCTIONS = ("payoutFor", "esc", "hashName", "genOdds", "fightKey", "mapFight", "resolveResults")
+FUNCTIONS = ("payoutFor", "esc", "hashName", "genOdds", "fightKey", "pickSide", "mapFight", "resolveResults")
 START_BALANCE = 5000
 STAKE = 100
 
@@ -76,19 +76,47 @@ def settle(event: dict, fight: dict, picks: list[dict], signed_in: bool = False)
     Each bet comes back with result 'pending' / 'won' / 'lost' / 'void' and,
     once settled, its payout."""
     a, b = fight["fighter_a"]["name"], fight["fighter_b"]["name"]
-    key = sync_db.fight_key(event.get("promotion") or "ONE", event["name"], a, b)
+    # The key the site gives this fight: the one saved with it, else the formula
+    key = sync_db.key_of(event.get("promotion") or "ONE", event["name"], fight)
     bets = [{**p, "fightId": key, "label": f"{a} vs {b}", "stake": STAKE, "result": "pending"} for p in picks]
     source = TEMPLATE.read_text(encoding="utf-8")
     script = _DRIVER % "\n".join(js_function(name, source) for name in FUNCTIONS)
     if signed_in:
         script = script.replace("let user = null", "let user = {id: 'someone'}")
+    return run_node(script, {"balance": START_BALANCE - STAKE * len(bets), "bets": bets, "events": [event]})
+
+
+def run_node(script: str, given: dict):
+    """Run `script` in Node with `given` as its JSON input; return what it printed, as JSON."""
     done = subprocess.run([node(), "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30,
-                          input=json.dumps({"balance": START_BALANCE - STAKE * len(bets), "bets": bets, "events": [event]}))
+                          input=json.dumps(given))
     if done.returncode != 0:
         # Not an assert: a test marked xfail must not count "the site's code
         # no longer runs here" as the failure it expects.
-        raise RuntimeError(f"resolveResults() did not run in Node:\n{done.stderr}")
+        raise RuntimeError(f"the site's code did not run in Node:\n{done.stderr}")
     return json.loads(done.stdout)
+
+
+_MAP_DRIVER = """
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+let events = [];
+%s
+events = input.events.map(ev => ({fights: ev.fights.map(f => mapFight(f, ev))}));
+process.stdout.write(JSON.stringify({
+  fights: events.map(ev => ev.fights),
+  server: (input.bets || []).map(b => toServerPick(b))}));
+"""
+
+
+def site_view(events: list[dict], bets: list[dict] | None = None) -> dict:
+    """What the site makes of data-file events: {"fights": one list per event
+    of mapFight() results (id = the fight key the site will use), "server":
+    for each bet, what toServerPick() would send to the database (None when
+    the site can't tell which fighter a winner pick is on)}."""
+    source = TEMPLATE.read_text(encoding="utf-8")
+    names = ("esc", "hashName", "genOdds", "fightKey", "pickSide", "mapFight", "findFight", "toServerPick")
+    return run_node(_MAP_DRIVER % "\n".join(js_function(name, source) for name in names),
+                    {"events": events, "bets": bets or []})
 
 
 def every_market(fight: dict) -> list[dict]:

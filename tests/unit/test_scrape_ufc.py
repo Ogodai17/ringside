@@ -17,6 +17,7 @@ import pytest
 import market_odds
 import odds
 import scrape_ufc as su
+import sync_db
 import truth_ufc as truth
 from saved import load_espn
 
@@ -60,6 +61,7 @@ def test_event_header(parse_ufc, key):
     want = truth.EVENTS[key]
     for field in ("name", "subtitle", "date", "start", "venue", "url"):
         assert ev[field] == want[field], field
+    assert ev["source_id"] == want["id"]            # ESPN's event number: how the card is found again
     assert ev["status"] == "completed"
     assert ev["promotion"] == "UFC"
     assert ev["fight_count"] == len(ev["fights"]) == len(truth.BOUTS[key])
@@ -134,7 +136,15 @@ def test_fight_shape(parse_ufc, key):
     for f in fights:
         assert f["discipline"] == "mma"
         for side in ("fighter_a", "fighter_b"):
-            assert set(f[side]) == {"name", "country", "flag", "record", "profile"}
+            assert set(f[side]) == {"name", "country", "flag", "record", "profile", "source_id"}
+    # ESPN's own numbers for each bout and each athlete, as text
+    ids = {(b[4], b[5]): b[0] for b in truth.BOUTS[key]}
+    assert {names: f["source_id"] for names, f in by_names({"fights": fights}).items()} == ids
+    raw = {c["id"]: {x["athlete"]["displayName"]: x["id"] for x in c["competitors"]}
+           for c in load_espn(key)["events"][0]["competitions"]}
+    for f in fights:
+        for side in ("fighter_a", "fighter_b"):
+            assert f[side]["source_id"] == raw[f["source_id"]][f[side]["name"]]
 
 
 @pytest.mark.parametrize("key", CARDS)
@@ -146,7 +156,7 @@ def test_labels(parse_ufc, key):
 def test_fighter_details_come_with_the_feed(parse_ufc):
     f = by_names(parse_ufc("20261212"))[("Charles Oliveira", "Diego Lopes")]
     assert f["fighter_a"] == {"name": "Charles Oliveira", "country": "Brazil", "flag": "🇧🇷",
-                              "record": "37-12-0", "profile": ""}
+                              "record": "37-12-0", "profile": "", "source_id": "2504169"}
     assert f["fighter_b"]["record"] == "29-8-0"
     assert f["label"] == "Lightweight (5 rds)"
 
@@ -845,9 +855,10 @@ def test_main_keeps_the_old_file_when_nothing_could_be_scraped(tmp_path, monkeyp
 
 # ── B1: a re-scrape must not throw away sportsbook lines ────────────────────
 
-B1 = ("B1: main() writes ufc_events.json from scratch each run, so odds_src/market_for (and the "
-      "market odds themselves) are lost; odds.py then replaces the sportsbook line with record odds "
-      "on every run that doesn't call The Odds API, including the results runs on fight night")
+# B1 was: main() wrote ufc_events.json from scratch each run, so odds_src /
+# market_for (and the market odds themselves) were lost; odds.py then replaced
+# the sportsbook line with record odds on every run that doesn't call The Odds
+# API, including the results runs on fight night.
 
 MARKET_FEED = [{"home_team": "Charles Oliveira", "away_team": "Diego Lopes", "commence_time": "2026-12-13T02:00:00Z",
                 "bookmakers": [{"markets": [{"key": "h2h", "outcomes": [
@@ -869,7 +880,6 @@ def rescrape_then_set_odds(tmp_path, monkeypatch):
     return by_names(data["events"][0])[("Charles Oliveira", "Diego Lopes")]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=B1)
 def test_rescrape_of_an_upcoming_card_keeps_the_market_line(tmp_path, monkeypatch, feed, ufc_now):
     scheduled = load_espn("20261212")
     scheduled["events"][0] = as_scheduled(scheduled["events"][0])
@@ -883,7 +893,6 @@ def test_rescrape_of_an_upcoming_card_keeps_the_market_line(tmp_path, monkeypatc
         [1.5, 2.6], "market", ["Charles Oliveira", "Diego Lopes"])
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=B1)
 def test_results_run_keeps_the_market_line_the_picks_were_made_at(tmp_path, monkeypatch, feed, ufc_now):
     scheduled = load_espn("20261212")
     scheduled["events"][0] = as_scheduled(scheduled["events"][0])
@@ -898,6 +907,31 @@ def test_results_run_keeps_the_market_line_the_picks_were_made_at(tmp_path, monk
         [1.5, 2.6], "market", ["Charles Oliveira", "Diego Lopes"])
 
 
+def test_a_line_the_odds_feed_stops_pricing_runs_out(tmp_path, monkeypatch, feed, ufc_now):
+    """The scrapers now carry a sportsbook line from run to run, so a fight
+    the odds feed stopped pricing kept its last line for good. It now goes
+    back to record odds once nobody has confirmed the line for two and a
+    half days — the daily run, day by day, with a feed that prices the fight
+    on day 1 only."""
+    feed({"20261212": scheduled_ufc335()})
+
+    def daily(day, games):
+        now = datetime(2026, 12, day, 10, 0, tzinfo=timezone.utc)
+        ufc_now(now.isoformat())
+        data = run_main(tmp_path, monkeypatch)
+        odds.add_odds(data, now=now)
+        market_odds.apply(data, games, now=now)
+        (tmp_path / "ufc_events.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        f = by_names(data["events"][0])[("Charles Oliveira", "Diego Lopes")]
+        return f["odds"], f.get("odds_src"), f.get("market_at")
+
+    assert daily(1, MARKET_FEED) == ([1.5, 2.6], "market", "2026-12-01T10:00:00Z")
+    assert daily(2, []) == ([1.5, 2.6], "market", "2026-12-01T10:00:00Z")      # one missed day is forgiven
+    assert daily(3, []) == ([1.5, 2.6], "market", "2026-12-01T10:00:00Z")
+    assert daily(4, []) == ([1.86, 1.91], None, None)                         # back to what the records give
+    assert daily(5, MARKET_FEED) == ([1.5, 2.6], "market", "2026-12-05T10:00:00Z")   # priced again: the line is back
+
+
 def test_first_scrape_has_no_odds_fields_at_all(tmp_path, monkeypatch, feed, ufc_now):
     """Odds are added afterwards by scraper/odds.py and scraper/market_odds.py."""
     feed({"20261212": load_espn("20261212"), "20261205": load_espn("20261205")})
@@ -905,4 +939,498 @@ def test_first_scrape_has_no_odds_fields_at_all(tmp_path, monkeypatch, feed, ufc
     out = run_main(tmp_path, monkeypatch)
     for ev in out["events"]:
         for f in ev["fights"]:
-            assert not {"odds", "p_a", "odds_src", "market_for"} & set(f)
+            assert not {"odds", "p_a", "odds_src", "market_for", "market_at"} & set(f)
+
+
+# ── stable fight identity: a re-scrape never moves a bout to another key ────
+# (scraper/fight_identity.py; the real history is replayed in test_identity_history.py)
+
+PEREIRA_BOUT = "401928327"           # Alex Pereira (ESPN order 1) v Sergei Pavlovich (order 2) on UFC 335
+
+
+def swap_corners(scoreboard, comp_id):
+    """The same scoreboard with ESPN's "order" of one bout's two fighters swapped."""
+    comp = next(c for c in scoreboard["events"][0]["competitions"] if c["id"] == comp_id)
+    for c in comp["competitors"]:
+        c["order"] = 3 - c["order"]
+    return scoreboard
+
+
+def scheduled_ufc335():
+    board = load_espn("20261212")
+    board["events"][0] = as_scheduled(board["events"][0])
+    return board
+
+
+def keys(ev):
+    return {(f["fighter_a"]["name"], f["fighter_b"]["name"]): f["key"] for f in ev["fights"]}
+
+
+def test_first_scrape_gives_every_bout_the_key_the_formula_always_gave(tmp_path, monkeypatch, feed, ufc_now):
+    feed({"20261212": load_espn("20261212"), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-14T10:00:00+00:00")
+    out = run_main(tmp_path, monkeypatch)
+    for ev in out["events"]:
+        assert keys(ev) == {names: sync_db.fight_key("UFC", ev["name"], *names) for names in keys(ev)}
+    all_keys = [f["key"] for ev in out["events"] for f in ev["fights"]]
+    assert len(set(all_keys)) == len(all_keys) == 27          # no key twice: the database refuses that
+    assert [ev["source_id"] for ev in out["events"]] == ["600061401", "600062700"]
+    assert keys(out["events"][0])[("Charles Oliveira", "Diego Lopes")] == "f20dw5b"       # as the site worked it out
+
+
+def test_rescrape_changes_nothing_when_the_feed_has_not_changed(tmp_path, monkeypatch, feed, ufc_now):
+    feed({"20261212": load_espn("20261212"), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-14T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)
+    assert run_main(tmp_path, monkeypatch)["events"] == first["events"]
+
+
+def test_rescrape_keeps_key_and_sides_when_espn_swaps_the_corners(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """UFC 335 as it really happened: listed "Sergei Pavlovich v Alex Pereira"
+    for 17 days, then "Alex Pereira v Sergei Pavlovich". The picks made in
+    those 17 days were stranded on the old key (fqvivvk in the remap file)."""
+    feed({"20261212": swap_corners(scheduled_ufc335(), PEREIRA_BOUT)})
+    ufc_now("2026-12-01T10:00:00+00:00")
+    before = by_names(run_main(tmp_path, monkeypatch)["events"][0])
+    assert before[("Sergei Pavlovich", "Alex Pereira")]["key"] == "fqvivvk"
+
+    feed({"20261212": load_espn("20261212")})          # corners swapped back, and the results are in
+    ufc_now("2026-12-13T07:30:00+00:00")
+    after = by_names(run_main(tmp_path, monkeypatch)["events"][0])
+    assert ("Alex Pereira", "Sergei Pavlovich") not in after
+    f = after[("Sergei Pavlovich", "Alex Pereira")]
+    assert f["key"] == "fqvivvk"
+    assert (f["fighter_a"]["source_id"], f["fighter_b"]["source_id"]) == ("4217395", "4705658")
+    # ESPN's records and winner flag, read independently: each must land on the same MAN
+    comp = competition("20261212", PEREIRA_BOUT)
+    records = {c["id"]: next(r["summary"] for r in c["records"] if r.get("type") == "total" or r.get("abbreviation") == "TOT")
+               for c in comp["competitors"]}
+    assert records == {"4217395": "21-4-0", "4705658": "14-4-0"}
+    assert (f["fighter_a"]["record"], f["fighter_b"]["record"]) == ("21-4-0", "14-4-0")
+    winner_id = next(c["id"] for c in comp["competitors"] if c.get("winner"))
+    assert f["fighter_" + f["result"]["winner"]]["source_id"] == winner_id
+    # every other bout is untouched by the swap
+    assert {n: x["key"] for n, x in after.items()} == {n: x["key"] for n, x in before.items()}
+    assert "[corners swapped on the page] UFC 335" in capsys.readouterr().out
+
+
+def test_a_market_line_stays_on_its_fighters_when_espn_swaps_the_corners(tmp_path, monkeypatch, feed, ufc_now):
+    feed({"20261212": scheduled_ufc335()})
+    ufc_now("2026-12-11T10:00:00+00:00")
+    data = run_main(tmp_path, monkeypatch)
+    odds.add_odds(data)
+    line = [{"home_team": "Alex Pereira", "away_team": "Sergei Pavlovich", "commence_time": "2026-12-13T02:00:00Z",
+             "bookmakers": [{"markets": [{"key": "h2h", "outcomes": [
+                 {"name": "Alex Pereira", "price": 1.4}, {"name": "Sergei Pavlovich", "price": 3.0}]}]}]}]
+    assert market_odds.apply(data, line)[0] == 1
+    (tmp_path / "ufc_events.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    feed({"20261212": swap_corners(scheduled_ufc335(), PEREIRA_BOUT)})
+    ufc_now("2026-12-12T05:30:00+00:00")
+    data = run_main(tmp_path, monkeypatch)
+    odds.add_odds(data)
+    f = by_names(data["events"][0])[("Alex Pereira", "Sergei Pavlovich")]       # still Pereira first
+    assert (f["odds"], f["odds_src"], f["market_for"]) == ([1.4, 3.0], "market", ["Alex Pereira", "Sergei Pavlovich"])
+
+
+def rename(scoreboard, athlete_id, name):
+    for comp in scoreboard["events"][0]["competitions"]:
+        for c in comp["competitors"]:
+            if c["id"] == athlete_id:
+                c["athlete"] = {**c["athlete"], "displayName": name, "fullName": name}
+    return scoreboard
+
+
+def test_a_name_espn_rewrites_keeps_its_key_and_its_market_line(tmp_path, monkeypatch, feed, ufc_now):
+    """ESPN's athlete number says who it is; the name is only for show."""
+    feed({"20261212": scheduled_ufc335()})
+    ufc_now("2026-12-11T10:00:00+00:00")
+    daily_run_with_market_lines(tmp_path, monkeypatch)
+    feed({"20261212": rename(scheduled_ufc335(), "4881999", "Diego Lópes")})
+    ufc_now("2026-12-12T05:30:00+00:00")
+    data = run_main(tmp_path, monkeypatch)
+    odds.add_odds(data)
+    f = by_names(data["events"][0])[("Charles Oliveira", "Diego Lópes")]
+    assert f["key"] == "f20dw5b"                                   # the key of "Charles Oliveira v Diego Lopes"
+    assert f["fighter_b"]["was"] == ["Diego Lopes"]
+    assert (f["odds"], f["odds_src"], f["market_for"]) == ([1.5, 2.6], "market", ["Charles Oliveira", "Diego Lópes"])
+
+
+def test_a_replaced_opponent_is_a_new_bout_with_a_new_key_and_no_market_line(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    feed({"20261212": scheduled_ufc335()})
+    ufc_now("2026-12-11T10:00:00+00:00")
+    daily_run_with_market_lines(tmp_path, monkeypatch)
+    replaced = scheduled_ufc335()
+    comp = next(c for c in replaced["events"][0]["competitions"] if c["id"] == "401913649")   # same bout number
+    lopes = next(c for c in comp["competitors"] if c["id"] == "4881999")
+    lopes["id"] = "9999999"
+    lopes["athlete"] = {**lopes["athlete"], "displayName": "Diego Lopez", "fullName": "Diego Lopez"}   # one letter off
+    feed({"20261212": replaced})
+    ufc_now("2026-12-12T05:30:00+00:00")
+    data = run_main(tmp_path, monkeypatch)
+    odds.add_odds(data)
+    fights = by_names(data["events"][0])
+    assert ("Charles Oliveira", "Diego Lopes") not in fights          # left off the card, as before
+    f = fights[("Charles Oliveira", "Diego Lopez")]
+    assert f["key"] == sync_db.fight_key("UFC", "UFC 335", "Charles Oliveira", "Diego Lopez") != "f20dw5b"
+    assert "odds_src" not in f and "market_for" not in f and "was" not in f["fighter_b"]
+    said = capsys.readouterr().out
+    assert '[opponent changed] UFC 335: "Charles Oliveira v Diego Lopes" is gone and "Charles Oliveira v Diego Lopez" is new' in said
+    assert "[no longer in the feed] Charles Oliveira v Diego Lopes (key f20dw5b)" in said
+
+
+def without_ids(path):
+    """Rewrite a saved file the way files looked before keys and ids were saved."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for ev in data["events"]:
+        ev.pop("source_id", None)
+        for f in ev["fights"]:
+            f.pop("key", None)
+            f.pop("source_id", None)
+            f["fighter_a"].pop("source_id", None)
+            f["fighter_b"].pop("source_id", None)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return data
+
+
+def test_first_run_on_a_file_from_before_keys_keeps_every_key_and_side(tmp_path, monkeypatch, feed, ufc_now):
+    """The run right after this change goes live: the saved file has names
+    only. Keys come from the SAVED names, bouts are found by name."""
+    feed({"20261212": swap_corners(scheduled_ufc335(), PEREIRA_BOUT)})
+    ufc_now("2026-12-11T10:00:00+00:00")
+    run_main(tmp_path, monkeypatch)
+    old = without_ids(tmp_path / "ufc_events.json")
+    assert "key" not in old["events"][0]["fights"][0]
+
+    feed({"20261212": load_espn("20261212")})          # corners the other way round, results in
+    ufc_now("2026-12-13T07:30:00+00:00")
+    after = run_main(tmp_path, monkeypatch)["events"][0]
+    assert after["source_id"] == "600061401"
+    assert set(keys(after)) == {(f["fighter_a"]["name"], f["fighter_b"]["name"]) for f in old["events"][0]["fights"]}
+    assert keys(after) == {names: sync_db.fight_key("UFC", "UFC 335", *names) for names in keys(after)}
+    assert keys(after)[("Sergei Pavlovich", "Alex Pereira")] == "fqvivvk"
+    assert all(f["source_id"] and f["fighter_a"]["source_id"] and f["fighter_b"]["source_id"] for f in after["fights"])
+
+
+def test_a_result_we_had_is_not_lost_when_the_feed_stops_showing_it(tmp_path, monkeypatch, feed, ufc_now):
+    feed({"20261212": load_espn("20261212")})
+    ufc_now("2026-12-13T12:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"][0]
+    assert sum(1 for f in first["fights"] if f["result"]) == 13
+    feed({"20261212": scheduled_ufc335()})             # ESPN shows the card as not started again
+    again = run_main(tmp_path, monkeypatch)["events"][0]
+    assert [f["result"] for f in again["fights"]] == [f["result"] for f in first["fights"]]
+
+
+def test_a_card_is_found_again_by_espns_event_number_not_by_its_name(tmp_path, monkeypatch, feed, ufc_now):
+    """ESPN renames a card when its headline changes ("Adesanya vs Magomedov"
+    became "Adesanya vs Kopylov"), and writes its address two ways."""
+    feed({"20261205": load_espn("20261205")})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"][0]
+    renamed = load_espn("20261205")
+    renamed["events"][0]["name"] = "UFC Fight Night: Somebody vs. Somebody Else"
+    renamed["events"][0]["links"][0]["href"] = "https://www.espn.com/mma/fightcenter/_/id/600062700"
+    feed({"20261205": renamed})
+    again = run_main(tmp_path, monkeypatch)["events"][0]
+    assert again["subtitle"] == "Somebody vs. Somebody Else"
+    assert [f["key"] for f in again["fights"]] == [f["key"] for f in first["fights"]]
+
+
+def test_a_card_espn_gives_a_new_event_number_keeps_every_key(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """A card is recognised by ESPN's event number. Should ESPN ever list it
+    under another one, it is still the same card — same day, same bouts —
+    and must not come back with a second key on every bout."""
+    feed({"20261212": swap_corners(scheduled_ufc335(), PEREIRA_BOUT)})
+    ufc_now("2026-12-01T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"][0]
+    assert by_names(first)[("Sergei Pavlovich", "Alex Pereira")]["key"] == "fqvivvk"
+    capsys.readouterr()
+
+    renumbered = scheduled_ufc335()                      # also lists Pereira first again
+    renumbered["events"][0]["id"] = "600099999"
+    renumbered["events"][0]["links"][0]["href"] = "https://www.espn.com/mma/fightcenter/_/id/600099999/league/ufc"
+    feed({"20261212": renumbered})
+    monkeypatch.setattr(su, "get_calendar", lambda: [
+        {"label": "UFC 335: Oliveira vs. Lopes", "id": "600099999", "start": datetime(2026, 12, 13, 1, 0, tzinfo=timezone.utc)}])
+    ufc_now("2026-12-02T10:00:00+00:00")
+    out = run_main(tmp_path, monkeypatch)["events"]
+    assert [(e["name"], e["source_id"]) for e in out] == [("UFC 335", "600099999")]
+    assert keys(out[0]) == keys(first)                   # same keys, and each bout the same way round
+    said = capsys.readouterr().out
+    assert "fight key already in use" not in said
+    assert said.count("::warning title=UFC card found under a new address::UFC 335") == 1
+
+
+def test_the_same_two_fighters_on_a_later_card_of_the_same_name_get_a_key_of_their_own(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """Every Fight Night is called "UFC Fight Night", so the formula gives a
+    rematch on a later one the first fight's key — and the first fight's
+    result would settle the picks on the second."""
+    feed({"20261205": load_espn("20261205")})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"][0]
+    rematch = load_espn("20261205")
+    ev = as_scheduled(rematch["events"][0])
+    ev["id"], ev["date"] = "600079999", "2026-12-19T15:00Z"
+    ev["links"][0]["href"] = "https://www.espn.com/mma/fightcenter/_/id/600079999/league/ufc"
+    ev["competitions"] = ev["competitions"][-2:]
+    for c in ev["competitions"]:
+        c["date"] = c["startDate"] = "2026-12-19T15:00Z"
+    rematch["events"][0] = ev
+    when = datetime(2026, 12, 19, 15, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(su, "get_calendar", lambda: [
+        {"label": "UFC Fight Night: Adesanya vs Kopylov", "id": "600062700", "start": datetime(2026, 12, 5, 15, 0, tzinfo=timezone.utc)},
+        {"label": "UFC Fight Night: Adesanya vs Kopylov 2", "id": "600079999", "start": when}])
+    feed({"20261205": load_espn("20261205"), "20261219": rematch})
+    ufc_now("2026-12-15T10:00:00+00:00")
+    out = run_main(tmp_path, monkeypatch)["events"]
+    assert [(e["source_id"], e["status"], e["fight_count"]) for e in out] == [("600079999", "upcoming", 2), ("600062700", "completed", 14)]
+    old_keys = {f["key"] for f in out[1]["fights"]}
+    assert old_keys == {f["key"] for f in first["fights"]}                     # the finished card keeps its keys
+    for f in out[0]["fights"]:
+        names = (f["fighter_a"]["name"], f["fighter_b"]["name"])
+        assert f["result"] is None
+        assert f["key"] not in old_keys
+        assert f["key"] == sync_db.fight_key("UFC", "UFC Fight Night", *names, again=2)
+    assert capsys.readouterr().out.count("::warning title=UFC fight key already in use::") == 2
+
+
+def tba_bout(board, comp_id, new_id):
+    """One more bout on the card with both fighters still to be announced."""
+    comp = copy.deepcopy(next(c for c in board["events"][0]["competitions"] if c["id"] == comp_id))
+    comp["id"] = new_id
+    for c, name in zip(sorted(comp["competitors"], key=lambda c: c["order"]), ("TBA", "Opponent TBA")):
+        c.pop("id", None)
+        c["athlete"] = {"displayName": name}
+        c["records"] = []
+    board["events"][0]["competitions"].insert(0, comp)
+    return board
+
+
+def test_two_unannounced_bouts_on_one_card_are_never_taken_for_each_other(tmp_path, monkeypatch, feed, ufc_now):
+    board = tba_bout(tba_bout(scheduled_ufc335(), "401936140", "401999001"), "401936140", "401999002")
+    feed({"20261212": board})
+    ufc_now("2026-12-01T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"][0]
+    tba = {f["source_id"]: f["key"] for f in first["fights"] if f["fighter_a"]["name"] == "TBA"}
+    assert set(tba) == {"401999001", "401999002"} and len(set(tba.values())) == 2
+    plain = sync_db.fight_key("UFC", "UFC 335", "TBA", "Opponent TBA")
+    assert set(tba.values()) == {plain, sync_db.fight_key("UFC", "UFC 335", "TBA", "Opponent TBA", again=2)}
+
+    board["events"][0]["competitions"][:2] = board["events"][0]["competitions"][1::-1]     # ESPN lists them the other way
+    feed({"20261212": board})
+    again = run_main(tmp_path, monkeypatch)["events"][0]
+    assert {f["source_id"]: f["key"] for f in again["fights"] if f["fighter_a"]["name"] == "TBA"} == tba
+
+    # one of them is filled: that is a new bout; the other one keeps its key
+    filled = tba_bout(scheduled_ufc335(), "401936140", "401999002")
+    extra = copy.deepcopy(next(c for c in filled["events"][0]["competitions"] if c["id"] == "401936140"))
+    extra["id"] = "401999001"
+    for c, (cid, name) in zip(sorted(extra["competitors"], key=lambda c: c["order"]), (("71", "New Fighter"), ("72", "Other Newcomer"))):
+        c["id"], c["athlete"] = cid, {"displayName": name}
+    filled["events"][0]["competitions"].insert(0, extra)
+    feed({"20261212": filled})
+    last = by_names(run_main(tmp_path, monkeypatch)["events"][0])
+    assert last[("TBA", "Opponent TBA")]["key"] == tba["401999002"]
+    assert last[("New Fighter", "Other Newcomer")]["key"] == sync_db.fight_key("UFC", "UFC 335", "New Fighter", "Other Newcomer")
+
+
+def test_a_bout_waiting_for_an_opponent_keeps_its_key_when_espn_renumbers_it(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """"Jacqueline Cavalcanti v TBA" can hold picks. When ESPN gives the bout
+    a new number it used to come back under a second key, with a warning that
+    its usual key "belongs to another fight" — its own earlier self."""
+    def waiting(bout_number=None):
+        board = scheduled_ufc335()
+        comp = board["events"][0]["competitions"][3]
+        opponent = comp["competitors"][1]
+        opponent["id"], opponent["athlete"] = "", {"displayName": "TBA"}
+        if bout_number:
+            comp["id"] = bout_number
+        return board, comp["competitors"][0]["athlete"]["displayName"]
+
+    board, who = waiting()
+    feed({"20261212": board})
+    ufc_now("2026-12-01T10:00:00+00:00")
+    first = [f for f in run_main(tmp_path, monkeypatch)["events"][0]["fights"] if "TBA" in (f["fighter_a"]["name"], f["fighter_b"]["name"])]
+    assert len(first) == 1 and who in (first[0]["fighter_a"]["name"], first[0]["fighter_b"]["name"])
+    capsys.readouterr()
+
+    feed({"20261212": waiting("401999999")[0]})
+    ufc_now("2026-12-02T10:00:00+00:00")
+    again = [f for f in run_main(tmp_path, monkeypatch)["events"][0]["fights"] if "TBA" in (f["fighter_a"]["name"], f["fighter_b"]["name"])]
+    assert len(again) == 1 and again[0]["key"] == first[0]["key"]
+    assert (again[0]["fighter_a"]["name"], again[0]["fighter_b"]["name"]) == (first[0]["fighter_a"]["name"], first[0]["fighter_b"]["name"])
+    assert again[0]["source_id"] == "401999999"                   # the number follows the feed
+    assert "fight key already in use" not in capsys.readouterr().out
+
+
+def test_a_saved_file_that_cannot_be_read_is_treated_as_a_first_run(tmp_path, monkeypatch, feed, ufc_now):
+    (tmp_path / "ufc_events.json").write_text("{ not json", encoding="utf-8")
+    feed({"20261212": load_espn("20261212"), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-14T10:00:00+00:00")
+    out = run_main(tmp_path, monkeypatch)
+    assert out["event_count"] == 2 and all(f["key"] for ev in out["events"] for f in ev["fights"])
+
+
+def test_a_key_already_used_in_the_one_file_is_not_given_to_a_ufc_bout(tmp_path, monkeypatch, feed, ufc_now):
+    """Both scrapers look at both files before giving a new key."""
+    taken = sync_db.fight_key("UFC", "UFC 335", "Charles Oliveira", "Diego Lopes")
+    (tmp_path / "events.json").write_text(json.dumps({"events": [{"name": "ONE Fight Night 50", "fights": [
+        {"fighter_a": {"name": "A"}, "fighter_b": {"name": "B"}, "key": taken}]}]}), encoding="utf-8")
+    feed({"20261212": load_espn("20261212")})
+    ufc_now("2026-12-14T10:00:00+00:00")
+    f = by_names(run_main(tmp_path, monkeypatch)["events"][0])[("Charles Oliveira", "Diego Lopes")]
+    assert f["key"] == sync_db.fight_key("UFC", "UFC 335", "Charles Oliveira", "Diego Lopes", again=2) != taken
+
+
+# ── a card we have stays in the file until it is over ───────────────────────
+# A fight's key is saved with the fight, in the data file. A card that left
+# the file for one run came back as a new card: any bout whose names or
+# corners had changed since it was first seen came back under another key.
+# It really happened: UFC 335 was the fourth upcoming card until a Fight
+# Night was announced ahead of it on 2026-11-08, and was out of the file for
+# one run.
+
+def cal_entry(label, event_id, *when):
+    return {"label": label, "id": event_id, "start": datetime(*when, tzinfo=timezone.utc)}
+
+
+UFC_335 = cal_entry("UFC 335: Oliveira vs. Lopes", "600061401", 2026, 12, 13, 1)
+FIGHT_NIGHT = cal_entry("UFC Fight Night: Adesanya vs Kopylov", "600062700", 2026, 12, 5, 15)
+THREE_BEFORE_IT = [cal_entry(f"UFC Fight Night: card {n}", f"70000{n}", 2026, 12, 7 + n, 23) for n in (1, 2, 3)]
+JUST_ANNOUNCED = cal_entry("UFC Fight Night: just announced", "700009", 2026, 12, 7, 0)
+
+
+def ufc335_changed():
+    """UFC 335 as ESPN might list it some days later: Pereira's bout with the
+    corners the other way round, and Lopes with an accent."""
+    return rename(swap_corners(scheduled_ufc335(), PEREIRA_BOUT), "4881999", "Diego Lópes")
+
+
+def keys_by_who(ev):
+    """{the two ESPN athlete numbers: (key, who is "A")} — however the names are spelled."""
+    return {frozenset((f["fighter_a"]["source_id"], f["fighter_b"]["source_id"])): (f["key"], f["fighter_a"]["source_id"])
+            for f in ev["fights"]}
+
+
+def test_a_saved_card_is_still_read_when_newer_cards_push_it_out_of_the_first_four(tmp_path, monkeypatch, feed, ufc_now):
+    monkeypatch.setattr(su, "get_calendar", lambda: THREE_BEFORE_IT + [UFC_335])
+    feed({"20261212": scheduled_ufc335()})
+    ufc_now("2026-12-01T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"]
+    assert [e["source_id"] for e in first] == ["600061401"]
+
+    # a fifth card is announced ahead of it — and ESPN changes two bouts meanwhile
+    monkeypatch.setattr(su, "get_calendar", lambda: [JUST_ANNOUNCED] + THREE_BEFORE_IT + [UFC_335])
+    asked = feed({"20261212": ufc335_changed()})
+    ufc_now("2026-12-02T10:00:00+00:00")
+    second = run_main(tmp_path, monkeypatch)["events"]
+    assert "20261212" in asked
+    assert [e["source_id"] for e in second] == ["600061401"]             # still in the file...
+    assert keys_by_who(second[0]) == keys_by_who(first[0])              # ...every bout under its key, the same way round
+    assert ("Charles Oliveira", "Diego Lópes") in by_names(second[0])   # ...and read afresh, not just kept
+
+
+def test_a_card_we_do_not_have_yet_is_only_taken_from_the_first_four(tmp_path, monkeypatch, feed, ufc_now):
+    """The window for NEW cards is unchanged: a fifth card nobody has saved is not fetched."""
+    monkeypatch.setattr(su, "get_calendar", lambda: [JUST_ANNOUNCED] + THREE_BEFORE_IT + [UFC_335])
+    asked = feed({"20261212": scheduled_ufc335()})
+    ufc_now("2026-12-02T10:00:00+00:00")
+    with pytest.raises(SystemExit):
+        run_main(tmp_path, monkeypatch)
+    assert "20261212" not in asked and "20261213" not in asked
+
+
+def test_a_card_espn_gives_no_answer_for_stays_as_saved_and_keeps_its_keys(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """One run in which the scoreboard for one day doesn't answer used to take
+    that card out of the file; it came back the next run as a new card."""
+    monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT, UFC_335])
+    feed({"20261212": scheduled_ufc335(), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"]
+    assert [e["source_id"] for e in first] == ["600061401", "600062700"]
+    capsys.readouterr()
+
+    feed({"20261205": load_espn("20261205")})                    # nothing for the 12th this once
+    ufc_now("2026-12-08T10:00:00+00:00")
+    second = run_main(tmp_path, monkeypatch)["events"]
+    assert second == first                                        # UFC 335 exactly as it was saved, in its place
+    said = capsys.readouterr().out
+    assert said.count("::warning title=UFC card not updated::UFC 335 (2026-12-12)") == 1
+
+    feed({"20261212": ufc335_changed(), "20261205": load_espn("20261205")})     # back, and changed in the meantime
+    ufc_now("2026-12-09T10:00:00+00:00")
+    third = run_main(tmp_path, monkeypatch)["events"]
+    assert keys_by_who(third[0]) == keys_by_who(first[0])
+    assert by_names(third[0])[("Alex Pereira", "Sergei Pavlovich")]["key"] == "fklpqh2"
+    assert by_names(third[0])[("Charles Oliveira", "Diego Lópes")]["key"] == "f20dw5b"
+    assert "::warning" not in capsys.readouterr().out
+
+
+def test_a_saved_card_stays_when_espn_lists_it_without_any_bouts(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT, UFC_335])
+    feed({"20261212": scheduled_ufc335(), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"]
+    emptied = scheduled_ufc335()
+    emptied["events"][0]["competitions"] = []
+    feed({"20261212": emptied, "20261205": load_espn("20261205")})
+    assert run_main(tmp_path, monkeypatch)["events"] == first
+    assert "::warning title=UFC card not updated::UFC 335" in capsys.readouterr().out
+
+
+def test_a_finished_card_keeps_its_results_through_a_run_without_an_answer(tmp_path, monkeypatch, feed, ufc_now):
+    """The same on fight night: the results that are in stay in."""
+    monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT, UFC_335])
+    feed({"20261212": load_espn("20261212"), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-14T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"]
+    assert sum(1 for f in first[0]["fights"] if f["result"]) == 13
+    feed({"20261205": load_espn("20261205")})
+    assert run_main(tmp_path, monkeypatch)["events"] == first
+
+
+def test_a_run_in_which_espn_gives_no_card_at_all_still_ends_red_and_leaves_the_file(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """Kept cards don't count as scraped: with nothing read, the run fails
+    (so the owner is told) and the file is not rewritten."""
+    monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT, UFC_335])
+    feed({"20261212": scheduled_ufc335(), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    run_main(tmp_path, monkeypatch)
+    before = (tmp_path / "ufc_events.json").read_text(encoding="utf-8")
+    feed({})
+    with pytest.raises(SystemExit) as stop:
+        run_main(tmp_path, monkeypatch)
+    assert stop.value.code == 1
+    assert (tmp_path / "ufc_events.json").read_text(encoding="utf-8") == before
+
+
+def test_a_card_espn_no_longer_lists_at_all_is_taken_off_and_the_run_says_so(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """Unchanged: a card that is gone from ESPN's calendar (called off) goes
+    from the site. New: a yellow note, once, because the picks on it wait for
+    the refund and the card would come back as a new one."""
+    monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT, UFC_335])
+    feed({"20261212": scheduled_ufc335(), "20261205": load_espn("20261205")})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    run_main(tmp_path, monkeypatch)
+    capsys.readouterr()
+    monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT])
+    out = run_main(tmp_path, monkeypatch)["events"]
+    assert [e["source_id"] for e in out] == ["600062700"]
+    assert capsys.readouterr().out.count("::warning title=UFC card no longer listed::UFC 335 (2026-12-12)") == 1
+    run_main(tmp_path, monkeypatch)
+    assert "::warning" not in capsys.readouterr().out             # said once, not on every run after
+
+
+def test_a_card_read_from_a_calendar_entry_without_a_number_is_not_reported_gone(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """ESPN's calendar can list a card without its event number; the card is
+    then found on the scoreboard by its name. It is in the file — the run
+    must not say it was taken off."""
+    without_number = cal_entry("UFC 335: Oliveira vs. Lopes", "", 2026, 12, 13, 1)
+    monkeypatch.setattr(su, "get_calendar", lambda: [without_number])
+    feed({"20261212": scheduled_ufc335()})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"]
+    again = run_main(tmp_path, monkeypatch)["events"]
+    assert again == first and [e["source_id"] for e in again] == ["600061401"]
+    assert "::warning" not in capsys.readouterr().out

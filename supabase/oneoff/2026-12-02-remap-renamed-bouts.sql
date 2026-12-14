@@ -19,6 +19,9 @@
 --   later respelled a name or listed the same two fighters the other way
 --   round. That made a new key; the result was stored under the new key, and
 --   picks made under the old key have been pending ever since.
+--   (This can't happen to new bouts any more: each fight now keeps the key
+--   it was first given, saved with it in the data files — see
+--   scraper/fight_identity.py. So this list is complete and stays as it is.)
 --
 -- What this does (all in one transaction: everything happens, or nothing)
 --   * Pending picks on an old key move to the surviving key. Where the two

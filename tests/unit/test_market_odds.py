@@ -5,9 +5,12 @@ Only the pure parts — main()/fetch() call The Odds API and are not run here.
 tests/market_odds_test.py (a plain script the daily workflow runs) covers the
 same module end to end and is left as it is.
 """
+from datetime import datetime, timezone
+
 import pytest
 
 import market_odds as mo
+import odds
 
 
 @pytest.mark.parametrize("name,want", [
@@ -131,3 +134,43 @@ def test_apply_never_offers_a_line_better_than_fair():
     mo.apply(data, [game(books=[book("Charles Oliveira", 2.1, "Diego Lopes", 2.1)])])
     oa, ob = data["events"][0]["fights"][0]["odds"]
     assert 1.0 <= 1 / oa + 1 / ob <= 1.05
+
+
+def test_apply_writes_down_when_each_line_was_set():
+    """odds.py reads "market_at" to take a line off again once the feed has
+    stopped confirming it (see test_odds.py)."""
+    data = card()
+    mo.apply(data, [game()], now=datetime(2026, 12, 1, 10, 0, 5, tzinfo=timezone.utc))
+    priced, other = data["events"][0]["fights"]
+    assert priced["market_at"] == "2026-12-01T10:00:05Z" and "market_at" not in other
+    # a later run that prices the fight again confirms the line: the time moves on
+    mo.apply(data, [game()], now=datetime(2026, 12, 2, 10, 30, tzinfo=timezone.utc))
+    assert priced["market_at"] == "2026-12-02T10:30:00Z"
+    # ...and one that doesn't price it leaves the line and its time as they are
+    mo.apply(data, [], now=datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc))
+    assert (priced["odds"], priced["market_at"]) == ([1.5, 2.6], "2026-12-02T10:30:00Z")
+
+
+def test_apply_dates_a_line_by_the_clock_when_no_time_is_given():
+    data = card()
+    before = datetime.now(timezone.utc).replace(microsecond=0)
+    mo.apply(data, [game()])
+    set_at = datetime.fromisoformat(data["events"][0]["fights"][0]["market_at"].replace("Z", "+00:00"))
+    assert before <= set_at <= datetime.now(timezone.utc)
+
+
+def test_main_says_what_happens_to_the_lines_when_none_could_be_fetched(monkeypatch, capsys):
+    """It used to say "keeping record-based odds", which stopped being true
+    when the scrapers began to carry a line from run to run."""
+    monkeypatch.delenv("ODDS_API_KEY", raising=False)
+    assert mo.main(["/nonexistent.json"]) == 0
+    monkeypatch.setenv("ODDS_API_KEY", "not-a-real-key")
+
+    def down():
+        raise OSError("no answer")
+    monkeypatch.setattr(mo, "fetch", down)
+    assert mo.main(["/nonexistent.json"]) == 0
+    said = capsys.readouterr().out
+    assert "keeping record-based odds" not in said
+    assert said.count(f"stays for {odds.MARKET_LINE_HOURS} hours after it was last confirmed") == 2
+    assert "::warning title=Market odds::Odds API call failed (OSError)" in said

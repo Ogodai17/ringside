@@ -196,16 +196,88 @@ normal payouts keep working on the old setup.
 - A bout that is dropped from a card, or never gets a result: its picks are
   refunded — once the card has started and the bout has been missing from it
   for 3 days, and in any case 10 days after the start.
-- A bout the feed lists again with the two fighters swapped: its picks are
-  settled on the real result, automatically.
-- A bout whose fighter is **respelled** by onefc.com after picks were made:
-  the database can't tell that from a dropped bout, so those picks are
-  refunded when the card starts rather than settled. To settle them on the
-  result instead, a remap like step 2 has to run before the card starts
-  (`python tests/history_replay.py` lists such bouts; it needs the
-  repository's full history, `git fetch --unshallow`).
+- A bout that is in the database twice with the two fighters swapped (from
+  before fights kept their key, see below): the picks on the older listing
+  are settled on the real result, automatically.
 - A bout that has left its card takes no new picks ("This bout is no longer
   on the card").
+
+**Fights keep their key (nothing to do by hand)**
+
+Every pick is stored against its fight's *key*, a short code like `fqc937o`.
+The key used to be worked out again on every run from the event's name and
+the two fighters' names, so a corrected spelling or two swapped corners gave
+the fight a new key and left its picks behind. That is what step 2 above
+repairs, once.
+
+Now each fight gets its key the first time it is seen, and the key is saved
+with the fight in `data/events.json` / `data/ufc_events.json` (`"key"`). It
+is never changed afterwards. This needs no database change and no step by
+hand: the first run after the update writes onto every fight already in the
+data files the key the database already has for it.
+
+- A fighter's name is **respelled**, the **event is renamed**, or the feed
+  lists the **two fighters the other way round**: nothing happens to the
+  picks. The site shows the new spelling, the fight keeps its key and which
+  fighter is "A", and the picks are settled on the real result.
+- An **opponent is replaced**: that is a different fight. It gets a new key,
+  and the picks on the old pairing are refunded like those on any dropped
+  bout (see above).
+- Rare: onefc.com corrects a fighter's name *and* profile link, and it isn't
+  certain which saved bout is meant — or it corrects both fighters of a bout
+  in the same run. The scraper doesn't guess: the bout is
+  treated as new, and its old picks are refunded, not lost. To settle them on
+  the result instead, a remap like step 2 has to run before the card starts
+  (`python tests/history_replay.py` lists bouts that lost their key; it needs
+  the repository's full history, `git fetch --unshallow`).
+- When a bout was matched only because a name is *nearly* the same (one
+  fighter unchanged, the other one's name and profile link corrected), the
+  run shows a yellow note "bout matched on a respelled name" in GitHub
+  Actions. Have a look that it really is the same fighter.
+- A yellow note "card found under a new address" means onefc.com (or ESPN)
+  now has a card at a different address than the one it was saved from. The
+  card was recognised by its day and its bouts instead, and every bout keeps
+  its key. Nothing to do, as long as it really is the same card.
+- A yellow note "fight key already in use" means a new bout would have got
+  the key of another fight and was given a different one. **One or two of
+  them** are as it should be (the same two fighters meeting again on a card
+  with the same name, such as two "UFC Fight Night"s): nothing to do, it is
+  only said so it can be found later.
+  **Many of them for one card in the same run** are something else: the card
+  was most likely saved before at another address and could not be
+  recognised (its day changed too, or most of its bouts did). Its bouts now
+  have second keys and the picks made so far are on the first ones. They are
+  refunded when the card starts (the safety net above), not lost — but to
+  settle them on the results instead, a remap like step 2 has to run before
+  the card starts. Pass the run's log on to whoever looks after the code.
+
+**A card stays in the data file until it is over**
+
+A key lives in the data file, with its fight. A card that dropped out of
+the file for a run used to come back as a new card, and any bout whose
+names or corners had changed in the meantime came back under a new key.
+(It happened once: UFC 335 was out of the file for one run in November,
+when a newly announced card pushed it out of the first four.) Now:
+
+- A card that hasn't started is read on every run for as long as onefc.com
+  or ESPN lists it, also when newer cards are listed ahead of it. New cards
+  are still only taken from the first four.
+- When a card's page or feed can't be read in a run, the card stays exactly
+  as it was saved, and the run shows a yellow note "card not updated". One
+  such note now and then is harmless. The same card every day means the
+  reader needs a look.
+- A card that hasn't started and that the source no longer lists at all
+  (called off, or moved) is taken off the site, as before, and the run shows
+  a yellow note "card no longer listed", once. Picks on it are refunded 10
+  days after its date. If it is listed again later it comes back as a new
+  card — usually with the same keys, but not if a name or the corners
+  changed while it was away.
+
+One thing the keys still can't do: a single bout that drops off its card
+for a run (the page or feed leaves it out) and then comes back is seen as
+new. If its names or corners had changed since it was first seen, it comes
+back under a new key and the picks made before are refunded by the safety
+net above.
 
 ---
 
