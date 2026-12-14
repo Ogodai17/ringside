@@ -2,9 +2,14 @@
 scraper/sync_db.py: fight keys and the rows sent to the database.
 
 main() (which talks to Supabase) is deliberately not exercised. rows_from_data()
-reads <ROOT>/data/*.json, so tests point ROOT at a temp folder.
+reads <ROOT>/data/*.json, so tests point ROOT at a temp folder. push_fights()
+does the upsert through a `send` function, so tests hand it a recorder.
 """
+import io
 import json
+import re
+import urllib.error
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -80,10 +85,13 @@ def fight(a="Tang Kai", b="Enkh-Orgil Baatarkhuu", odds=(1.59, 2.31), **extra):
     return f
 
 
+SEEN = "2026-12-14T10:07:00Z"     # the sync run's one timestamp in these tests
+
+
 @pytest.fixture
 def rows(tmp_path, monkeypatch):
     """rows(one=[events], ufc=[events]) -> rows_from_data() over those files."""
-    def run(one=None, ufc=None, ufc_file_promotion="UFC"):
+    def run(one=None, ufc=None, ufc_file_promotion="UFC", seen_at=SEEN):
         data = tmp_path / "data"
         data.mkdir(exist_ok=True)
         if one is not None:
@@ -94,7 +102,7 @@ def rows(tmp_path, monkeypatch):
                 doc["promotion"] = ufc_file_promotion
             (data / "ufc_events.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
         monkeypatch.setattr(sync_db, "ROOT", tmp_path)
-        return sync_db.rows_from_data()
+        return sync_db.rows_from_data(seen_at)
     return run
 
 
@@ -114,6 +122,7 @@ def test_open_one_fight_row(rows):
         "event_date": "2026-12-11", "starts_at": "2026-12-11T00:00:00Z",   # ONE has no start time: locks at 00:00 UTC
         "fighter_a": "Tang Kai", "fighter_b": "Enkh-Orgil Baatarkhuu",
         "discipline": "mma", "rounds": 5, "odds_a": 1.59, "odds_b": 2.31,
+        "last_seen_at": SEEN,
     }]
 
 
@@ -258,3 +267,123 @@ def test_rows_for_a_real_card(ufc_335_rows):
 def test_no_row_of_a_finished_card_is_left_open(ufc_335_rows):
     open_rows = [(r["fighter_a"], r["fighter_b"]) for r in ufc_335_rows if "result_winner" not in r]
     assert open_rows == []
+
+
+# ── last_seen_at: how settle_all() knows a bout is still on its card ────────
+
+FINISHED = {"winner": "a", "method": "KO/TKO", "round": 2}
+CANCELLED = {"winner": "void", "method": "Cancelled", "round": None}
+
+
+def test_every_row_carries_the_same_last_seen_at(rows):
+    """Open, finished, cancelled, ONE and UFC alike: a row without the stamp
+    would look 'gone' to settle_all() and get its picks refunded."""
+    out = rows(one=[{**ONE_EVENT, "fights": [fight(), fight("A One", "B One", result=FINISHED),
+                                             fight("C One", "D One", result=CANCELLED)]},
+                    {"name": "ONE Undated", "date": "", "fights": [fight("E One", "F One")]}],
+               ufc=[{**UFC_EVENT, "fights": [fight("Charles Oliveira", "Diego Lopes"),
+                                             fight("A Ufc", "B Ufc", result={"winner": "draw", "method": "Draw", "round": 3})]}])
+    assert len(out) == 6
+    assert [r["last_seen_at"] for r in out] == [SEEN] * 6
+
+
+def test_last_seen_at_defaults_to_now_in_utc_once_per_run(rows):
+    before = datetime.now(timezone.utc).replace(microsecond=0)
+    out = rows(one=[{**ONE_EVENT, "fights": [fight(), fight("A One", "B One", result=FINISHED)]}], seen_at=None)
+    stamps = {r["last_seen_at"] for r in out}
+    assert len(stamps) == 1                                     # one timestamp for the whole run
+    stamp = stamps.pop()
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", stamp)
+    when = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    assert before <= when <= before + timedelta(seconds=30)
+
+
+def test_rows_for_a_real_card_are_all_stamped(ufc_335_rows):
+    assert {r.get("last_seen_at") for r in ufc_335_rows} == {SEEN}
+
+
+# ── push_fights ─────────────────────────────────────────────────────────────
+
+class Recorder:
+    """Stands in for sync_db.call: remembers what would have been sent."""
+
+    def __init__(self, refuse=None):
+        self.sent, self.refuse = [], refuse
+
+    def __call__(self, url, key, path, body, prefer=None):
+        self.sent.append({"url": url, "key": key, "path": path, "body": body, "prefer": prefer})
+        if self.refuse:
+            self.refuse(body)
+
+
+def http_error(code: int, text: str) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://db.example/rest/v1/fights", code, "error", {}, io.BytesIO(text.encode()))
+
+
+@pytest.fixture
+def mixed_rows(rows):
+    return rows(one=[{**ONE_EVENT, "fights": [fight(), fight("A One", "B One", result=FINISHED),
+                                             fight("C One", "D One"), fight("E One", "F One", result=CANCELLED)]}])
+
+
+def test_push_fights_sends_open_rows_first_and_both_batches_stamped(mixed_rows):
+    send = Recorder()
+    assert sync_db.push_fights("https://db.example", "secret", mixed_rows, send=send) == 2
+    assert [(c["path"], c["prefer"]) for c in send.sent] == [
+        ("/rest/v1/fights?on_conflict=fight_key", "resolution=merge-duplicates,return=minimal")] * 2
+    open_batch, result_batch = (c["body"] for c in send.sent)
+    # Rows without a result go first and carry no result_* keys at all, so
+    # they can never blank out a result already stored.
+    assert [r["fighter_a"] for r in open_batch] == ["Tang Kai", "C One"]
+    assert not [k for r in open_batch for k in r if k.startswith("result_")]
+    assert [r["result_winner"] for r in result_batch] == ["a", "void"]
+    assert [r["last_seen_at"] for r in open_batch + result_batch] == [SEEN] * 4
+    # the API refuses a batch whose rows don't all have the same keys
+    for batch in (open_batch, result_batch):
+        assert len({frozenset(r) for r in batch}) == 1
+
+
+def test_push_fights_skips_an_empty_batch(rows):
+    send = Recorder()
+    only_open = rows(one=[{**ONE_EVENT, "fights": [fight()]}])
+    assert sync_db.push_fights("https://db.example", "secret", only_open, send=send) == 0
+    assert len(send.sent) == 1
+    assert sync_db.push_fights("https://db.example", "secret", [], send=send) == 0
+    assert len(send.sent) == 1
+
+
+# What the API answers when a row names a column the table doesn't have.
+NO_COLUMN = json.dumps({"code": "PGRST204", "details": None, "hint": None,
+                        "message": "Could not find the 'last_seen_at' column of 'fights' in the schema cache"})
+
+
+def test_push_fights_still_syncs_a_database_without_the_column(mixed_rows, capsys):
+    """The site code can go live before the owner pastes the new setup.sql.
+    Results and settlement must keep working; only the stamp is dropped."""
+    def refuse(body):
+        if any("last_seen_at" in r for r in body):
+            raise http_error(400, NO_COLUMN)
+    send = Recorder(refuse)
+    assert sync_db.push_fights("https://db.example", "secret", mixed_rows, send=send) == 2
+    assert len(send.sent) == 3                                  # the refused batch, then both batches again
+    resent_open, resent_results = send.sent[1]["body"], send.sent[2]["body"]
+    strip = lambda r: {k: v for k, v in r.items() if k != "last_seen_at"}
+    assert resent_open == [strip(r) for r in mixed_rows if "result_winner" not in r]
+    assert resent_results == [strip(r) for r in mixed_rows if "result_winner" in r]
+    assert all("last_seen_at" in r for r in mixed_rows)         # the caller's rows are not altered
+    assert "::warning title=Database setup is out of date::" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("error", [
+    http_error(400, '{"code":"PGRST102","message":"All object keys must match"}'),
+    http_error(401, '{"message":"Invalid API key"}'),
+    http_error(500, "last_seen_at"),
+])
+def test_push_fights_does_not_hide_any_other_error(mixed_rows, error):
+    def refuse(body):
+        raise error
+    send = Recorder(refuse)
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        sync_db.push_fights("https://db.example", "secret", mixed_rows, send=send)
+    assert caught.value is error
+    assert len(send.sent) == 1                                  # no second attempt

@@ -46,8 +46,12 @@ create table if not exists public.fights (
   result_method text,                  -- 'KO/TKO' | 'Submission' | 'Decision' | null (unknown)
   result_round  smallint,
   result_finish boolean,               -- true = stopped early, false = went the distance
-  updated_at    timestamptz not null default now()
+  updated_at    timestamptz not null default now(),
+  last_seen_at  timestamptz            -- last time the sync job found this bout in the scraped cards
 );
+-- Re-runs: older setups don't have last_seen_at yet. It stays empty on bouts
+-- the sync job never lists again, and settle_all() treats empty as "unknown".
+alter table public.fights add column if not exists last_seen_at timestamptz;
 
 create table if not exists public.picks (
   id         bigint generated always as identity primary key,
@@ -293,13 +297,57 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- ───────────────────────── settlement (sync job only) ─────────────────────────
+-- Safety net: is this fight past the point where a result can still settle
+-- what's pending on it? settle_all() refunds picks left on such a fight, so a
+-- bout that was dropped, renamed, moved or never given a result can't hold a
+-- stake forever.
+--
+-- Never true before the stored start time. Until then a bout that looks gone
+-- may only be missing from one bad scrape, betting on it is still open, and a
+-- refund can't be taken back — so a dropped bout's stake comes back when its
+-- card starts, not earlier.
+--   Rule 1  10 days after the start: nothing more is coming, whatever the
+--           scraped cards say. The only rule for rows from before
+--           last_seen_at existed (empty).
+--   Rule 2  The start has passed, the sync job hasn't found the bout for
+--           3 days, and it found another bout of the same card (same
+--           promotion, event name and date) within the last day. That last
+--           part tells "this bout left the card" from "the scraper is down"
+--           or "the whole event went missing": then nothing on the card is
+--           fresh, and only rule 1 applies.
+-- A fight with no date at all counts its 10 days from when it was last found;
+-- p_made (when the pick or take was made) is the clock only if it never was.
+create or replace function public.fight_expired(f public.fights, p_made timestamptz)
+returns boolean
+language plpgsql stable set search_path = public as $$
+declare starts timestamptz := coalesce(f.starts_at, f.event_date::timestamp at time zone 'UTC');
+begin
+  if coalesce(starts, f.last_seen_at, p_made) < now() - interval '10 days' then return true; end if;
+  if starts is null or starts > now() then return false; end if;
+  if f.last_seen_at is null or f.last_seen_at >= now() - interval '3 days' then return false; end if;
+  return exists (
+    select 1 from fights g
+    where g.promotion = f.promotion and g.event_name = f.event_name
+      and g.event_date is not distinct from f.event_date
+      and g.last_seen_at > now() - interval '1 day');
+end $$;
+
 -- Same rules as the site: winner picks settle on any result (draw = refund);
 -- method/round/distance settle once the finish type is known; a finish of
 -- unknown type refunds method picks.
+-- Then the expiry sweep: whatever is still pending on a fight that
+-- fight_expired() has given up on is refunded (status 'void', stake back).
+-- That covers bouts with no result at all, and method/round/distance picks
+-- on a bout whose winner is known but whose finish never was.
+-- Returns how many picks were settled, refunds from the sweep included.
 create or replace function public.settle_all()
 returns integer
 language plpgsql security definer set search_path = public as $$
-declare k record; outcome text; n integer := 0;
+declare k record; outcome text; pay bigint; n integer := 0;
+  -- payout and balance are 32-bit columns. Sums are worked out in 64 bits and
+  -- stop at this ceiling, so one huge win can never raise "integer out of
+  -- range" and undo the whole run for everyone.
+  top constant bigint := 2147483647;
 begin
   for k in
     select p.id, p.user_id, p.market, p.selection, p.stake, p.odds,
@@ -331,18 +379,34 @@ begin
     end if;
 
     if outcome is not null then
-      update picks set status = outcome, settled_at = now(),
-        payout = case outcome when 'won' then floor(k.stake * k.odds)::int when 'void' then k.stake else 0 end
-      where id = k.id;
+      pay := case outcome when 'won' then least(floor(k.stake * k.odds), top)::bigint
+                          when 'void' then k.stake else 0 end;
+      update picks set status = outcome, settled_at = now(), payout = pay where id = k.id;
       if outcome in ('won', 'void') then
-        update accounts set balance = balance +
-          case outcome when 'won' then floor(k.stake * k.odds)::int else k.stake end
-        where user_id = k.user_id;
+        update accounts set balance = least(balance::bigint + pay, top) where user_id = k.user_id;
       end if;
       n := n + 1;
     end if;
   end loop;
   perform grade_takes();
+
+  -- Expiry sweep. Everything a result could settle was settled above, so a
+  -- pick that is still pending here has nothing to settle it.
+  for k in
+    select p.id, p.user_id, p.stake
+    from picks p join fights f using (fight_key)
+    where p.status = 'pending' and fight_expired(f, p.created_at)
+    for update of p
+  loop
+    update picks set status = 'void', settled_at = now(), payout = k.stake where id = k.id;
+    update accounts set balance = least(balance::bigint + k.stake, top) where user_id = k.user_id;
+    n := n + 1;
+  end loop;
+  -- Takes on a bout that never got a result have nothing to be graded on.
+  update takes t set status = 'void'
+  from fights f
+  where f.fight_key = t.fight_key and t.status = 'open'
+    and f.result_winner is null and fight_expired(f, t.created_at);
   return n;
 end $$;
 
@@ -562,7 +626,7 @@ grant execute on function public.my_account(), public.set_username(text),
 revoke all on function public.create_league(text), public.join_league(text), public.leave_league(uuid),
   public.my_leagues(), public.league_table(uuid, text), public.post_take(text, text, text),
   public.delete_take(bigint), public.vote_take(bigint, boolean), public.report_take(bigint),
-  public.fight_takes(text[]), public.grade_takes()
+  public.fight_takes(text[]), public.grade_takes(), public.fight_expired(public.fights, timestamptz)
   from public, anon, authenticated;
 grant execute on function public.fight_takes(text[]) to anon, authenticated;
 grant execute on function public.create_league(text), public.join_league(text), public.leave_league(uuid),
@@ -572,3 +636,8 @@ grant execute on function public.create_league(text), public.join_league(text), 
 -- settle_all() and writes to fights: service role only (the GitHub sync job).
 grant execute on function public.settle_all() to service_role;
 grant all on public.fights to service_role;
+
+-- A new column is invisible to the API until it re-reads the table layout.
+-- Supabase normally does that by itself after a change; this makes sure, so
+-- the sync job's next run can write last_seen_at.
+notify pgrst, 'reload schema';

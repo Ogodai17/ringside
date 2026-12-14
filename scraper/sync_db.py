@@ -18,7 +18,9 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,7 +65,12 @@ def discipline(d: str) -> str:
     return "mma"
 
 
-def rows_from_data():
+def rows_from_data(seen_at=None):
+    """One row per fight in the data files. Every row carries last_seen_at =
+    seen_at (one timestamp for the whole run, now if not given): settle_all()
+    reads it to tell a bout that dropped off its card from one still listed,
+    and refunds picks stranded on the former (fight_expired() in setup.sql)."""
+    seen_at = seen_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = []
     for name, default_promo in (("events.json", "ONE"), ("ufc_events.json", "UFC")):
         p = ROOT / "data" / name
@@ -87,6 +94,7 @@ def rows_from_data():
                     "discipline": discipline(f.get("discipline", "mma")),
                     "rounds": 5 if re.search(r"5 rds|world champ|title", f.get("label") or "", re.I) else 3,
                     "odds_a": round(odds[0], 2), "odds_b": round(odds[1], 2),
+                    "last_seen_at": seen_at,
                 }
                 r = f.get("result")
                 if r and r.get("winner") == "void":
@@ -121,6 +129,33 @@ def call(url, key, path, body, prefer=None):
         return json.loads(raw)
 
 
+def push_fights(url, key, rows, send=call):
+    """Upsert the rows; returns how many carried a result."""
+    with_result = [r for r in rows if "result_winner" in r]
+    without = [r for r in rows if "result_winner" not in r]
+    upsert = "resolution=merge-duplicates,return=minimal"
+
+    def push(batches):
+        # Two batches: rows without a result never overwrite a stored result with null.
+        for batch in batches:
+            if batch:
+                send(url, key, "/rest/v1/fights?on_conflict=fight_key", batch, prefer=upsert)
+
+    try:
+        push((without, with_result))
+    except urllib.error.HTTPError as e:
+        # A database still on an older supabase/setup.sql has no last_seen_at
+        # column and refuses the whole upsert. Results and settlement matter
+        # more than the stamp, so send the rows again without it.
+        if e.code != 400 or "last_seen_at" not in e.read().decode("utf-8", "replace"):
+            raise
+        print("::warning title=Database setup is out of date::The fights table has no last_seen_at column — "
+              "paste the current supabase/setup.sql into the Supabase SQL editor. Synced without it this time.")
+        strip = lambda batch: [{k: v for k, v in r.items() if k != "last_seen_at"} for r in batch]
+        push((strip(without), strip(with_result)))
+    return len(with_result)
+
+
 def main():
     cfg = site_config.load()
     url = (cfg.get("database_url") or "").rstrip("/")
@@ -129,15 +164,11 @@ def main():
         print("Database sync not configured (needs database_url in site_config.json + SUPABASE_SECRET_KEY secret) — skipping")
         return
     rows = rows_from_data()
-    with_result = [r for r in rows if "result_winner" in r]
-    without = [r for r in rows if "result_winner" not in r]
-    upsert = "resolution=merge-duplicates,return=minimal"
-    # Two batches: rows without a result never overwrite a stored result with null.
-    for batch in (without, with_result):
-        if batch:
-            call(url, key, "/rest/v1/fights?on_conflict=fight_key", batch, prefer=upsert)
+    with_result = push_fights(url, key, rows)
+    # settle_all() also refunds picks stranded on bouts that never got a
+    # result; those are part of the number it returns.
     settled = call(url, key, "/rest/v1/rpc/settle_all", {})
-    print(f"✓ Synced {len(rows)} fights ({len(with_result)} with results); settled {settled} picks")
+    print(f"✓ Synced {len(rows)} fights ({with_result} with results); settled {settled} picks")
     print(f"::notice title=Database sync::{len(rows)} fights synced, {settled} picks settled")
 
 
