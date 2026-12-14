@@ -1,0 +1,301 @@
+"""
+.github/workflows/scrape.yml: the order of the daily job and what happens
+when a step fails.
+
+GitHub Actions can't be run here, so these tests read the workflow file and
+walk through it the way GitHub would: for each kind of run (the 10:00 daily
+run, a fight-night run, a manual run, a push to main) and for each step that
+can fail, which steps run, which are skipped, and whether the run ends red.
+"""
+import fnmatch
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "scrape.yml"
+
+DAILY = "0 10 * * *"
+FIGHT_NIGHTS = ["30 18 * * 5", "0 6 * * 6", "30 5,7 * * 0"]
+
+# Short names for the steps, in the order they must run.
+ORDER = [
+    ("checkout", "actions/checkout@v4"),
+    ("python", "actions/setup-python@v5"),
+    ("install", "Install dependencies"),
+    ("one", "Scrape ONE Championship"),
+    ("ufc", "Scrape UFC"),
+    ("odds", "Set odds from fighter records"),
+    ("market", "Market lines for UFC"),
+    ("pages", "Build pages from site_config.json"),
+    ("previews", "Generate fight previews + sitemap (all promotions, one pass)"),
+    ("save", "Save data and pages"),
+    ("sync", "Sync fights to database + settle picks"),
+    ("feedtest", "Test Discord feed"),
+    ("feed", "Post to Discord"),
+    ("savefeed", "Save the Discord feed's memory"),
+    ("awake", "Keep scorecard database awake"),
+    ("sitetest", "Test site"),
+    ("flag", "Flag scraper failures"),
+]
+SHORT = {long: short for short, long in ORDER}
+
+
+@pytest.fixture(scope="module")
+def workflow():
+    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def steps(workflow):
+    out = []
+    for s in workflow["jobs"]["scrape"]["steps"]:
+        s = dict(s)
+        s["short"] = SHORT[s.get("name") or s["uses"]]
+        out.append(s)
+    return out
+
+
+def triggers(workflow):
+    # YAML reads the bare word `on` as "true"; GitHub reads it as the key "on".
+    return workflow.get("on") or workflow[True]
+
+
+def condition(expr, github, outcomes):
+    """Work out an `if:` the way GitHub does, for the few things this file uses."""
+    def name(m):
+        path = m.group(0)
+        if path == "github.event_name":
+            return repr(github["event_name"])
+        if path == "github.event.schedule":
+            return repr(github.get("schedule") or "")
+        m2 = re.fullmatch(r"steps\.(\w+)\.outcome", path)
+        assert m2, f"the test does not know what {path} is"
+        return repr(outcomes.get(m2.group(1), ""))        # a step that hasn't run has no outcome
+    parts = re.split(r"('[^']*')", expr)                   # leave the quoted words alone
+    py = "".join(p if p.startswith("'") else re.sub(r"[a-z_]+(?:\.\w+)+", name, p).replace("&&", " and ").replace("||", " or ")
+                 for p in parts)
+    assert re.fullmatch(r"[\w\s'=!()*,.:/+-]*", py), py
+    return bool(eval(py, {"__builtins__": {}}))            # noqa: S307 — only our own workflow file
+
+
+def walk(steps, event, schedule=None, failing=()):
+    """Which steps run, and does the run end red? `failing` names the steps
+    whose command exits with an error."""
+    github = {"event_name": event, "schedule": schedule}
+    outcomes, ran, stopped = {}, [], False
+    for s in steps:
+        expr = s.get("if")
+        runs = not stopped and (expr is None or condition(expr, github, outcomes))
+        if not runs:
+            outcome = "skipped"
+        else:
+            ran.append(s["short"])
+            outcome = "failure" if s["short"] in failing or s["short"] == "flag" else "success"
+            if outcome == "failure" and not s.get("continue-on-error"):
+                stopped = True                              # the job stops here and the run is red
+        if s.get("id"):
+            outcomes[s["id"]] = outcome
+    return ran, stopped
+
+
+EVERYTHING = [short for short, _ in ORDER if short != "flag"]
+
+
+# ---------- the file itself ----------
+
+def test_steps_are_the_ones_expected_in_this_order(steps):
+    assert [s["short"] for s in steps] == [short for short, _ in ORDER]
+    for s in steps:
+        if s.get("id"):
+            assert s["id"] == s["short"], "the test's short names are the workflow's step ids"
+
+
+def test_what_starts_a_run_is_unchanged_except_for_tests(workflow):
+    on = triggers(workflow)
+    assert [c["cron"] for c in on["schedule"]] == [DAILY] + FIGHT_NIGHTS
+    assert "workflow_dispatch" in on
+    assert on["push"] == {"branches": ["main"],
+                          "paths": ["site_config.json", "templates/**", "scraper/**", "supabase/**"]}
+    assert workflow["concurrency"] == {"group": "scrape", "cancel-in-progress": False}
+    assert workflow["permissions"] == {"contents": "write", "pages": "write"}
+
+
+def test_the_checkout_takes_the_newest_commit_of_the_branch(steps):
+    """A run that waited in the queue must not start from the commit that was
+    newest when it was queued: the run before it has pushed data since."""
+    assert steps[0]["with"] == {"ref": "${{ github.ref }}"}
+
+
+def test_conditions_that_were_there_before_mean_the_same(steps):
+    by = {s["short"]: s for s in steps}
+    assert by["one"]["if"] == by["ufc"]["if"] == by["feedtest"]["if"] == "github.event_name != 'push'"
+    assert by["market"]["if"] == "github.event_name == 'workflow_dispatch' || github.event.schedule == '0 10 * * *'"
+    for short in ("odds", "pages", "previews", "save", "sync", "awake", "sitetest"):
+        assert "if" not in by[short]
+
+
+# ---------- saving ----------
+
+def saved_paths(step):
+    words = step["run"].split()
+    assert words[:2] == ["python", "scraper/git_save.py"]
+    skip, paths, i = [], [], 2
+    while i < len(words):
+        if words[i] == "-m":
+            i = next(j for j in range(i + 1, len(words)) if words[j].endswith('"')) + 1
+        elif words[i] == "--except":
+            skip.append(words[i + 1])
+            i += 2
+        else:
+            paths.append(words[i])
+            i += 1
+    return paths, skip
+
+
+def test_both_saves_go_through_the_retrying_script_and_nothing_pushes_by_hand(steps):
+    for s in steps:
+        run = s.get("run", "")
+        assert not re.search(r"\bgit (push|commit|add|rebase|pull)\b", run), s["short"]
+        assert "--force" not in run and "push -f" not in run
+    by = {s["short"]: s for s in steps}
+    assert "scraper/git_save.py" in by["save"]["run"] and "scraper/git_save.py" in by["savefeed"]["run"]
+    assert 'Update fight card data $(date -u +%Y-%m-%d)' in by["save"]["run"]      # the commit message is unchanged
+
+
+def test_the_two_saves_never_save_each_others_files(steps):
+    """If the data save carried the Discord memory along, a failed data save
+    would lose the memory too, and the next run would post everything again."""
+    by = {s["short"]: s for s in steps}
+    data_paths, data_skip = saved_paths(by["save"])
+    feed_paths, feed_skip = saved_paths(by["savefeed"])
+    assert feed_paths == ["data/discord_feed_state.json"] and feed_skip == []
+    assert data_skip == ["data/discord_feed_state.json"]
+    assert data_paths == ["data", "previews", "sitemap.xml", "index.html", "about.html", "contact.html",
+                          "privacy.html", "404.html", "manifest.webmanifest", "CNAME"]
+    # Everything the page builder writes is on the list.
+    built = sorted(p.name for p in (ROOT / "templates").glob("*.html"))
+    assert set(built) <= set(data_paths)
+
+
+def test_the_jobs_own_pushes_cannot_start_it_again(workflow, steps):
+    """Two locks: GitHub doesn't start workflows for pushes made with the
+    job's own token, and — checked here — nothing the job saves is on the
+    list of paths that start a run."""
+    patterns = triggers(workflow)["push"]["paths"]
+    by = {s["short"]: s for s in steps}
+    saved = saved_paths(by["save"])[0] + saved_paths(by["savefeed"])[0]
+    examples = []
+    for p in saved:
+        examples += [p, p + "/events.json", p + "/fights/a-vs-b.html"] if "." not in p or p == "CNAME" else [p]
+    for path in examples:
+        for pattern in patterns:
+            assert not fnmatch.fnmatch(path, pattern.replace("**", "*")), f"saving {path} would start the job again"
+    assert not any(p.startswith("tests") for p in patterns), "a tests-only change must not sync the database"
+
+
+def test_every_step_that_may_fail_quietly_is_reported_at_the_end(steps):
+    """continue-on-error lets the job go on after a failure; the last step
+    must then turn the run red. Only two steps are allowed to fail without
+    that: the market lines and the keep-awake ping, which save nothing."""
+    flag = steps[-1]
+    assert flag["short"] == "flag" and "exit 1" in flag["run"] and not flag.get("continue-on-error")
+    quiet = {"market", "awake"}
+    for s in steps[:-1]:
+        if s.get("continue-on-error"):
+            if s["short"] in quiet:
+                assert "id" not in s
+                continue
+            assert f"steps.{s['id']}.outcome == 'failure'" in flag["if"], s["short"]
+            assert f"steps.{s['id']}.outcome" in flag["run"], s["short"]
+    assert {s["short"] for s in steps if s.get("continue-on-error")} == \
+        {"one", "ufc", "market", "save", "sync", "feedtest", "feed", "savefeed", "awake", "sitetest"}
+
+
+# ---------- walking through each kind of run ----------
+
+def test_the_daily_run(steps):
+    ran, red = walk(steps, "schedule", DAILY)
+    assert ran == EVERYTHING and not red
+
+
+@pytest.mark.parametrize("cron", FIGHT_NIGHTS)
+def test_a_fight_night_run_is_the_daily_run_without_the_market_lines(steps, cron):
+    ran, red = walk(steps, "schedule", cron)
+    assert ran == [s for s in EVERYTHING if s != "market"] and not red
+
+
+def test_a_manual_run(steps):
+    ran, red = walk(steps, "workflow_dispatch")
+    assert ran == EVERYTHING and not red
+
+
+def test_a_push_to_main_rebuilds_and_syncs_but_never_scrapes_or_posts(steps):
+    ran, red = walk(steps, "push")
+    assert ran == ["checkout", "python", "install", "odds", "pages", "previews", "save", "sync", "awake", "sitetest"]
+    assert not red
+
+
+def test_discord_comes_after_the_save_and_the_settlement(steps):
+    order = [s["short"] for s in steps]
+    assert order.index("save") < order.index("sync") < order.index("feedtest") < order.index("feed") < order.index("savefeed")
+    assert order.index("previews") < order.index("save"), "the save must include the pages and previews"
+
+
+def test_a_failed_save_does_not_stop_the_database_sync(steps):
+    """Before: the push failed, the job died, picks were not settled."""
+    ran, red = walk(steps, "schedule", DAILY, failing={"save"})
+    assert "sync" in ran and red
+    assert "feed" not in ran and "savefeed" not in ran, "no results post while the site doesn't show the results"
+    assert ran[-1] == "flag" and "sitetest" in ran
+
+
+def test_no_discord_post_when_picks_were_not_settled(steps):
+    ran, red = walk(steps, "schedule", DAILY, failing={"sync"})
+    assert "feed" not in ran and "savefeed" not in ran and red
+
+
+def test_no_discord_post_when_the_feeds_own_test_fails(steps):
+    ran, red = walk(steps, "schedule", DAILY, failing={"feedtest"})
+    assert "feed" not in ran and "savefeed" not in ran and red
+
+
+def test_the_discord_memory_is_saved_even_when_the_post_step_reports_a_problem(steps):
+    """Exit code 1 from the feed (one webhook down for the third time, say)
+    still leaves posts made to the other webhooks to remember."""
+    ran, red = walk(steps, "schedule", DAILY, failing={"feed"})
+    assert "savefeed" in ran and red
+
+
+@pytest.mark.parametrize("step", ["one", "ufc", "savefeed", "sitetest"])
+def test_these_failures_stop_nothing_but_turn_the_run_red(steps, step):
+    ran, red = walk(steps, "schedule", DAILY, failing={step})
+    assert ran == EVERYTHING + ["flag"] and red
+
+
+@pytest.mark.parametrize("step", ["market", "awake"])
+def test_these_failures_are_allowed_to_stay_green(steps, step):
+    ran, red = walk(steps, "schedule", DAILY, failing={step})
+    assert ran == EVERYTHING and not red
+
+
+@pytest.mark.parametrize("step", ["odds", "pages", "previews"])
+def test_a_broken_build_stops_before_anything_is_saved_or_settled(steps, step):
+    """These have no continue-on-error: half-built pages are never pushed."""
+    ran, red = walk(steps, "schedule", DAILY, failing={step})
+    assert red and ran[-1] == step
+    assert not {"save", "sync", "feed"} & set(ran)
+
+
+def test_no_combination_of_failures_ends_green(steps):
+    """Any failing step other than the two allowed ones makes the run red,
+    whatever else fails with it."""
+    loud = [s["short"] for s in steps if s["short"] not in ("market", "awake", "flag", "checkout", "python", "install")]
+    for first in loud:
+        for second in loud:
+            for event, cron in (("schedule", DAILY), ("schedule", FIGHT_NIGHTS[0]), ("workflow_dispatch", None), ("push", None)):
+                ran, red = walk(steps, event, cron, failing={first, second})
+                if first in ran or second in ran:
+                    assert red, (event, first, second)
