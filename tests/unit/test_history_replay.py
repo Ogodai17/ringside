@@ -1,4 +1,10 @@
 """tests/history_replay.py: its core replay() on made-up data-file snapshots."""
+import json
+import shutil
+import subprocess
+
+import pytest
+
 import history_replay as hr
 
 
@@ -108,3 +114,85 @@ def test_table_lists_every_row_and_says_so_when_there_are_none():
 def test_cli_exits_0_even_when_the_history_cannot_be_read(tmp_path, capsys):
     assert hr.main(["--repo", str(tmp_path)]) == 0
     assert "Could not read the data history" in capsys.readouterr().out
+
+
+# ── old commits whose data file doesn't look like today's ───────────────────
+
+def test_snapshot_that_is_not_an_object_is_skipped():
+    """...as if that commit hadn't touched the file: it must not stop the
+    report, and it must not make every listed fight look vanished."""
+    history = [("t1", "ONE", []), snap("t2", "ONE", fight("Anane", "Rhenimi")),
+               ("t3", "ONE", "not a data file"), ("t4", "ONE", None), ("t5", "ONE", 7)]
+    assert hr.replay(history) == []
+    assert states(hr.replay(history, as_of="2026-12-05")) == {("Anane", "Rhenimi"): "open"}
+
+
+def test_odd_values_inside_a_snapshot_are_read_as_missing():
+    good = fight("Anane", "Rhenimi")
+    history = [
+        ("t1", "ONE", {"events": None}),
+        ("t2", "ONE", {"events": {"name": "not a list"}}),
+        ("t3", "ONE", {"events": [None, "x", 3, {"name": "ONE Friday Fights 181", "fights": None},
+                                  {"name": "ONE Friday Fights 181", "fights": {"a": 1}}]}),
+        ("t4", "ONE", {"events": [{"name": "ONE Friday Fights 181", "date": 20261204, "fights": [
+            None, "x", {"fighter_a": "Anane", "fighter_b": {"name": "Rhenimi"}},
+            {"fighter_a": {"name": 5}, "fighter_b": {"name": "Rhenimi"}},
+            {"fighter_a": {"name": "C", "profile": 9}, "fighter_b": {"name": "D"}, "result": "a", "odds": "2"},
+            {"fighter_a": {"name": "E"}, "fighter_b": {"name": "F"}, "result": ["a"], "odds": 5},
+            good]}]}),
+        ("t5", "ONE", {"events": [{"name": "ONE Friday Fights 181", "date": "2026-12-04", "fights": [good]}]}),
+    ]
+    rows = hr.replay(history, as_of="2026-12-05")
+    assert states(rows) == {("C", "D"): "vanished", ("E", "F"): "vanished", ("Anane", "Rhenimi"): "open"}
+    assert {(r["fighter_a"], r["synced"]) for r in rows} == {("C", False), ("E", False), ("Anane", True)}
+    assert "20261204" in hr.table(rows)
+
+
+def test_snapshots_with_the_same_timestamp_are_still_told_apart():
+    """Commits made in the same second (or all re-stamped by a rebase) share
+    a commit time; and "2026-12-04T09:00:00+07:00" is EARLIER than
+    "2026-12-04T03:00:00+00:00" though it sorts after it as text."""
+    rows = hr.replay([
+        snap("2026-12-04T10:00:00+00:00", "ONE", fight("Nongbeer", "Duisekhan"), fight("Anane", "Rhenimi")),
+        snap("2026-12-04T10:00:00+00:00", "ONE", fight("Anane", "Rhenimi", result=WIN)),
+    ])
+    assert states(rows) == {("Nongbeer", "Duisekhan"): "vanished"}
+    rows = hr.replay([
+        snap("2026-12-04T09:00:00+07:00", "ONE", fight("Panpayak", "Lamnamoonlek")),
+        snap("2026-12-04T03:00:00+00:00", "ONE", fight("Lamnamoonlek", "Panpayak", result=WIN)),
+    ])
+    assert rows[0]["became"] == "Lamnamoonlek v Panpayak (settled)"
+
+
+def git(repo, *args):
+    done = subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                           "-c", "commit.gpgsign=false", *args], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+def test_cli_reads_a_real_history_with_odd_commits(tmp_path, capsys):
+    """Four commits of data/events.json: a bare list, an event with
+    "fights": null, a real card, then the card with one bout gone."""
+    card = [fight("Nongbeer", "Duisekhan"), fight("Anane", "Rhenimi", result=WIN)]
+    versions = [[], {"events": [{"name": "ONE Friday Fights 181", "date": "2026-12-04", "fights": None}]},
+                snap("", "", *card)[2], snap("", "", card[1])[2]]
+    git(tmp_path, "init", "-q")
+    (tmp_path / "data").mkdir()
+    for n, content in enumerate(versions):
+        (tmp_path / "data" / "events.json").write_text(json.dumps(content), encoding="utf-8")
+        git(tmp_path, "add", "data/events.json")
+        git(tmp_path, "commit", "-q", "-m", f"data {n}")
+    assert [type(data) for _, _, data in hr.snapshots_from_git(tmp_path)] == [list, dict, dict, dict]
+    assert hr.main(["--repo", str(tmp_path), "--as-of", "2026-12-14"]) == 0
+    out = capsys.readouterr().out
+    assert "Could not read" not in out
+    assert "Nongbeer v Duisekhan" in out and "1 fights without a result as of 2026-12-14: 1 vanished, 0 open" in out
+
+
+def test_cli_exits_0_whatever_goes_wrong(monkeypatch, capsys):
+    def broken(*args, **kwargs):
+        raise ZeroDivisionError("made up")
+    monkeypatch.setattr(hr, "replay", broken)
+    assert hr.main(["--repo", "."]) == 0
+    assert "Could not read the data history: ZeroDivisionError: made up" in capsys.readouterr().out

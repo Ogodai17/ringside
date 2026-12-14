@@ -18,7 +18,9 @@ Usage:
     python tests/history_replay.py [--repo PATH] [--as-of YYYY-MM-DD]
 
 No network. Needs git and the repository's history (a shallow clone only
-shows the commits it has). It's a report, not a check: always exits 0.
+shows the commits it has). It's a report, not a check: it exits 0 whatever
+it finds and whatever goes wrong while reading the history — an old commit
+whose data file has another shape is skipped, not fatal.
 """
 import argparse
 import json
@@ -36,17 +38,32 @@ SETTLING = ("a", "b", "draw", "void")   # result winners that pay out or refund 
 
 
 def has_result(fight: dict) -> bool:
-    return (fight.get("result") or {}).get("winner") in SETTLING
+    r = fight.get("result")
+    return isinstance(r, dict) and r.get("winner") in SETTLING
 
 
 def _has_odds(fight: dict) -> bool:
     """Only fights with odds are sent to the database (see sync_db.rows_from_data)."""
-    o = fight.get("odds") or []
-    return len(o) == 2 and all(isinstance(x, (int, float)) and x > 1 for x in o)
+    o = fight.get("odds")
+    return isinstance(o, list) and len(o) == 2 and all(isinstance(x, (int, float)) and x > 1 for x in o)
 
 
-def _slug(fighter: dict) -> str:
-    return (fighter.get("profile") or "").rstrip("/").split("/")[-1].lower()
+# The history goes back to the site's first commits, and nothing promises
+# every old data file looks like today's. Anything that isn't the expected
+# shape is read as "not there" rather than stopping the report.
+
+def _dicts(value) -> list[dict]:
+    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def _name(fighter) -> str:
+    name = fighter.get("name") if isinstance(fighter, dict) else None
+    return name if isinstance(name, str) else ""
+
+
+def _slug(fighter) -> str:
+    profile = fighter.get("profile") if isinstance(fighter, dict) else None
+    return profile.rstrip("/").split("/")[-1].lower() if isinstance(profile, str) else ""
 
 
 def replay(snapshots, as_of: str | None = None) -> list[dict]:
@@ -55,38 +72,44 @@ def replay(snapshots, as_of: str | None = None) -> list[dict]:
 
     snapshots: (when, promotion, data) tuples, oldest first for each
                promotion; `data` is one data file's content at that time.
+               A snapshot that isn't a JSON object is skipped as if that
+               commit hadn't touched the file.
     as_of:     YYYY-MM-DD. Fights still listed with no result are reported
                as "open" only when their event date is before this day; left
                out, only vanished fights are reported.
     """
     seen = {}      # (promo, event, a, b) -> record
-    newest = {}    # promo -> when of its newest snapshot
-    for when, default_promo, data in snapshots:
-        for ev in data.get("events", []):
-            promo = ev.get("promotion") or data.get("promotion") or default_promo
-            for f in ev.get("fights", []):
-                a = (f.get("fighter_a") or {}).get("name")
-                b = (f.get("fighter_b") or {}).get("name")
+    newest = {}    # promo -> position of its newest snapshot
+    # Snapshots are told apart by position, not by `when`: commits made in
+    # the same second (a rebase stamps them all alike) share a timestamp,
+    # and timestamps with different UTC offsets don't sort as text.
+    for seq, (when, default_promo, data) in enumerate(snapshots):
+        if not isinstance(data, dict):
+            continue
+        for ev in _dicts(data.get("events")):
+            promo = str(ev.get("promotion") or data.get("promotion") or default_promo)
+            for f in _dicts(ev.get("fights")):
+                a, b = _name(f.get("fighter_a")), _name(f.get("fighter_b"))
                 if not (a and b):
                     continue
-                key = (promo, ev.get("name") or "Event", a, b)
+                key = (promo, str(ev.get("name") or "Event"), a, b)
                 rec = seen.setdefault(key, {
                     "fight_key": fight_key(*key), "promotion": promo, "event": key[1],
                     "fighter_a": a, "fighter_b": b, "first_seen": when, "source": default_promo,
                     "snapshots": 0, "settled": False, "synced": False})
-                rec["last_seen"] = when
-                rec["event_date"] = ev.get("date") or ""
+                rec["last_seen"], rec["seq"] = when, seq
+                rec["event_date"] = str(ev.get("date") or "")
                 rec["snapshots"] += 1
                 rec["settled"] = rec["settled"] or has_result(f)
                 rec["synced"] = rec["synced"] or _has_odds(f)
-                rec["slugs"] = frozenset(s for s in (_slug(f.get("fighter_a") or {}), _slug(f.get("fighter_b") or {})) if s)
-        newest[default_promo] = when
+                rec["slugs"] = frozenset(s for s in (_slug(f.get("fighter_a")), _slug(f.get("fighter_b"))) if s)
+        newest[default_promo] = seq
 
     out = []
     for key, rec in seen.items():
         if rec["settled"]:
             continue
-        gone = rec["last_seen"] != newest.get(rec["source"])
+        gone = rec["seq"] != newest.get(rec["source"])
         if gone:
             rec["state"] = "vanished"
         elif as_of and rec["event_date"] and rec["event_date"] < as_of:
@@ -96,7 +119,7 @@ def replay(snapshots, as_of: str | None = None) -> list[dict]:
         rec["became"] = _successor(key, rec, seen) if gone else ""
         out.append(rec)
     out.sort(key=lambda r: (r["event_date"], r["promotion"], r["event"], r["first_seen"]))
-    return [{k: v for k, v in r.items() if k not in ("slugs", "source", "settled")} for r in out]
+    return [{k: v for k, v in r.items() if k not in ("slugs", "source", "settled", "seq")} for r in out]
 
 
 def _successor(key, rec, seen) -> str:
@@ -104,7 +127,7 @@ def _successor(key, rec, seen) -> str:
     other way round, or (same profile links) with a name spelled differently."""
     promo, event, a, b = key
     for other_key, other in seen.items():
-        if other_key == key or other_key[:2] != (promo, event) or other["last_seen"] < rec["last_seen"]:
+        if other_key == key or other_key[:2] != (promo, event) or other["seq"] < rec["seq"]:
             continue
         same_names = {other_key[2], other_key[3]} == {a, b}
         same_people = len(rec["slugs"]) == 2 and rec["slugs"] == other["slugs"]
@@ -159,10 +182,11 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         rows = replay(snapshots_from_git(Path(args.repo)), as_of=args.as_of)
-    except (RuntimeError, OSError) as e:
-        print(f"Could not read the data history: {e}")
+        report = table(rows)
+    except Exception as e:      # a report must never fail the job that runs it
+        print(f"Could not read the data history: {type(e).__name__}: {e}")
         return 0
-    print(table(rows))
+    print(report)
     vanished = sum(1 for r in rows if r["state"] == "vanished")
     print(f"\n{len(rows)} fights without a result as of {args.as_of}: {vanished} vanished, {len(rows) - vanished} open. "
           f"'in db' = the fight had odds, so it was synced and may hold picks.")
