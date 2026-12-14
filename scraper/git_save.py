@@ -60,7 +60,13 @@ from pathlib import Path
 
 ATTEMPTS = 4
 WAITS = (2, 5, 10)        # seconds to wait after the 1st, 2nd and 3rd failed try
-NET_TIMEOUT = 120         # seconds one fetch or push may take before it counts as failed
+NET_TIMEOUT = 60          # seconds one fetch or push may take before it counts as failed
+# With these numbers a connection that never answers costs at most
+# 4 tries x (60 s fetch + 60 s push) + 17 s of waiting = about 8.5 minutes.
+# That has to stay under the 10 minutes the workflow gives a save step
+# (timeout-minutes in .github/workflows/scrape.yml): if GitHub stopped the
+# step first, the "Not saved — could not push" explanation would never be
+# printed. tests/unit/test_workflow.py checks the two against each other.
 BOT_NAME = "Pick A Fight Bot"
 BOT_EMAIL = "bot@pickafight.now"
 

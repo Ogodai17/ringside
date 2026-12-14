@@ -177,6 +177,21 @@ def test_both_saves_go_through_the_retrying_script_and_nothing_pushes_by_hand(st
     assert by["save"]["timeout-minutes"] <= 15 and by["savefeed"]["timeout-minutes"] <= 15
 
 
+def test_a_save_that_hangs_gives_up_by_itself_before_github_stops_the_step(steps):
+    """When GitHub can't be reached the save script tries four times and
+    then prints "Not saved — could not push", the message SETUP.md tells the
+    owner to look for. If the step's time limit were shorter than the
+    script's own worst case, GitHub would cut the step off mid-try and that
+    message would never appear."""
+    import git_save
+    waits = sum(git_save.WAITS[min(n, len(git_save.WAITS) - 1)] for n in range(git_save.ATTEMPTS - 1))
+    worst_case = git_save.ATTEMPTS * 2 * git_save.NET_TIMEOUT + waits        # each try: one fetch, one push
+    by = {s["short"]: s for s in steps}
+    for short in ("save", "savefeed"):
+        limit = by[short]["timeout-minutes"] * 60
+        assert worst_case + 60 <= limit, f"{short}: the script may need {worst_case} s, the step is stopped after {limit} s"
+
+
 def test_the_two_saves_never_save_each_others_files(steps):
     """If the data save carried the Discord memory along, a failed data save
     would lose the memory too, and the next run would post everything again."""

@@ -113,6 +113,9 @@ jobs:
       # the fresh files from this checkout, not from GitHub — and the last
       # step turns the run red. The script also tells the workflow how it
       # went (steps.save.outputs.result: ok, not-pushed or clash).
+      # timeout-minutes is longer than the script's own worst case (about
+      # 8.5 minutes when GitHub never answers), so the script always gets to
+      # say why it gave up.
       - name: Save data and pages
         id: save
         continue-on-error: true
