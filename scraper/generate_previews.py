@@ -312,11 +312,12 @@ def fighter_block(f: dict, odds: float) -> str:
         </div>"""
 
 
-def result_line(fight: dict) -> str:
+def result_line(fight: dict, event: dict | None = None) -> str:
     r = fight.get("result")
     if not r:
-        # Kept in the data file although the page no longer shows it
-        if isinstance(fight.get("missing"), dict):
+        # Kept in the data file although the source no longer shows the bout
+        # (or, given the event, its whole card)
+        if off_card.is_off(event or {}, fight):
             return '\n      <div class="result-badge">Off the card for now</div>'
         return ""
     if r.get("winner") == "void":
@@ -365,7 +366,7 @@ def build_preview_html(event: dict, idx: int) -> str:
         {fighter_block(fa, oa)}
         <span class="vs">VS</span>
         {fighter_block(fb, ob)}
-      </div>{result_line(fight)}
+      </div>{result_line(fight, event)}
       {prob_bar(fight)}
       {AFF_HTML}
       <div class="analysis">

@@ -141,6 +141,15 @@ def test_a_preview_page_says_when_a_bout_is_off_the_card_for_now():
     assert gp.result_line({**fight, "result": dict(VOID)}).strip() == '<div class="result-badge">Bout cancelled</div>'
     del fight["missing"]
     assert gp.result_line(fight) == ""
+    # every open bout of a card that is off the schedule says so too
+    assert "Off the card for now" in gp.result_line(fight, {"unlisted": {"since": "2026-12-13T10:00:00Z", "reads": 1}})
+
+
+def test_the_preview_page_of_a_card_that_is_off_the_schedule_says_so_on_every_open_bout(two_weeks):
+    ev = upcoming(two_weeks)
+    assert "Off the card for now" not in gp.build_preview_html(ev, 0)
+    ev["unlisted"] = {"since": "2026-12-13T10:00:00Z", "reads": 1}
+    assert gp.build_preview_html(ev, 0).count("Off the card for now") == 9 and gp.featured_fights(ev) == []
 
 
 def test_a_preview_page_lists_a_relisted_bout_once_and_features_only_bouts_on_the_card(two_weeks):
