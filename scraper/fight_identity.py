@@ -262,7 +262,8 @@ def match_bouts(fresh: list[dict], saved: list[dict], ids_follow_spelling: bool)
                              nearly the same name: taken as the same person
                              under a corrected spelling
                 "tba"        a bout with a fighter still to be announced,
-                             found again by ESPN's bout number
+                             found again by the fighter who is named, or
+                             (nobody named) by ESPN's bout number
       unseen  saved bouts that are on no fresh bout: gone from the card (or
               one of their fighters was replaced, which makes a new bout).
 
@@ -298,10 +299,15 @@ def match_bouts(fresh: list[dict], saved: list[dict], ids_follow_spelling: bool)
             found.sort(key=lambda jw: not (f.id and f.id == S[jw[0]].id))
             claim(i, found[0][0], "same", found[0][1])
 
-    # 2. A fighter still to be announced. "TBA v Opponent TBA" can be on a
-    #    card more than once, so the names say nothing: the bout number has
-    #    to match — or, against a file saved before bout numbers were kept,
-    #    there has to be exactly one such bout on each side.
+    # 2. A fighter still to be announced.
+    #    "Jacqueline Cavalcanti v TBA": the fighter who IS named says which
+    #    bout it is, whatever number ESPN gives the slot today — as long as
+    #    only one such bout is on each card.
+    #    "TBA v Opponent TBA" can be on a card more than once and the names
+    #    say nothing: the bout number has to match — or, against a file
+    #    saved before bout numbers were kept, there has to be exactly one
+    #    such bout on each side.
+    #    Either way the same bout number wins when it is there.
     def tba_alike(x, y):
         return x.name == y.name if (x.tba or y.tba) else _same_person(x, y)
 
@@ -314,11 +320,14 @@ def match_bouts(fresh: list[dict], saved: list[dict], ids_follow_spelling: bool)
         if by_number:
             claim(i, by_number[0][0], "tba", by_number[0][1])
             continue
-        unnumbered = [(j, w) for j, w in found if not (f.id and S[j].id)]
         twins = [k for k, g in enumerate(F) if k != i and g.tba and k not in pairs
                  and _way_round(f, g, tba_alike) is not None]
-        if len(unnumbered) == 1 and len(found) == 1 and not twins:
-            claim(i, unnumbered[0][0], "tba", unnumbered[0][1])
+        if len(found) != 1 or twins:
+            continue
+        j, w = found[0]
+        somebody_named = not (f.a.tba and f.b.tba)
+        if somebody_named or not (f.id and S[j].id):
+            claim(i, j, "tba", w)
 
     # 3. One fighter surely the same, the other plausibly the same person
     #    respelled — and only when nothing else on either card could be meant.

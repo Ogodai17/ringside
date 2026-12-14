@@ -411,6 +411,44 @@ def test_a_single_placeholder_bout_in_a_file_without_bout_numbers_is_found_again
     assert how(two, saved, False) == ([], ["TBA v Opponent TBA"])        # which of the two? nobody can say
 
 
+def test_a_bout_with_one_fighter_announced_is_found_again_by_that_fighter():
+    """"Jacqueline Cavalcanti v TBA": the named fighter says which bout it is,
+    so it stays the same bout when ESPN gives the slot a new number — and
+    when it lists the two corners the other way round."""
+    saved = saved_card(bout(ufc("Jacqueline Cavalcanti", "4379258"), ufc("TBA"), source_id="401936998"), promo="UFC")
+    renumbered = card(bout(ufc("Jacqueline Cavalcanti", "4379258"), ufc("TBA"), source_id="401999999"))
+    assert how(renumbered, saved, False) == ([("Jacqueline Cavalcanti v TBA", "Jacqueline Cavalcanti v TBA", "tba", False)], [])
+    turned = card(bout(ufc("TBA"), ufc("Jacqueline Cavalcanti", "4379258"), source_id="401999999"))
+    assert how(turned, saved, False)[0][0][2:] == ("tba", True)
+    # a file saved before ids were kept: the same name is the same fighter
+    old_file = saved_card(bout(ufc("Jacqueline Cavalcanti"), ufc("TBA")), promo="UFC")
+    assert how(renumbered, old_file, False)[0][0][2:] == ("tba", False)
+
+
+def test_a_bout_with_one_fighter_announced_is_not_found_by_another_fighter_or_a_guess():
+    saved = saved_card(bout(ufc("Jacqueline Cavalcanti", "4379258"), ufc("TBA"), source_id="401936998"), promo="UFC")
+    # somebody else waiting for an opponent, even in the same numbered slot
+    other = card(bout(ufc("Michelle Montague", "5"), ufc("TBA"), source_id="401936998"))
+    assert how(other, saved, False) == ([], ["Jacqueline Cavalcanti v TBA"])
+    # the feed shows her twice under new numbers: which one? nobody can say
+    twice = card(bout(ufc("Jacqueline Cavalcanti", "4379258"), ufc("TBA"), source_id="401999998"),
+                 bout(ufc("Jacqueline Cavalcanti", "4379258"), ufc("TBA"), source_id="401999999"))
+    assert how(twice, saved, False) == ([], ["Jacqueline Cavalcanti v TBA"])
+    # ...unless one of the two still has the saved number
+    one_kept = card(bout(ufc("Jacqueline Cavalcanti", "4379258"), ufc("TBA"), source_id="401999998"),
+                    bout(ufc("Jacqueline Cavalcanti", "4379258"), ufc("TBA"), source_id="401936998"))
+    pairs, unseen = fid.match_bouts(one_kept["fights"], saved["fights"], False)
+    assert [(f["source_id"], h) for f, _s, h, _ in pairs] == [("401936998", "tba")] and unseen == []
+
+
+def test_a_bout_with_nobody_announced_is_still_only_found_by_its_number():
+    """"TBA v Opponent TBA" under a new number may be the old slot or a new
+    one; with no fighter to go by, it is taken as new."""
+    saved = saved_card(bout(ufc("TBA"), ufc("Opponent TBA"), source_id="401"), promo="UFC")
+    fresh = card(bout(ufc("TBA"), ufc("Opponent TBA"), source_id="402"))
+    assert how(fresh, saved, False) == ([], ["TBA v Opponent TBA"])
+
+
 # ── mirror ──────────────────────────────────────────────────────────────────
 
 def test_mirror_turns_everything_that_says_a_or_b():

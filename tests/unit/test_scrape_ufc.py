@@ -1185,6 +1185,35 @@ def test_two_unannounced_bouts_on_one_card_are_never_taken_for_each_other(tmp_pa
     assert last[("New Fighter", "Other Newcomer")]["key"] == sync_db.fight_key("UFC", "UFC 335", "New Fighter", "Other Newcomer")
 
 
+def test_a_bout_waiting_for_an_opponent_keeps_its_key_when_espn_renumbers_it(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """"Jacqueline Cavalcanti v TBA" can hold picks. When ESPN gives the bout
+    a new number it used to come back under a second key, with a warning that
+    its usual key "belongs to another fight" — its own earlier self."""
+    def waiting(bout_number=None):
+        board = scheduled_ufc335()
+        comp = board["events"][0]["competitions"][3]
+        opponent = comp["competitors"][1]
+        opponent["id"], opponent["athlete"] = "", {"displayName": "TBA"}
+        if bout_number:
+            comp["id"] = bout_number
+        return board, comp["competitors"][0]["athlete"]["displayName"]
+
+    board, who = waiting()
+    feed({"20261212": board})
+    ufc_now("2026-12-01T10:00:00+00:00")
+    first = [f for f in run_main(tmp_path, monkeypatch)["events"][0]["fights"] if "TBA" in (f["fighter_a"]["name"], f["fighter_b"]["name"])]
+    assert len(first) == 1 and who in (first[0]["fighter_a"]["name"], first[0]["fighter_b"]["name"])
+    capsys.readouterr()
+
+    feed({"20261212": waiting("401999999")[0]})
+    ufc_now("2026-12-02T10:00:00+00:00")
+    again = [f for f in run_main(tmp_path, monkeypatch)["events"][0]["fights"] if "TBA" in (f["fighter_a"]["name"], f["fighter_b"]["name"])]
+    assert len(again) == 1 and again[0]["key"] == first[0]["key"]
+    assert (again[0]["fighter_a"]["name"], again[0]["fighter_b"]["name"]) == (first[0]["fighter_a"]["name"], first[0]["fighter_b"]["name"])
+    assert again[0]["source_id"] == "401999999"                   # the number follows the feed
+    assert "fight key already in use" not in capsys.readouterr().out
+
+
 def test_a_saved_file_that_cannot_be_read_is_treated_as_a_first_run(tmp_path, monkeypatch, feed, ufc_now):
     (tmp_path / "ufc_events.json").write_text("{ not json", encoding="utf-8")
     feed({"20261212": load_espn("20261212"), "20261205": load_espn("20261205")})
