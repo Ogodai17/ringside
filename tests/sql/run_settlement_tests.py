@@ -759,6 +759,133 @@ def test_no_new_picks_on_the_old_listing_of_a_flipped_bout(w):
     assert w.balance(1) == 900
 
 
+# ── a bout the scrapers keep although its card no longer shows it ───────────
+# Since December 2026 a bout that leaves its card stays in the data file,
+# marked "off the card for now", until the scrapers are sure and mark it
+# cancelled (scraper/off_card.py). Meanwhile the sync job still sends its
+# row, but WITHOUT last_seen_at (scraper/sync_db.py). These tests pin what
+# the database makes of that — the timeline in SETUP.md, "When a bout is
+# pulled from a card".
+
+def sent_by_sync(w, key, **columns):
+    """One row as the sync job's upsert leaves it when the fight is already
+    stored: the API (PostgREST, "resolution=merge-duplicates") updates the
+    columns that were sent and leaves every other column alone."""
+    sets = ", ".join(f"{name} = {v if isinstance(v, str) and v.startswith('(timestamptz') else lit(v)}"
+                     for name, v in columns.items())
+    assert w.db.returning(f"update public.fights set {sets} where fight_key = {lit(key)} returning 1;") == 1
+
+
+def test_a_bout_sent_without_the_stamp_keeps_its_old_one_and_takes_no_picks(w):
+    w.player(1, balance=1000)
+    w.fight("foff1", starts="+3 days", seen="-1 day")
+    w.fight("fon1", starts="+3 days", seen="-1 day")
+    before = w.db.value("select last_seen_at from public.fights where fight_key = 'foff1'")
+    # today's sync: the bout that is off its card without the stamp, the other one with it
+    sent_by_sync(w, "foff1", odds_a=1.55, odds_b=2.45)
+    sent_by_sync(w, "fon1", odds_a=1.80, odds_b=2.10, last_seen_at=w.at("now"))
+    assert w.db.value("select last_seen_at from public.fights where fight_key = 'foff1'") == before
+    assert w.db.value("select odds_a from public.fights where fight_key = 'foff1'") == 1.55        # the rest did arrive
+    assert "This bout is no longer on the card" in w.db.error(place(w, 1, "foff1"))
+    w.db.run(place(w, 1, "fon1"))
+    assert w.balance(1) == 900
+    # back on the card in the next sync: stamped again, open again
+    sent_by_sync(w, "foff1", odds_a=1.55, odds_b=2.45, last_seen_at=w.at("now"))
+    w.db.run(place(w, 1, "foff1"))
+    assert w.balance(1) == 800
+
+
+@pytest.mark.parametrize("unseen_for", ["-1 day", "-4 days", "-9 days"])
+def test_nothing_is_refunded_on_an_off_card_bout_before_its_card_starts(w, unseen_for):
+    """However long the bout has been off its card: until the card starts,
+    only the scrapers cancel it (after their own wait). The database waits."""
+    w.player(1, balance=900)
+    w.fight("foff2", starts="+1 day", seen=unseen_for)
+    w.fight("fon2", starts="+1 day", seen="now")
+    p = w.pick(1, "foff2", "winner", "a", made="-10 days")
+    assert w.settle() == 0
+    assert w.state(p) == PENDING and w.balance(1) == 900
+
+
+def test_the_scrapers_cancelled_reaches_the_database_as_a_refund_at_once(w):
+    """Declared cancelled in the data file -> sent with result 'void' (and
+    stamped again) -> every pick on it is refunded in the same sync, days
+    before the card. The old stamp didn't hold anything up."""
+    w.player(1, balance=700)
+    w.fight("foff3", starts="+2 days", seen="-2 days")
+    w.fight("fon3", starts="+2 days", seen="now")
+    picks = [w.pick(1, "foff3", "winner", "b", made="-5 days"), w.pick(1, "foff3", "method", "Decision", made="-5 days"),
+             w.pick(1, "fon3", "winner", "a", made="-5 days")]
+    sent_by_sync(w, "foff3", result_winner="void", result_method="Cancelled", last_seen_at=w.at("now"))
+    assert w.settle() == 2
+    assert [w.state(i) for i in picks] == [refunded(100), refunded(100), PENDING]
+    assert w.balance(1) == 900
+    assert "Betting is closed for this fight" in w.db.error(place(w, 1, "foff3"))
+    assert w.settle() == 0                                   # and never a second time
+
+
+def test_an_off_card_bout_the_scrapers_never_cancelled_is_refunded_three_days_into_the_card(w):
+    """The scrapers were not sure (a read they didn't believe, or the card
+    had started). The database's own rule still holds, because the bout was
+    never stamped while it was off: unseen for 3 days on a card that has
+    started and is otherwise arriving -> refunded."""
+    w.player(1, balance=800)
+    w.fight("foff4", starts="-1 hour", seen="-4 days")
+    w.fight("foff5", starts="-1 hour", seen="-2 days")       # off for two days only: not yet
+    w.fight("fon4", starts="-1 hour", seen="now")
+    p, q = w.pick(1, "foff4", "winner", "a", made="-6 days"), w.pick(1, "foff5", "winner", "a", made="-6 days")
+    for key in ("foff4", "foff5"):
+        sent_by_sync(w, key, odds_a=1.80, odds_b=2.10)       # still sent on every run, never stamped
+    assert w.settle() == 1
+    assert w.state(p) == refunded(100) and w.state(q) == PENDING
+
+
+def test_a_whole_card_that_is_off_the_schedule_waits_for_the_scrapers_or_ten_days(w):
+    """Every bout of the card is sent without the stamp. No bout of it is
+    "still arriving", so the 3-day rule never applies: the scrapers cancel
+    the card (3 runs over 48 hours), or the 10-day rule does."""
+    w.player(1, balance=800)
+    for key in ("fcard1", "fcard2"):
+        w.fight(key, starts="-9 days", seen="-12 days", event="ONE Gone Night")
+    w.fight("fother", starts="-9 days", seen="now")           # another card, healthy
+    picks = [w.pick(1, k, "winner", "a", made="-14 days") for k in ("fcard1", "fcard2")]
+    assert w.settle() == 0 and [w.state(i) for i in picks] == [PENDING] * 2
+    w.db.run("update public.fights set starts_at = starts_at - interval '2 days', event_date = event_date - 2 "
+             "where event_name = 'ONE Gone Night';")
+    assert w.settle() == 2 and [w.state(i) for i in picks] == [refunded(100)] * 2
+
+
+def test_a_cancelled_bout_listed_again_the_same_way_round_is_a_separate_open_bout(w):
+    """Cancelled and refunded under its key; the page lists the bout again
+    and the scrapers give it a NEW key, with the two names in the same
+    order. The database sees two bouts: the old one stays cancelled, the new
+    one is open, takes picks and is settled on its own result."""
+    w.player(1, balance=900)
+    names = dict(a="Asu Almabayev", b="Kyoji Horiguchi")
+    w.fight("fcx", starts="+2 days", seen="now", winner="void", method="Cancelled", **names)
+    w.fight("fagain", starts="+2 days", seen="now", **names)
+    old = w.pick(1, "fcx", "winner", "a", made="-3 days")
+    assert w.settle() == 1 and w.state(old) == refunded(100) and w.balance(1) == 1000
+    assert result_on(w, "fagain") == (None, None, None, None)
+    w.db.run(place(w, 1, "fagain"))                           # 100 on Almabayev at 1.80
+    w.db.run("update public.fights set starts_at = now() - interval '5 hours', event_date = (now() - interval '5 hours')::date;")
+    sent_by_sync(w, "fagain", result_winner="a", result_method="Decision", result_round=3, result_finish=False)
+    assert w.settle() == 1
+    assert w.balance(1) == 900 + 180 and w.state(old) == refunded(100)
+    assert result_on(w, "fcx")[0] == "void"
+
+
+def test_why_it_must_be_the_same_way_round(w):
+    """The other way round, the database would take the two for ONE bout
+    listed twice (flipped_twin) and copy "cancelled" from the old row to the
+    new one — closing a bout that is on. So scraper/off_card.py always lists
+    a returning bout the way the cancelled one was listed."""
+    w.fight("fcx", starts="+2 days", seen="now", winner="void", method="Cancelled", a="Asu Almabayev", b="Kyoji Horiguchi")
+    w.fight("fswapped", starts="+2 days", seen="now", a="Kyoji Horiguchi", b="Asu Almabayev")
+    w.settle()
+    assert result_on(w, "fswapped")[0] == "void"
+
+
 # ── a scraper outage must not refund anything ───────────────────────────────
 
 def test_whole_feed_outage_refunds_nothing(w):
