@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 
 import scrape
 import truth_one as truth
+from saved import ONE_URL, load_one_html, one_html_mid_card
 
 ALL = list(truth.BOUTS)
 NC_BOUT = 5  # FF181's sixth bout, Kumanthong v Berkbarn, ended in a No Contest
@@ -77,6 +78,52 @@ def test_event_dated_today_without_results_stays_upcoming(parse_one):
     ev = parse_one("one-friday-fights-183", today="2026-12-18")
     assert ev["status"] == "upcoming"
     assert not any(f["result"] for f in ev["fights"])
+
+
+def mid_card(slug, still_to_come):
+    return scrape.parse_event(BeautifulSoup(one_html_mid_card(slug, still_to_come), "html.parser"),
+                              ONE_URL.format(slug=slug))
+
+
+def test_fight_day_run_in_the_middle_of_the_card_settles_what_is_up_but_the_card_stays_open(one_today):
+    """D3's other half: a run that starts while the card is still going (the
+    daily 10:00 UTC run hours late on a Friday, or the Saturday 06:00 UTC run
+    for a Fight Night) sees stickers on the early bouts only. Their results
+    are read; the card is not "completed" until every bout has one."""
+    one_today("2026-12-11")
+    ev = mid_card("one-friday-fights-182", 7)
+    assert ev["status"] == "upcoming"
+    assert [bool(f["result"]) for f in ev["fights"]] == [False] * 7 + [True] * 7
+    assert ev["fights"][7:] == scrape.parse_event(
+        BeautifulSoup(load_one_html("one-friday-fights-182"), "html.parser"), ev["url"])["fights"][7:]
+
+
+@pytest.mark.parametrize("still_to_come,status", [(13, "upcoming"), (7, "upcoming"), (1, "upcoming"), (0, "completed")])
+def test_card_is_completed_on_its_own_day_only_when_every_bout_has_a_result(one_today, still_to_come, status):
+    one_today("2026-12-11")
+    assert mid_card("one-friday-fights-182", still_to_come)["status"] == status
+
+
+def test_from_the_next_day_the_date_alone_completes_the_card(one_today):
+    """A bout that never gets a sticker must not keep a card open for ever."""
+    one_today("2026-12-12")
+    ev = mid_card("one-friday-fights-182", 1)
+    assert ev["status"] == "completed" and ev["fights"][0]["result"] is None
+
+
+def test_results_are_not_posted_to_discord_from_a_half_finished_card(one_today):
+    """discord_feed.pick_results() posts a card's results once — as soon as
+    it is "completed" and half its bouts have a result — and never again. A
+    card read mid-way (7 of 14 here, main event still to come) must not be
+    picked; the same card complete, on the same day, is."""
+    import discord_feed
+    from datetime import date
+    one_today("2026-12-11")
+    half = {**mid_card("one-friday-fights-182", 7), "promotion": "ONE"}
+    full = {**mid_card("one-friday-fights-182", 0), "promotion": "ONE"}
+    assert sum(1 for f in half["fights"] if f["result"]) * 2 >= len(half["fights"])   # enough for the feed's own rule
+    assert discord_feed.pick_results([half], {"posted": []}, date(2026, 12, 11)) == []
+    assert discord_feed.pick_results([full], {"posted": []}, date(2026, 12, 11)) == [full]
 
 
 def test_results_on_a_page_dated_in_the_future_are_left_for_later(parse_one, capsys):

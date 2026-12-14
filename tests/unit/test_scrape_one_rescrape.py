@@ -16,7 +16,7 @@ from bs4 import BeautifulSoup
 
 import scrape
 import truth_one as truth
-from saved import ONE_URL, load_one_html
+from saved import ONE_URL, load_one_html, one_html_mid_card
 
 
 def fighter(name, slug, **extra):
@@ -265,6 +265,24 @@ def test_recheck_on_fight_day_reads_the_results_already_on_the_page(tmp_path, pa
     assert ev["status"] == "completed"
     assert sum(1 for f in ev["fights"] if f["result"]) == 14
     assert ev["fights"][-1]["result"] is None
+
+
+def test_recheck_in_the_middle_of_the_card_keeps_it_open(tmp_path, pages, one_today):
+    """The same run while the card is still going: the results that are up
+    go onto the saved card, which stays "upcoming" until the rest are in."""
+    slug = "one-friday-fights-182"
+    saved = saved_card(slug)
+    pages({saved["url"]: one_html_mid_card(slug, 7)})
+    one_today("2026-12-11")
+    ev = scrape.recheck_recent_events(write_saved(tmp_path, saved), scraped_urls=set())[0]
+    assert ev["status"] == "upcoming"
+    assert [bool(f["result"]) for f in ev["fights"]] == [False] * 7 + [True] * 7
+    assert pairs(ev) == pairs(saved)
+    # the next morning the page is complete, and so is the card
+    pages({saved["url"]: load_one_html(slug)})
+    one_today("2026-12-12")
+    ev = scrape.recheck_recent_events(write_saved(tmp_path, ev), scraped_urls=set())[0]
+    assert ev["status"] == "completed" and all(f["result"] for f in ev["fights"])
 
 
 # A results page on which the No Contest sticker has swallowed both names —

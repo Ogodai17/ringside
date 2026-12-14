@@ -585,6 +585,13 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
     for f in fights:
         f["fighter_a"].pop("_slug", None)
         f["fighter_b"].pop("_slug", None)
+    # On the event's own day the card may still be going on: the results
+    # that are up are read (and settled), but the card is only "completed"
+    # once every bout on the page has one. "completed" is what the Discord
+    # feed waits for to post a card's results, once — from a half-read card
+    # it would post the prelims and never the main event, which is fought
+    # last. From the next day on the date alone decides, as it always did.
+    completed = past and (event_is_past(event_date) or all(f["result"] for f in fights))
 
     return {
         "name": event_name,
@@ -592,7 +599,7 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
         "date": event_date,
         "venue": venue,
         "url": url,
-        "status": "completed" if past else "upcoming",
+        "status": "completed" if completed else "upcoming",
         "fight_count": len(fights),
         "fights": fights,
     }
