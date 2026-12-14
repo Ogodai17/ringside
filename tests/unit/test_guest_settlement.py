@@ -67,8 +67,9 @@ def test_ufc_decision_has_no_round_and_says_it_was_not_a_finish():
 
 
 def test_ufc_finish_of_unknown_type_refunds_method_picks_only():
-    """What scrape_ufc.py writes for every finish today (bug N1): the round is
-    known, KO or submission is not."""
+    """What scrape_ufc.py writes for a finish whose method ESPN doesn't name
+    (every finish, before N1 was fixed) and scrape.py for a disqualification:
+    the round is known, KO or submission is not."""
     got, balance = settle_all_markets({"winner": "b", "method": None, "round": 1, "finish": True}, promotion="UFC")
     assert got == {
         ("winner", A): "lost", ("winner", B): "won",
@@ -124,16 +125,23 @@ DRAWN = {
     "ONE draw sticker": {"winner": "draw", "method": "Draw", "round": 3},
     "ONE NO CONTEST marker": {"winner": "draw", "method": "No Contest", "round": None},
     "UFC draw": {"winner": "draw", "method": "Draw", "round": 3, "finish": False},
+    "UFC no contest": {"winner": "draw", "method": "No Contest", "round": 2, "finish": True},
     "stopped early with no winner": {"winner": "draw", "method": None, "round": 2, "finish": True},
     "went the distance with no winner": {"winner": "draw", "method": None, "round": None, "finish": False},
 }
 
 
-def test_drawn_shapes_are_what_the_scrapers_write():
-    """The first three DRAWN shapes are how the scrapers report a draw / No
-    Contest today (winner 'draw' plus the method); the last two are what a fix
-    for A4 could write for Hooper v Padilla / Medić v Holland."""
+def test_drawn_shapes_are_what_the_scrapers_write(parse_one, parse_ufc):
+    """The first four DRAWN shapes are how the scrapers report a draw / No
+    Contest (winner 'draw' plus the method) — the ones for the three real
+    no-winner bouts in the saved pages exactly; the last two are shapes a
+    scraper could have written instead."""
     import scrape
+    assert parse_one("one-friday-fights-181")["fights"][5]["result"] == DRAWN["ONE NO CONTEST marker"]
+    ufc = {(f["fighter_a"]["name"], f["fighter_b"]["name"]): f["result"]
+           for key in ("20261114", "20261212") for f in parse_ufc(key)["fights"]}
+    assert ufc[("Uroš Medić", "Kevin Holland")] == DRAWN["UFC draw"]
+    assert ufc[("Chase Hooper", "Chris Padilla")] == DRAWN["UFC no contest"]
 
     def said(result):
         return result["winner"], result["method"]
@@ -155,24 +163,24 @@ def test_draw_or_no_contest_gives_guests_every_stake_back(shape):
 
 
 # ── the real no-winner bouts in the saved pages, start to finish ────────────
-# scraper output -> the site's settlement. These stay red until BOTH the
-# scraper reports the bout (A2 / A4) AND guests are refunded for what it
-# reports (G1, or a result with winner 'void').
+# scraper output -> the site's settlement. The scrapers now report all three
+# (A2 / A4 fixed: winner 'draw', which settle_all() refunds for signed-in
+# players). These stay red until guests are refunded for it too (G1).
 
 def refunded_in_full(event, fight):
     settled = guest.settle(event, fight, guest.every_market(fight))
     return set(guest.outcomes(settled).values()) == {"void"} and settled["balance"] == START_BALANCE
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="A2 + G1: FF181's No Contest bout has no result, so guest "
-                   "picks on it stay pending for ever; reported as winner 'draw' they would be marked lost")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="G1: FF181's No Contest is reported as winner 'draw' "
+                   "(method 'No Contest'), and resolveResults() marks guests' picks on a draw lost instead of refunding them")
 def test_guest_picks_on_the_ff181_no_contest_are_refunded(parse_one):
     event = parse_one("one-friday-fights-181")
     assert refunded_in_full(event, event["fights"][5])
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="A4 + G1: a finished UFC bout with no winner has no result, so guest "
-                   "picks on it stay pending for ever; reported as winner 'draw' they would be marked lost")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="G1: a finished UFC bout with no winner is reported as winner "
+                   "'draw', and resolveResults() marks guests' picks on a draw lost instead of refunding them")
 @pytest.mark.parametrize("card_key,a,b", [
     ("20261212", "Chase Hooper", "Chris Padilla"),       # stopped in round 2, no winner
     ("20261114", "Uroš Medić", "Kevin Holland"),         # three full rounds, no winner
@@ -185,13 +193,45 @@ def test_guest_picks_on_a_ufc_bout_with_no_winner_are_refunded(parse_ufc, card_k
 
 def test_guest_picks_on_a_real_card_settle_against_the_scraped_result(parse_ufc):
     """The whole path on a bout that did have a winner: Oliveira v Lopes,
-    UFC 335, Lopes in round 1 (method unknown today, bug N1)."""
+    UFC 335, Lopes by knockout in round 1. Method picks are settled, not
+    refunded, now that the scraper reads the method (N1)."""
     event = parse_ufc("20261212")
     fight = event["fights"][0]
     assert (fight["fighter_a"]["name"], fight["fighter_b"]["name"]) == ("Charles Oliveira", "Diego Lopes")
     got = guest.outcomes(guest.settle(event, fight, guest.every_market(fight)))
     assert got[("winner", "Diego Lopes")] == "won" and got[("winner", "Charles Oliveira")] == "lost"
     assert got[("round", "Rd 1")] == "won" and got[("distance", "Doesn't go the distance")] == "won"
+    assert (got[("method", "KO/TKO")], got[("method", "Submission")], got[("method", "Decision")]) == ("won", "lost", "lost")
+
+
+@pytest.mark.parametrize("slug", ["one-friday-fights-181", "one-friday-fights-182", "one-samurai-6"])
+def test_explicit_finish_on_one_results_settles_guests_exactly_as_before(parse_one, slug):
+    """The ONE scraper now writes "finish" next to the method. For every
+    result on the saved pages the site's own code settles all ten markets
+    the same with the field as without it."""
+    event = parse_one(slug)
+    for fight in event["fights"]:
+        if fight["result"]["winner"] not in ("a", "b"):
+            continue
+        assert fight["result"]["finish"] is (fight["result"]["method"] != "Decision")
+        before = dict(fight, result={k: v for k, v in fight["result"].items() if k != "finish"})
+        with_field = guest.settle(event, fight, guest.every_market(fight))
+        without = guest.settle(event, before, guest.every_market(before))
+        assert guest.outcomes(with_field) == guest.outcomes(without)
+        assert with_field["balance"] == without["balance"]
+
+
+def test_one_disqualification_settles_like_a_finish_of_unknown_type():
+    """What scrape.py writes for a "WIN Disqualification (R2)" sticker:
+    stopped early, no method anyone could have picked."""
+    got, balance = settle_all_markets({"winner": "a", "method": None, "round": 2, "finish": True})
+    assert got == {
+        ("winner", A): "won", ("winner", B): "lost",
+        ("method", "KO/TKO"): "void", ("method", "Submission"): "void", ("method", "Decision"): "void",
+        ("round", "Rd 1"): "lost", ("round", "Rd 2"): "won", ("round", "Rd 3"): "lost",
+        ("distance", "Goes the distance"): "lost", ("distance", "Doesn't go the distance"): "won",
+    }
+    assert balance == LOST_ALL + 3 * 200 + 3 * STAKE
 
 
 # ── the helper itself ───────────────────────────────────────────────────────

@@ -107,6 +107,9 @@ COUNTRY_FLAGS = {
 }
 
 WEIGHT_LABELS = {"W ": "Women's "}
+# Same shape scraper/scrape.py writes for a ONE bout that never happened:
+# sync_db.py sends winner 'void' and settle_all() refunds every pick on it.
+CANCELLED = {"winner": "void", "method": "Cancelled", "round": None}
 
 
 def get_json(url: str, params: dict | None = None, retries: int = 2) -> dict | None:
@@ -186,29 +189,106 @@ def weight_label(comp: dict) -> str:
     return label or "Bout"
 
 
-def method_from_status(status: dict) -> str | None:
-    """Best-effort method from whatever ESPN puts in a finished bout's status."""
-    res = status.get("result") or {}
-    text = " ".join(str(x) for x in [
-        res.get("name"), res.get("displayName"), res.get("shortDisplayName"),
-        res.get("description"), (status.get("type") or {}).get("detail"),
-        (status.get("type") or {}).get("shortDetail"),
-    ] if x).lower()
+def method_from_text(text: str) -> str | None:
+    """'KO/TKO' | 'Submission' | 'Decision' | 'Draw' | 'No Contest' from
+    ESPN's wording, None for anything else.
+
+    Draw and no contest are looked for FIRST: "Split Draw" and "Majority
+    Draw" contain decision words, and read as a decision they'd need a
+    winner nobody has — the bout would wait for a result for ever.
+    A disqualification is a result with a winner but no method anyone could
+    pick: None, and the clock says whether it was stopped early."""
+    text = (text or "").lower()
+    if re.search(r"\bno[\s-]*contest\b|\bnc\b", text):
+        return "No Contest"
+    if re.search(r"\bdraw\b", text):
+        return "Draw"
+    if re.search(r"\b(dq|disqualification|disqualified)\b", text):
+        return None
     if re.search(r"\b(t?ko|knockout|kotko)\b", text) or "ko/tko" in text:
         return "KO/TKO"
     if re.search(r"\b(sub|submission)\b", text):
         return "Submission"
     if re.search(r"\b(dec|decision|unanimous|split|majority)\b", text):
         return "Decision"
-    if re.search(r"\bdraw\b", text):
-        return "Draw"
     return None
+
+
+def method_from_status(status: dict) -> str | None:
+    """Best-effort method from whatever ESPN puts in a finished bout's status.
+    (In late 2026 that is nothing: every finished bout says just "Final" —
+    see method_from_details.)"""
+    res = status.get("result") or {}
+    return method_from_text(" ".join(str(x) for x in [
+        res.get("name"), res.get("displayName"), res.get("shortDisplayName"),
+        res.get("description"), (status.get("type") or {}).get("detail"),
+        (status.get("type") or {}).get("shortDetail"),
+    ] if x))
+
+
+# ESPN's play-by-play for a bout (competition["details"]) ends with a line
+# that names how it was won. Seen on the three finished cards saved in
+# tests/_fixtures (40 bouts):
+#   "Unofficial Winner Decision"    -> Decision
+#   "Unofficial Winner Kotko"       -> KO/TKO
+#   "Unofficial Winner Submission"  -> Submission
+# The other lines ("Results", "Fight Over", "Round End", "Takedown",
+# "Submission Attempt", "Knockdown", "Pause Reason Low Blow", …) describe the
+# fight, not its result, so only lines with this prefix are read.
+WINNER_DETAIL = "Unofficial Winner "
+
+
+def method_from_details(comp: dict) -> str | None:
+    """How the bout ended, from its "Unofficial Winner …" play-by-play line.
+
+    This is the only place the feed says KO vs submission. ESPN keeps just
+    the newest ten lines, so the line can be missing — and one saved bout has
+    two that disagree (first "Submission", then "Kotko"): the newer line
+    (higher id) is the scorer's correction, so the newest wins."""
+    lines = []
+    for d in comp.get("details") or []:
+        kind = d.get("type") if isinstance(d, dict) else None
+        text = kind.get("text") if isinstance(kind, dict) else None
+        if isinstance(text, str) and text.startswith(WINNER_DETAIL):
+            try:
+                order = int(d.get("id"))
+            except (TypeError, ValueError):
+                order = -1
+            lines.append((order, text[len(WINNER_DETAIL):]))
+    if not lines:
+        return None
+    # max() keeps the first of equals: lines without a usable id stay in
+    # feed order, which is newest first. Only the newest line counts, even
+    # when its wording is unknown — an older line is one that was corrected.
+    return method_from_text(max(lines, key=lambda x: x[0])[1])
+
+
+def judges_scored_a_draw(competitors: list[dict]) -> bool:
+    """True when the judges' cards are in the feed and nobody won on them.
+    Only used to tell a draw from a no contest once a bout has no winner.
+
+    Each fighter of a bout that went to the judges carries
+    linescores[0].linescores = one total per judge, in the same judge order
+    for both. A fighter needs two of three cards to win; 28-28, 28-28, 29-27
+    (Medić v Holland, UFC 334) is a majority draw."""
+    cards = []
+    for c in competitors:
+        total = (c.get("linescores") or [{}])[0] or {}
+        cards.append([j.get("value") for j in total.get("linescores") or []])
+    a, b = cards
+    if len(a) < 3 or len(a) != len(b) or not all(isinstance(x, (int, float)) for x in a + b):
+        return False
+    won_a = sum(1 for x, y in zip(a, b) if x > y)
+    won_b = sum(1 for x, y in zip(a, b) if y > x)
+    return won_a * 2 <= len(a) and won_b * 2 <= len(a)
 
 
 _diag_printed = False
 
 
-def parse_bout(comp: dict, idx: int) -> dict | None:
+def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
+    """One bout. event_over = the card started more than 12 hours ago, so
+    nothing on it is still going on or waiting for an announcement."""
     global _diag_printed
     competitors = sorted(comp.get("competitors", []), key=lambda c: c.get("order", 0))
     if len(competitors) != 2:
@@ -230,26 +310,58 @@ def parse_bout(comp: dict, idx: int) -> dict | None:
     status = comp.get("status") or {}
     stype = status.get("type") or {}
     result = None
-    if stype.get("completed"):
+    if re.search(r"CANCEL|POSTPON", str(stype.get("name") or "").upper()):
+        # Called off. Once the card is over the bout can't happen on it any
+        # more: refund every pick. Looked at before "completed" because ESPN
+        # marks a cancelled game completed in other sports. (Written from
+        # ESPN's status names there, STATUS_CANCELED / STATUS_POSTPONED — no
+        # called-off UFC bout has been seen in the feed yet; ESPN usually
+        # just takes the bout off the card.)
+        if event_over:
+            result = dict(CANCELLED)
+    elif stype.get("completed"):
         winner = next((("a", "b")[i] for i, c in enumerate(competitors) if c.get("winner")), None)
-        method = method_from_status(status)
-        if method == "Draw":
-            winner = "draw"
-        # ESPN often omits the method, but the final round + clock tell us
-        # whether it went the distance (last round, 5:00) or ended early.
+        # The play-by-play line is the one place ESPN names the method today;
+        # the status text is where it used to be.
+        method = method_from_details(comp) or method_from_status(status)
+        # The final round + clock tell us whether it went the distance
+        # (last round, 5:00) or ended early, whatever else is missing.
         sched = ((comp.get("format") or {}).get("regulation") or {}).get("periods") or 3
         period = status.get("period") or 0
         clock = status.get("clock") or 0
         went_distance = period >= sched and clock >= 299
         if method is None and went_distance:
             method = "Decision"
-        if winner:
+        if method in ("KO/TKO", "Submission"):
+            finish = True                      # even at 4:59 of the last round
+        elif method == "Decision":
+            finish = False                     # even a technical decision: it went to the judges
+        else:
+            finish = not went_distance if period else None
+
+        if method in ("Draw", "No Contest"):
+            # Said in so many words. 'draw' is the winner the database refunds
+            # every pick for, a No Contest included.
+            result = {"winner": "draw", "method": method, "round": period or None, "finish": finish}
+        elif winner:
             result = {
                 "winner": winner,
                 "method": method,                      # None = finish of unknown type
                 "round": None if method == "Decision" or not period else period,
-                "finish": not went_distance if period else None,
+                "finish": finish,
             }
+        elif event_over:
+            # Finished, and ESPN names no winner: nobody won, so every pick
+            # gets its stake back. Only once the whole card is long over —
+            # for a minute or two after the final bell a bout is "Final" with
+            # no winner YET, the extra results runs happen during the card,
+            # and a refund can't be taken back.
+            # Level judges' cards make it a draw (Medić v Holland, UFC 334).
+            # Anything else is filed as a No Contest: stopped with no winner
+            # (Hooper v Padilla, UFC 335: two low-blow pauses, over at 1:28 of
+            # round 2, no cards) or a result that was taken back.
+            result = {"winner": "draw", "method": "Draw" if judges_scored_a_draw(competitors) else "No Contest",
+                      "round": period or None, "finish": finish}
         if not _diag_printed:
             # Shows up as an annotation on the GitHub Actions run, so the
             # result format can be checked without downloading logs.
@@ -272,7 +384,11 @@ def parse_event(ev: dict) -> dict | None:
     comps = ev.get("competitions", [])
     # ESPN lists the early prelims first; the frontend expects the main event first.
     comps = sorted(comps, key=lambda c: c.get("startDate") or c.get("date") or "", reverse=True)
-    fights = [b for i, c in enumerate(comps) if (b := parse_bout(c, i + 1))]
+    start = parse_iso(ev["date"])
+    # "Long over" by the clock alone, not by ESPN's word: the event turns
+    # "Final" the moment its last bout does, before that bout's winner is in.
+    long_over = (datetime.now(timezone.utc) - start).total_seconds() > 12 * 3600
+    fights = [b for i, c in enumerate(comps) if (b := parse_bout(c, i + 1, event_over=long_over))]
     if not fights:
         return None
 
@@ -291,13 +407,11 @@ def parse_event(ev: dict) -> dict | None:
         f["id"] = i + 1
     fights[0]["main_event"] = True
 
-    start = parse_iso(ev["date"])
     venue = (ev.get("venues") or [None])[0] or (comps[0].get("venue") if comps else None) or {}
     addr = venue.get("address") or {}
     place = ", ".join(x for x in [venue.get("fullName"), addr.get("city"), addr.get("country") or addr.get("state")] if x)
     # Over = ESPN says so, or it started more than 12 hours ago
-    completed = bool(((ev.get("status") or {}).get("type") or {}).get("completed")) or \
-        (datetime.now(timezone.utc) - start).total_seconds() > 12 * 3600
+    completed = bool(((ev.get("status") or {}).get("type") or {}).get("completed")) or long_over
 
     return {
         "name": name.strip(),

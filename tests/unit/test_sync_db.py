@@ -209,6 +209,21 @@ def result_fields(row):
      {"result_winner": "b", "result_method": "Decision", "result_round": None, "result_finish": False}),
     ({"winner": "b", "method": None, "round": 1, "finish": True},       # a finish of unknown type
      {"result_winner": "b", "result_method": None, "result_round": 1, "result_finish": True}),
+    # ONE results now say "finish" too when the sticker makes it knowable;
+    # it must agree with what the method alone would have given
+    ({"winner": "a", "method": "KO/TKO", "round": 2, "finish": True},
+     {"result_winner": "a", "result_method": "KO/TKO", "result_round": 2, "result_finish": True}),
+    ({"winner": "a", "method": "Decision", "round": 3, "finish": False},
+     {"result_winner": "a", "result_method": "Decision", "result_round": 3, "result_finish": False}),
+    ({"winner": "a", "method": None, "round": 2, "finish": True},       # a disqualification
+     {"result_winner": "a", "result_method": None, "result_round": 2, "result_finish": True}),
+    # nobody won: 'draw' is what settle_all() refunds every market for
+    ({"winner": "draw", "method": "No Contest", "round": None},          # ONE's No Contest sticker
+     {"result_winner": "draw", "result_method": "No Contest", "result_round": None, "result_finish": True}),
+    ({"winner": "draw", "method": "No Contest", "round": 2, "finish": True},    # UFC: Hooper v Padilla
+     {"result_winner": "draw", "result_method": "No Contest", "result_round": 2, "result_finish": True}),
+    ({"winner": "draw", "method": "Draw", "round": 3, "finish": False},         # UFC: Medić v Holland
+     {"result_winner": "draw", "result_method": "Draw", "result_round": 3, "result_finish": False}),
     # a win with neither method nor finish known
     ({"winner": "a", "method": None, "round": None},
      {"result_winner": "a", "result_method": None, "result_round": None, "result_finish": None}),
@@ -251,7 +266,7 @@ def ufc_335_rows(rows, parse_ufc):
 
 def test_rows_for_a_real_card(ufc_335_rows):
     """Every bout gets a row, and the twelve with a winner in the feed carry
-    that winner. (The thirteenth, Hooper v Padilla, had no winner: bug A4, below.)"""
+    that winner. (The thirteenth, Hooper v Padilla, had no winner: below.)"""
     out = ufc_335_rows
     assert len(out) == 13
     assert len({r["fight_key"] for r in out}) == 13
@@ -262,11 +277,72 @@ def test_rows_for_a_real_card(ufc_335_rows):
     assert (main_event["fight_key"], main_event["rounds"], main_event["result_winner"]) == ("f20dw5b", 5, "b")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="A4: Hooper v Padilla finished with no winner, the scraper gives "
-                   "it no result, so its row is sent as still open and settle_all() never refunds the picks on it")
 def test_no_row_of_a_finished_card_is_left_open(ufc_335_rows):
+    """A4: Hooper v Padilla finished with no winner. Left without a result
+    its row was sent as still open and the picks on it were never refunded."""
     open_rows = [(r["fighter_a"], r["fighter_b"]) for r in ufc_335_rows if "result_winner" not in r]
     assert open_rows == []
+
+
+def test_ufc_bouts_without_a_winner_are_sent_as_refundable_rows(rows, parse_ufc):
+    """'draw' is the result_winner settle_all() gives every stake back for
+    (winner picks: "when k.w = 'draw' then 'void'"; every other market:
+    "elsif k.m = 'Draw' or k.w = 'draw' then 'void'")."""
+    import odds
+    cards = [parse_ufc("20261212"), parse_ufc("20261114")]
+    odds.add_odds({"events": cards})
+    by_key = {r["fight_key"]: r for r in rows(ufc=cards)}
+    assert result_fields(by_key["fr3bz4k"]) == {      # UFC 335, Chase Hooper v Chris Padilla
+        "result_winner": "draw", "result_method": "No Contest", "result_round": 2, "result_finish": True}
+    assert result_fields(by_key["folum8e"]) == {      # UFC 334, Uroš Medić v Kevin Holland
+        "result_winner": "draw", "result_method": "Draw", "result_round": 3, "result_finish": False}
+    assert [r for r in by_key.values() if "result_winner" not in r] == []
+
+
+def test_ufc_finishes_are_sent_with_their_method(ufc_335_rows):
+    """N1: every finish used to go out with result_method null, and
+    settle_all() refunds method picks on such a row instead of settling them."""
+    assert result_fields(ufc_335_rows[0]) == {         # Oliveira v Lopes
+        "result_winner": "b", "result_method": "KO/TKO", "result_round": 1, "result_finish": True}
+    finishes = [r for r in ufc_335_rows if r["result_finish"] is True and r["result_winner"] in ("a", "b")]
+    assert len(finishes) == 6
+    assert sorted(r["result_method"] for r in finishes) == ["KO/TKO"] * 5 + ["Submission"]
+    decisions = [r for r in ufc_335_rows if r["result_method"] == "Decision"]
+    assert len(decisions) == 6 and all(r["result_finish"] is False and r["result_round"] is None for r in decisions)
+
+
+def test_one_no_contest_is_sent_under_the_key_players_picked_on(rows, parse_one):
+    """A2 end to end for the database: FF181 read from its saved page. The
+    No Contest bout goes out under the key of its real names (fif3fjj, see
+    KNOWN_KEYS) with the result that refunds, and no row carries the key of
+    the sticker-as-names bout (f7uci5k)."""
+    import odds
+    ev = parse_one("one-friday-fights-181")
+    odds.add_odds({"events": [ev]})
+    out = rows(one=[ev])
+    by_key = {r["fight_key"]: r for r in out}
+    assert len(out) == len(by_key) == 13
+    assert "f7uci5k" not in by_key
+    assert (by_key["fif3fjj"]["fighter_a"], by_key["fif3fjj"]["fighter_b"]) == ("Kumanthong Jitmuangnon", "Berkbarn Lookmuangpet")
+    assert result_fields(by_key["fif3fjj"]) == {
+        "result_winner": "draw", "result_method": "No Contest", "result_round": None, "result_finish": True}
+    assert [r for r in out if "result_winner" not in r] == []
+
+
+@pytest.mark.parametrize("slug", ["one-friday-fights-181", "one-friday-fights-182", "one-samurai-6"])
+def test_explicit_finish_on_one_results_changes_nothing_that_is_sent(rows, parse_one, slug):
+    """The "finish" the ONE scraper now writes is the same one this file
+    worked out from the method before — on every result of the saved pages."""
+    import copy
+    import odds
+    ev = parse_one(slug)
+    odds.add_odds({"events": [ev]})
+    without = copy.deepcopy(ev)
+    for f in without["fights"]:
+        f["result"].pop("finish", None)
+    assert rows(one=[ev]) == rows(one=[without])
+    assert sum(1 for f in ev["fights"] if "finish" in f["result"]) == sum(
+        1 for f in ev["fights"] if f["result"]["winner"] in ("a", "b"))
 
 
 # ── last_seen_at: how settle_all() knows a bout is still on its card ────────
