@@ -392,6 +392,8 @@ def t_scale(browser):
             e = json.loads(json.dumps(base)); e["name"] = f"Load Test {i}"; e["date"] = f"2027-01-{(i%28)+1:02d}"
             e["fights"] = (e["fights"] * 2)[:20]
             for k, f in enumerate(e["fights"]):
+                f = e["fights"][k] = dict(f)      # each copy its own fight...
+                f.pop("key", None)                # ...without the saved key of the fight it was copied from
                 f["fighter_a"] = dict(f["fighter_a"], name=f"A{i}-{k}"); f["fighter_b"] = dict(f["fighter_b"], name=f"B{i}-{k}")
             big.append(e)
         j["events"] = big; p.write_text(json.dumps(j))
@@ -455,6 +457,45 @@ def t_pages_links(browser):
     ctx.close(); srv.shutdown()
 
 
+def put_market_line_on_one_fight(site_dir, today=None):
+    """Mark exactly one fight in the copied site's data as priced by a
+    sportsbook (what scraper/market_odds.py does on the daily run), and take
+    the mark off every other fight. Returns the name of the data file that
+    holds it, or None when no fight can show the tag.
+
+    The site shows the tag only on a fight that is still open for picks: no
+    result yet, on a card that hasn't started. A UFC fight is preferred (only
+    UFC gets real market lines) — but the UFC file has no such card between
+    the last event ESPN lists and the next one it announces (every scheduled
+    run from 2026-12-13 on failed here for that reason), and the tag itself
+    works the same for any promotion, so a ONE fight will do."""
+    today = today or date.today().isoformat()
+    files = [site_dir / "data" / name for name in ("ufc_events.json", "events.json")]
+    loaded = {}
+    for p in files:
+        try:
+            loaded[p] = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for ev in loaded[p].get("events", []):
+            for f in ev.get("fights", []):
+                f.pop("odds_src", None)
+                f.pop("market_for", None)
+    marked = None
+    for p in files:
+        for ev in loaded.get(p, {}).get("events", []):
+            opens_later = (ev.get("start") or ev.get("date") or "")[:10] > today
+            f = (ev.get("fights") or [None])[0]
+            if marked or ev.get("status") == "completed" or not opens_later or not f or f.get("result"):
+                continue
+            f["odds"] = [1.75, 2.1]; f["odds_src"] = "market"
+            f["market_for"] = [f["fighter_a"]["name"], f["fighter_b"]["name"]]
+            marked = p.name
+    for p, data in loaded.items():
+        p.write_text(json.dumps(data), encoding="utf-8")
+    return marked
+
+
 def t_odds(browser):
     pg = Page(browser, make_site())
     bad = pg.js("""() => events.flatMap(e=>e.fights).filter(f=>!(f.oddsA>1&&f.oddsB>1&&f.oddsA<20&&f.oddsB<20)).map(f=>f.a.name+' '+f.oddsA+'/'+f.oddsB)""")
@@ -473,18 +514,15 @@ def t_odds(browser):
     pg.close()
 
     # A fight on a sportsbook line shows the small "market line" tag; others don't.
-    def mark(d):
-        p = d / "data" / "ufc_events.json"; data = json.loads(p.read_text())
-        for ev in data["events"]:
-            if ev.get("status") != "completed" and ev.get("fights"):
-                f = ev["fights"][0]; f["odds"] = [1.75, 2.1]; f["odds_src"] = "market"
-                f["market_for"] = [f["fighter_a"]["name"], f["fighter_b"]["name"]]; break
-        for ev in data["events"]:
-            for f in ev.get("fights", []):
-                if f.get("odds_src") == "market" and f["odds"] != [1.75, 2.1]:
-                    f.pop("odds_src")
-        p.write_text(json.dumps(data))
-    pg = Page(browser, make_site(mark))
+    marked = []
+    pg = Page(browser, make_site(lambda d: marked.append(put_market_line_on_one_fight(d))))
+    if not marked[0]:
+        # Nothing to show the tag on: no card in the data is still open for
+        # picks (e.g. the day after the last card of the year). Not a fault.
+        record("WARN", "Market-line tag shows on exactly the market-priced fight",
+               "no upcoming fight in the data to put a market line on — check skipped")
+        pg.close()
+        return
     n = pg.js("""() => { for (let i=0;i<events.length;i++){ if(events[i].fights.some(f=>f.market)){ return i; } } return -1; }""")
     if n >= 0:
         pg.js(f"() => switchEvent({n})")
