@@ -193,12 +193,12 @@ def event_is_past(event_date: str, today: date | None = None, results_shown: boo
     """True once the day after the event has started — or on the day itself
     when the page already shows results.
 
-    "Today" is the UTC day on GitHub. A Friday card in Bangkok is over by
-    Friday 15:00 UTC, and the extra results run is on Friday 18:30 UTC: with
-    "the day after" alone that run could never read a result, so picks waited
-    for the next day's run. results_shown must only ever come from the result
-    stickers / markers on fighters' profile links (see parse_event), never
-    from words found in the page text.
+    "Today" is the UTC day on GitHub. A Friday card in Bangkok starts at
+    11:30 UTC and the extra results run is that same Friday at 18:30 UTC:
+    with "the day after" alone that run could never read a result, so picks
+    waited for the next day's run. results_shown must only ever come from
+    the result stickers / markers on fighters' profile links (see
+    parse_event), never from words found in the page text.
     """
     if not event_date:
         return False
