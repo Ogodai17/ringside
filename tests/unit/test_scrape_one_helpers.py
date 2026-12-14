@@ -533,7 +533,7 @@ def test_block_with_an_opponent_still_to_be_announced_is_left_out(one_today):
     assert [f["id"] for f in ev["fights"]] == [1, 2]
 
 
-def test_page_whose_bout_blocks_all_lack_an_opponent_has_no_card(one_today):
+def test_page_whose_bout_blocks_all_lack_an_opponent_has_no_card(one_today, capsys):
     """...rather than falling back to pairing the athlete links in page
     order, which would match the first bout's fighter with the second's."""
     one_today("2026-12-01")
@@ -546,6 +546,59 @@ def test_page_whose_bout_blocks_all_lack_an_opponent_has_no_card(one_today):
     page = card_page(tba("Kana"), tba("Ranma"))
     assert [(b["a"]["name"], b["b"]["name"]) for b in scrape.read_athlete_links(page)[0]] == [("Kana", "Ranma")]
     assert scrape.parse_event(page, URL_999) is None
+    assert "::warning" not in capsys.readouterr().out     # nothing wrong with the page: no card yet
+
+
+def test_a_bout_shown_twice_on_the_page_is_one_bout(one_today, capsys):
+    """A featured bout repeated in the card list, either way round. Listed
+    twice it would be two bouts with one fight key, which the database
+    refuses in a single upsert — the whole sync would fail."""
+    import sync_db
+    one_today("2026-12-01")
+    main = bout_block("Flyweight Muay Thai", "Ranma", "Misaki")
+    ev = scrape.parse_event(card_page(
+        main, bout_block("Atomweight Muay Thai", "Kana", "Hyu"), main,
+        bout_block("Flyweight Muay Thai", "Misaki", "Ranma"),
+        bout_block("Strawweight Muay Thai", "Hiroyuki", "Yu Yau Pui")), URL_999)
+    assert [(a, b) for a, b, _ in listed(ev)] == [("Ranma", "Misaki"), ("Kana", "Hyu"), ("Hiroyuki", "Yu Yau Pui")]
+    assert [f["id"] for f in ev["fights"]] == [1, 2, 3] and ev["fight_count"] == 3
+    keys = [sync_db.fight_key("ONE", ev["name"], a, b) for a, b, _ in listed(ev)]
+    assert len(set(keys)) == 3
+    assert "::warning" not in capsys.readouterr().out
+
+
+def test_result_is_read_from_whichever_copy_of_a_repeated_bout_has_the_sticker(one_today):
+    one_today("2026-12-14")
+    ev = scrape.parse_event(card_page(
+        bout_block("Flyweight Muay Thai", "Ranma", "Misaki"),
+        bout_block("Atomweight Muay Thai", "Kana", "Hyu", winner="a"),
+        bout_block("Flyweight Muay Thai", "Ranma", "Misaki", winner="b", how="Unanimous Decision (R3)")), URL_999)
+    assert listed(ev) == [
+        ("Ranma", "Misaki", {"winner": "b", "method": "Decision", "round": 3, "finish": False}),
+        ("Kana", "Hyu", {"winner": "a", "method": "KO/TKO", "round": 2, "finish": True})]
+
+
+@pytest.mark.parametrize("slug", list(truth.EVENTS))
+def test_no_saved_page_shows_a_bout_twice(one_soup, slug):
+    blocks = one_soup(slug).select("div.event-matchup")
+    pairs = [frozenset(scrape._athlete_slug(a["href"]) for a in b.select("a.face[href]")) for b in blocks]
+    assert len(pairs) == len(set(pairs)) == len(truth.BOUTS[slug])
+
+
+@pytest.mark.parametrize("rename", ["both photo links", "one photo link"])
+def test_bout_blocks_that_can_no_longer_be_read_are_reported_not_skipped(one_today, capsys, rename):
+    """If onefc.com renames the photo links, every block would look like "no
+    opponent yet" and each card would quietly stop updating (or lose the one
+    bout, which on a results page reads as a cancelled bout). Two fighters
+    linked in a block that can't be read is a layout change: say so."""
+    one_today("2026-12-01")
+    odd = bout_block("Flyweight Muay Thai", "Ranma", "Misaki").replace("face face2", "pic pic2")
+    if rename == "both photo links":
+        odd = odd.replace("face face1", "pic pic1")
+    assert scrape.parse_event(card_page(odd, bout_block("Atomweight Muay Thai", "Kana", "Hyu")), URL_999) is None
+    out = capsys.readouterr().out
+    assert out.count("::warning title=ONE page not readable::") == 1
+    assert "links to 2 fighters (misaki, ranma)" in out and "saved one is kept" in out
 
 
 def test_name_comes_from_the_title_attribute_when_the_link_has_no_text():

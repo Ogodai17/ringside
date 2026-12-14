@@ -378,14 +378,30 @@ def read_matchups(soup: BeautifulSoup) -> tuple[list[dict], dict, list[str]]:
       .stats            a table with the two names as plain profile links
     Returns (bouts, result marks by profile slug, problems). A name is only
     ever read from a link WITHOUT a sticker, so a result can't become a name.
-    A block without two fighter links (an opponent still to be announced) is
-    not a bout yet and is left out; a block whose fighters can't be named goes
+    A block that links to fewer than two fighters (an opponent still to be
+    announced) is not a bout yet and is left out, and so is a bout the page
+    shows a second time. A block that can't be read — its fighters can't be
+    named, or it links to two fighters but not through the photo links — goes
     into problems, and the caller gives the page up."""
     bouts, marks, problems = [], {}, []
+    seen = set()
     for block in soup.select("div.event-matchup"):
         faces = [block.select_one("a.face.face1[href]"), block.select_one("a.face.face2[href]")]
         if not all(faces) or not all(_athlete_slug(f["href"]) for f in faces):
+            # No opponent yet — or the photo links are no longer marked up
+            # the way this reader knows. Two fighters in the block means the
+            # second: say so, or every card would quietly stop updating.
+            linked = {_athlete_slug(a["href"]) for a in block.find_all("a", href=True)} - {""}
+            if len(linked) >= 2:
+                problems.append(f"a bout block links to {len(linked)} fighters ({', '.join(sorted(linked)[:2])}) "
+                                f"but not with the a.face.face1 / a.face.face2 photo links")
             continue
+        # The same two fighters again (a featured bout repeated in the card
+        # list, say) is the same bout: two bouts with one fight key can't be
+        # stored. Its stickers still count, in case only the copy has them.
+        who = frozenset(_athlete_slug(f["href"]) for f in faces)
+        again = who in seen
+        seen.add(who)
         pair = []
         for face in faces:
             slug = _athlete_slug(face["href"])
@@ -397,7 +413,7 @@ def read_matchups(soup: BeautifulSoup) -> tuple[list[dict], dict, list[str]]:
                 if len(name) > 1:
                     break
                 name = ""
-            if not name:
+            if not name and not again:
                 problems.append(f"no name found for {face['href']}")
             mark = sticker_mark(face)
             if mark:
@@ -410,6 +426,8 @@ def read_matchups(soup: BeautifulSoup) -> tuple[list[dict], dict, list[str]]:
                     print(f"::warning title=ONE unknown result sticker::{slug}: \"{said[:60]}\" — "
                           f"scraper/scrape.py sticker_mark() doesn't know this one; the bout gets no result.")
             pair.append({"name": name, "href": face["href"], "slug": slug})
+        if again:
+            continue
         title = block.select_one(".title")
         label = re.sub(r"\s+", " ", title.get_text(" ", strip=True)) if title else ""
         bouts.append({"label": label, "a": pair[0], "b": pair[1]})
@@ -803,14 +821,14 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
         try:
             age = (today - date.fromisoformat(ev_date)).days
         except ValueError:
-            continue
-        if age < 0 and url in unread_urls:
-            print(f"\n  [page not read, keeping saved card] {old.get('name')} ({ev_date})")
+            age = None  # saved without a date: the page never gave one
+        if url in unread_urls and (age is None or age < 0):
+            print(f"\n  [page not read, keeping saved card] {old.get('name')} ({ev_date or 'no date'})")
             print(f"::warning title=ONE card not updated::{old.get('name')}: {url} didn't load or gave no "
                   f"readable card this run — the card saved earlier is shown unchanged.")
             kept.append(old)
             continue
-        if age < 0 or age > KEEP_FINISHED_DAYS:
+        if age is None or age < 0 or age > KEEP_FINISHED_DAYS:
             continue  # still upcoming but unlisted (postponed?) or too old
         if age > RECHECK_DAYS:
             kept.append(old)  # results are settled by now; keep as saved

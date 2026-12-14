@@ -457,6 +457,35 @@ def test_upcoming_card_that_is_no_longer_listed_is_still_dropped(tmp_path, pages
     assert scrape.recheck_recent_events(out, scraped_urls={saved["url"]}, unread_urls={saved["url"]}) == []
 
 
+@pytest.mark.parametrize("saved_date", ["", "soon", None])
+def test_unread_card_saved_without_a_date_is_kept_too(tmp_path, pages, one_today, capsys, saved_date):
+    """A card whose page never gave a date has no age to judge it by. When
+    its page fails this run it is kept like any other unread card — and only
+    then: unlisted, it goes, as an undated card always did."""
+    saved = saved_card("one-friday-fights-183", date=saved_date)
+    asked = pages({})
+    one_today("2026-12-14")
+    out = write_saved(tmp_path, saved)
+    assert scrape.recheck_recent_events(out, scraped_urls=set(), unread_urls={saved["url"]}) == [saved]
+    assert "::warning title=ONE card not updated::" in capsys.readouterr().out
+    assert scrape.recheck_recent_events(out, scraped_urls=set()) == []
+    assert scrape.recheck_recent_events(out, scraped_urls={saved["url"]}, unread_urls={saved["url"]}) == []
+    assert asked == []
+
+
+def test_main_keeps_an_undated_saved_card_when_its_page_is_given_up(tmp_path, monkeypatch, pages, one_today):
+    saved183 = saved_card("one-friday-fights-183", date="")
+    by_url = {scrape.EVENTS_URL: LISTING, ONE_URL.format(slug="onefightnight50"): load_one_html("onefightnight50"),
+              ONE_URL.format(slug="one-friday-fights-183"): unreadable("one-friday-fights-183")}
+    pages(by_url)
+    one_today("2026-12-14")
+    write_saved(tmp_path, saved183)
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--out", str(tmp_path), "--max", "4"])
+    scrape.main()
+    out = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
+    assert saved183 in out["events"]
+
+
 def test_main_on_fight_day_reads_results_from_a_card_still_on_the_upcoming_list(tmp_path, monkeypatch, pages, one_today):
     """D3 through main(): the Friday 18:30 UTC run, FF182 still listed."""
     listing = LISTING.replace("one-friday-fights-183", "one-friday-fights-182")
