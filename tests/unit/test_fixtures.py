@@ -9,7 +9,6 @@ from — scraper/scrape.py is not involved.
 """
 import json
 import re
-import socket
 
 import pytest
 from bs4 import BeautifulSoup, Comment
@@ -178,16 +177,3 @@ def test_scoreboard_for_a_day_without_a_card_has_no_events():
 def test_calendar_has_no_card_after_ufc_335():
     cal = load_espn("calendar")["leagues"][0]["calendar"]
     assert max(c["startDate"] for c in cal) == "2026-12-13T01:00Z"
-
-
-# ── the safety net ──────────────────────────────────────────────────────────
-
-def test_unit_tests_cannot_reach_the_network():
-    with pytest.raises(RuntimeError, match="must not use the network"):
-        socket.create_connection(("127.0.0.1", 9), timeout=1)
-    sock = socket.socket()
-    try:
-        with pytest.raises(RuntimeError, match="must not use the network"):
-            sock.connect(("127.0.0.1", 9))
-    finally:
-        sock.close()

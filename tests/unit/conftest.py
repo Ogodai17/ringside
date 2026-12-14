@@ -11,9 +11,12 @@ for that (see guest_side.py); without Node those tests are skipped locally.
 """
 import socket
 import sys
+import time
+import urllib.request
 from pathlib import Path
 
 import pytest
+import requests
 from bs4 import BeautifulSoup
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,14 +29,43 @@ import scrape_ufc  # noqa: E402
 from saved import ONE_URL, load_espn, load_one_html  # noqa: E402
 
 
+class _NoSleep:
+    """Stands in for the `time` module inside a scraper: everything works
+    except sleep(), which the scrapers only call between retries and to be
+    polite between page fetches — neither belongs in a unit test."""
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    @staticmethod
+    def sleep(seconds):
+        pytest.fail(f"unit tests must not wait: a scraper called time.sleep({seconds})")
+
+
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     """A unit test that reaches for the network is a broken test — fail loudly
-    instead of quietly calling onefc.com / ESPN / Supabase."""
-    def refuse(*args, **kwargs):
-        raise RuntimeError("unit tests must not use the network")
-    monkeypatch.setattr(socket.socket, "connect", refuse)
-    monkeypatch.setattr(socket, "create_connection", refuse)
+    instead of quietly calling onefc.com / ESPN / Supabase.
+
+    Loudly takes some care: scrape.fetch() and scrape_ufc.get_json() wrap
+    their request in `except Exception`, sleep, retry and finally return None,
+    so an ordinary error raised here would be swallowed and a test expecting
+    "the page could not be read" would pass for the wrong reason. pytest.fail()
+    raises something that is not an Exception subclass, so it goes straight
+    through those handlers and fails the test. Looking a host name up counts
+    as using the network too."""
+    def refuse(what):
+        def stop(*args, **kwargs):
+            pytest.fail(f"unit tests must not use the network (stopped at {what})")
+        return stop
+    monkeypatch.setattr(requests.sessions.Session, "request", refuse("requests"))
+    monkeypatch.setattr(urllib.request, "urlopen", refuse("urllib.request.urlopen"))
+    monkeypatch.setattr(socket, "getaddrinfo", refuse("socket.getaddrinfo"))
+    monkeypatch.setattr(socket, "create_connection", refuse("socket.create_connection"))
+    monkeypatch.setattr(socket.socket, "connect", refuse("socket.connect"))
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse("socket.connect_ex"))
+    for scraper in (scrape, scrape_ufc):
+        monkeypatch.setattr(scraper, "time", _NoSleep())
 
 
 @pytest.fixture
