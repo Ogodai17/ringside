@@ -572,7 +572,8 @@ def main():
     # A saved card that hasn't started and that ESPN's calendar no longer
     # lists at all is taken off, as it always was. Said out loud, because if
     # ESPN lists it again later it will be read as a new card.
-    accounted_for = listed_now | {fight_identity.event_id(m) for m in moved}
+    accounted_for = listed_now | {fight_identity.event_id(m) for m in moved} | {
+        fight_identity.event_id(ev) for ev in results}
     for old in saved:
         try:
             to_come = (parse_iso(old.get("start") or "") - now).total_seconds() > -12 * 3600

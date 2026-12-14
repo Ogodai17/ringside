@@ -1420,3 +1420,17 @@ def test_a_card_espn_no_longer_lists_at_all_is_taken_off_and_the_run_says_so(tmp
     assert capsys.readouterr().out.count("::warning title=UFC card no longer listed::UFC 335 (2026-12-12)") == 1
     run_main(tmp_path, monkeypatch)
     assert "::warning" not in capsys.readouterr().out             # said once, not on every run after
+
+
+def test_a_card_read_from_a_calendar_entry_without_a_number_is_not_reported_gone(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """ESPN's calendar can list a card without its event number; the card is
+    then found on the scoreboard by its name. It is in the file — the run
+    must not say it was taken off."""
+    without_number = cal_entry("UFC 335: Oliveira vs. Lopes", "", 2026, 12, 13, 1)
+    monkeypatch.setattr(su, "get_calendar", lambda: [without_number])
+    feed({"20261212": scheduled_ufc335()})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)["events"]
+    again = run_main(tmp_path, monkeypatch)["events"]
+    assert again == first and [e["source_id"] for e in again] == ["600061401"]
+    assert "::warning" not in capsys.readouterr().out
