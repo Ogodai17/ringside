@@ -66,6 +66,48 @@ def test_a_guests_pick_on_a_cancelled_bout_is_refunded_although_the_site_no_long
     assert guest_side.outcomes(guest_side.settle(ev, new, [guest_side.pick("winner", "G")])) == {("winner", "G"): "pending"}
 
 
+# ── a whole card that is off the schedule ───────────────────────────────────
+
+_TAB_DRIVER = """
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const els = {};
+const document = { getElementById: id => (els[id] ??= {innerHTML: ''}) };
+const AFFILIATE_URL = '', DB = null;
+let activeEventIdx = 0, events = [];
+function fanBadge(){ return ''; } function scorecardHtml(){ return ''; } function takesHtml(){ return ''; }
+function loadCommunity(){} function loadTakes(){}
+%s
+events = input.events.map((ev, i) => mapEvent(ev, i));
+const out = [];
+for (let i = 0; i < events.length; i++) {
+  switchEvent(i);
+  out.push({says: events[i].offSchedule, header: els['eventHeader'].innerHTML});
+}
+process.stdout.write(JSON.stringify({events: out, tabs: els['eventPicker'].innerHTML.split('<div class="event-tab').slice(1)}));
+"""
+
+
+def test_the_event_tab_and_the_card_header_say_when_a_card_is_off_the_schedule_or_cancelled():
+    """Otherwise a visitor sees a card full of greyed-out bouts and nothing
+    that says why."""
+    listed = event(fight("A", "B"))
+    off = event(fight("C", "D"), name="ONE Gone Night", unlisted={"since": "2026-12-13T10:00:00Z", "reads": 2})
+    called_off = event(fight("E", "F", result=dict(VOID)), name="ONE Called Off",
+                       unlisted={"since": "2026-12-10T10:00:00Z", "reads": 3, "cancelled": "2026-12-13T10:00:00Z"})
+    source = guest_side.TEMPLATE.read_text(encoding="utf-8")
+    names = ("esc", "hashName", "genOdds", "fightKey", "pickSide", "mapFight", "mapEvent", "fmtDate", "eventLocked",
+             "discClass", "discLabel", "renderEventPicker", "switchEvent", "renderFights")
+    got = guest_side.run_node(_TAB_DRIVER % "\n".join(guest_side.js_function(name, source) for name in names),
+                              {"events": [listed, off, called_off]})
+    assert [e["says"] for e in got["events"]] == ["", "off the schedule for now", "cancelled"]
+    tabs, headers = got["tabs"], [e["header"] for e in got["events"]]
+    assert len(tabs) == 3
+    for where in (tabs, headers):
+        assert "off the schedule" not in where[0] and "cancelled" not in where[0]
+        assert " · off the schedule for now" in where[1]
+        assert " · cancelled" in where[2] and "off the schedule" not in where[2]
+
+
 # ── placing a pick ──────────────────────────────────────────────────────────
 
 _PLACE_DRIVER = """

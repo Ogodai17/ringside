@@ -54,7 +54,7 @@ def run(tmp_path, monkeypatch, one_today):
     one onefc.com says doesn't exist. Returns the events the run wrote, by
     name; a run that stops (events page down) returns None and leaves the
     file alone. run.asked lists the addresses the last run asked for."""
-    def go(when, served, listed=(FF183, FN50), most=4):
+    def go(when, served, listed=(FF183, FN50), most=4, args=()):
         by_url = {scrape.EVENTS_URL: listing(*listed) if listed is not None else None}
         by_url.update({ONE_URL.format(slug=slug): html for slug, html in served.items()})
         go.asked = []
@@ -67,7 +67,7 @@ def run(tmp_path, monkeypatch, one_today):
             return BeautifulSoup(by_url[url], "html.parser") if by_url.get(url) else None
         monkeypatch.setattr(scrape, "fetch", fake_fetch)
         one_today(when)
-        monkeypatch.setattr("sys.argv", ["scrape.py", "--out", str(tmp_path / "data"), "--max", str(most)])
+        monkeypatch.setattr("sys.argv", ["scrape.py", "--out", str(tmp_path / "data"), "--max", str(most), *args])
         try:
             scrape.main()
         except SystemExit:
@@ -620,3 +620,79 @@ def test_a_key_retired_in_the_ufc_file_is_not_given_to_a_one_bout_either(run, tm
     assert "::notice title=ONE cancelled bout booked again::" in capsys.readouterr().out
     assert "retired_keys" not in saved_file(tmp_path)                  # the ONE file's own list is only its own
     assert json.loads((tmp_path / "data" / "ufc_events.json").read_text(encoding="utf-8"))["retired_keys"] == {usual: "2026-11-30"}
+
+
+# ── small rules of the whole-card bookkeeping that nothing else pins ────────
+
+def test_a_card_that_is_listed_again_loses_its_mark_even_when_its_page_cannot_be_read(run, capsys):
+    """Off the schedule on one run; on the next it is on the events page
+    again, but its own page doesn't load. It is on the schedule — the mark
+    goes, and the card is otherwise exactly as saved. (With the mark left
+    on, the card would stay "off the schedule" and closed for picks until a
+    run could read its page.)"""
+    first = run("2026-12-08T10:00", FULL)
+    out = run("2026-12-09T10:00", {FF183: page(FF183), FN50: GONE}, listed=(FF183,))
+    assert out[FN50_NAME]["unlisted"] == {"since": "2026-12-09T10:00:00Z", "reads": 1}
+    capsys.readouterr()
+    out = run("2026-12-10T10:00", {FF183: page(FF183), FN50: None})          # listed again, page down
+    assert out[FN50_NAME] == first[FN50_NAME] and "unlisted" not in out[FN50_NAME]
+    assert f"::warning title=ONE card not updated::{FN50_NAME}" in capsys.readouterr().out
+
+
+def test_a_card_off_the_events_page_takes_its_name_and_venue_from_its_own_page(run, tmp_path):
+    """Its own page still shows the card, so the card is updated from that
+    page like a listed one — the venue it names today, not the one saved."""
+    first = run("2026-12-08T10:00", FULL)
+    data = saved_file(tmp_path)
+    next(e for e in data["events"] if e["name"] == FN50_NAME)["venue"] = "Some Other Hall, Elsewhere"
+    (tmp_path / "data" / "events.json").write_text(json.dumps(data), encoding="utf-8")
+    out = run("2026-12-09T10:00", FULL, listed=(FF183,))
+    assert out[FN50_NAME]["venue"] == truth.EVENTS[FN50]["venue"] == first[FN50_NAME]["venue"]
+
+
+def test_a_cancelled_card_without_a_date_leaves_the_file_14_days_after_it_was_called_off(tmp_path, monkeypatch, one_today):
+    """A card with a date leaves the file 14 days after that date. One that
+    never had a date can't: it goes 14 days after it was declared cancelled
+    (otherwise it would sit in the file for good)."""
+    url = ONE_URL.format(slug="one-undated-night")
+    undated = {"name": "ONE Undated Night", "date": "", "url": url, "status": "upcoming",
+               "unlisted": {"since": "2026-12-01T10:00:00Z", "reads": 3, "cancelled": "2026-12-03T10:00:00Z"},
+               "fights": [{"key": "fgone1", "result": dict(VOID), "fighter_a": {"name": "A"}, "fighter_b": {"name": "B"}}]}
+    out_file = tmp_path / "events.json"
+    out_file.write_text(json.dumps({"events": [undated]}), encoding="utf-8")
+
+    def gone(asked, retries=2):
+        scrape.NO_SUCH_PAGE.add(asked)
+        return None
+    monkeypatch.setattr(scrape, "fetch", gone)
+    at = lambda day: scrape.datetime.fromisoformat(day + "T10:00:00+00:00")
+    one_today("2026-12-16")
+    kept = scrape.recheck_recent_events(out_file, set(), now=at("2026-12-16"))             # 13 days on: still there
+    assert [e["name"] for e in kept] == ["ONE Undated Night"]
+    assert kept[0]["unlisted"]["cancelled"] == "2026-12-03T10:00:00Z" and kept[0]["fights"][0]["result"] == VOID
+    one_today("2026-12-17")
+    assert scrape.recheck_recent_events(out_file, set(), now=at("2026-12-17")) == []       # 14 days on: gone
+    # a cancelled card WITH a date is not touched by this rule: it stays until 14 days after that date
+    dated = {**undated, "date": "2026-12-30"}
+    out_file.write_text(json.dumps({"events": [dated]}), encoding="utf-8")
+    assert [e["name"] for e in scrape.recheck_recent_events(out_file, set(), now=at("2026-12-17"))] == ["ONE Undated Night"]
+
+
+def test_a_card_read_only_to_look_for_a_moved_one_costs_no_profile_fetches(run, monkeypatch):
+    """A saved card is missing from the events page, so the cards further
+    down the list than --max are read too — only to see whether one of them
+    is the missing card under a new address. One that isn't ours is not
+    taken, so with --enrich none of its fighters' profile pages is fetched
+    (some 25 requests for nothing, on every run)."""
+    import time as real_time
+    quiet = SimpleNamespace(sleep=lambda seconds: None, strftime=real_time.strftime, gmtime=real_time.gmtime)
+    run("2026-12-08T10:00", FULL)
+    monkeypatch.setattr(scrape, "time", quiet)                                # --enrich pauses between profile pages
+    out = run("2026-12-09T10:00", {FF183: page(FF183), FF182: page(FF182), FN50: GONE}, listed=(FF183, FF182), most=1,
+              args=("--enrich",))
+    assert ONE_URL.format(slug=FF182) in run.asked and truth.EVENTS[FF182]["name"] not in out      # read, and not taken
+    profiles = lambda slug: {a["href"] for a in BeautifulSoup(page(slug), "html.parser").select("div.event-matchup a.face[href]")}
+    only_on_182 = profiles(FF182) - profiles(FF183)
+    assert len(only_on_182) > 10
+    assert profiles(FF183) & set(run.asked)                                   # the card we do take is enriched
+    assert not only_on_182 & set(run.asked)

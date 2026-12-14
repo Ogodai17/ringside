@@ -544,3 +544,54 @@ def test_a_key_retired_in_the_one_file_is_not_given_to_a_ufc_bout_either(run, tm
     assert [x["key"] for i, x in enumerate(out["fights"]) if i != 3] == [x["key"] for i, x in enumerate(first["fights"]) if i != 3]
     assert "::notice title=UFC cancelled bout booked again::" in capsys.readouterr().out
     assert "retired_keys" not in whole_file(tmp_path)
+
+
+# ── small rules of the whole-card bookkeeping that nothing else pins ────────
+
+def test_a_card_that_is_back_on_the_calendar_loses_its_mark_even_when_espn_gives_no_answer_for_it(run, capsys):
+    """Off the calendar and the scoreboard on one run; on the next it is on
+    the calendar again, but ESPN doesn't answer for its day. It is on the
+    schedule — the mark goes, and the card is otherwise exactly as saved."""
+    first = run("2026-12-01T10:00", {**FULL, **FN_DONE}, (CAL_FN, CAL_335))
+    out = run("2026-12-02T10:00", {"20261212": NO_CARD, **FN_DONE}, (CAL_FN,))
+    assert out[UFC335]["unlisted"] == {"since": "2026-12-02T10:00:00Z", "reads": 1}
+    capsys.readouterr()
+    out = run("2026-12-03T10:00", FN_DONE, (CAL_FN, CAL_335))             # listed again; no answer for the 12th
+    assert out[UFC335] == first[UFC335] and "unlisted" not in out[UFC335]
+    assert "::warning title=UFC card not updated::UFC 335" in capsys.readouterr().out
+
+
+def test_a_card_the_calendar_lists_without_its_number_is_not_taken_for_gone(run, capsys):
+    """ESPN's calendar sometimes lists an event without its number. Such an
+    entry can't be matched with the saved card by number — but the card IS
+    on the calendar, by its title. When the scoreboard then doesn't show it
+    on this run, that is not "the card is gone": it is kept as saved and
+    nothing is counted against it."""
+    first = run("2026-12-01T10:00", {**FULL, **FN_DONE}, (CAL_FN, CAL_335))
+    without_number = {**CAL_335, "id": None}
+    capsys.readouterr()
+    out = run("2026-12-02T10:00", {"20261212": NO_CARD, **FN_DONE}, (CAL_FN, without_number))
+    assert out[UFC335] == first[UFC335] and "unlisted" not in out[UFC335]
+    said = capsys.readouterr().out
+    assert "no longer listed" not in said and "not on ESPN's calendar" not in said
+
+
+def test_a_run_that_could_only_read_a_kept_finished_card_still_writes_the_file(run):
+    """The calendar's own cards give no answer in this run. A finished card
+    that is kept because one bout still has no result IS read, and its late
+    result arrives: that counts as a card read, so the file is written. (A
+    run that read nothing at all stops red and leaves the file alone.)"""
+    late = board("20261205", scheduled=False)
+    comp = late["events"][0]["competitions"][3]
+    comp["status"]["type"] = {"name": "STATUS_SCHEDULED", "completed": False}
+    for c in comp["competitors"]:
+        c["winner"] = False
+    first = run("2026-12-07T10:00", {**FULL, "20261205": late}, (CAL_FN, CAL_335))
+    assert bout(first[FIGHT_NIGHT], comp["id"])["result"] is None
+    january = cal_entry("UFC 336: Somebody vs. Somebody Else", "600070001", 2027, 1, 24, 3)
+    out = run("2026-12-15T10:00", FN_DONE, (january,))                    # nothing for January's card yet, nor for UFC 335
+    assert out is not None, "the run stopped without writing although it read a card"
+    assert bout(out[FIGHT_NIGHT], comp["id"])["result"]["winner"] in ("a", "b")
+    assert out[UFC335] == first[UFC335]
+    # and with nothing read at all, the run does stop and the file stays
+    assert run("2026-12-16T10:00", {}, (january,)) is None
