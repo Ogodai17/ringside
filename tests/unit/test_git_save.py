@@ -320,6 +320,24 @@ def test_a_fetch_that_fails_is_tried_again_too(world, monkeypatch, no_waiting):
     assert world.on_origin("data/events.json") == "fresh\n"
 
 
+def test_a_push_that_hangs_counts_as_a_failed_try(world, monkeypatch, no_waiting):
+    """A connection to GitHub that never answers must not hold the job (and
+    every run queued behind it) for hours."""
+    write(world.runner, {"data/events.json": "fresh\n"})
+    real, hung = subprocess.run, []
+
+    def run(cmd, **kw):
+        if cmd[:2] == ["git", "push"] and not hung:
+            hung.append(kw.get("timeout"))
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(git_save.subprocess, "run", run)
+    assert git_save.save(world.runner, SITE, "data") == 0
+    assert hung == [git_save.NET_TIMEOUT] and 0 < git_save.NET_TIMEOUT <= 300
+    assert no_waiting == [2] and world.on_origin("data/events.json") == "fresh\n"
+
+
 def test_not_on_a_branch_is_an_error_not_a_crash(world, capsys):
     write(world.runner, {"data/events.json": "fresh\n"})
     g(world.runner, "checkout", "-q", "--detach")

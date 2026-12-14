@@ -55,6 +55,7 @@ from pathlib import Path
 
 ATTEMPTS = 4
 WAITS = (2, 5, 10)        # seconds to wait after the 1st, 2nd and 3rd failed try
+NET_TIMEOUT = 120         # seconds one fetch or push may take before it counts as failed
 BOT_NAME = "Pick A Fight Bot"
 BOT_EMAIL = "bot@pickafight.now"
 
@@ -66,9 +67,11 @@ class GitError(Exception):
 
 
 def git(repo: Path, *args: str, index: str | None = None, stdin: bytes | None = None,
-        check: bool = True) -> subprocess.CompletedProcess:
+        check: bool = True, timeout: int | None = None) -> subprocess.CompletedProcess:
     """Run one git command in `repo`. `index` points git at a scratch staging
-    area, so the checkout's own staging area is never touched."""
+    area, so the checkout's own staging area is never touched. `timeout`
+    is for the commands that talk to GitHub: a connection that hangs must
+    count as a failed try, not hold the whole job up for hours."""
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     if index:
         env["GIT_INDEX_FILE"] = index
@@ -76,7 +79,10 @@ def git(repo: Path, *args: str, index: str | None = None, stdin: bytes | None = 
     env.setdefault("GIT_AUTHOR_EMAIL", BOT_EMAIL)
     env.setdefault("GIT_COMMITTER_NAME", BOT_NAME)
     env.setdefault("GIT_COMMITTER_EMAIL", BOT_EMAIL)
-    r = subprocess.run(["git", *args], cwd=repo, env=env, input=stdin, capture_output=True)
+    try:
+        r = subprocess.run(["git", *args], cwd=repo, env=env, input=stdin, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        r = subprocess.CompletedProcess(args, 124, b"", f"no answer after {timeout} seconds".encode())
     if check and r.returncode != 0:
         raise GitError(f"git {args[0]} failed: {r.stderr.decode('utf-8', 'replace').strip()[:500]}")
     return r
@@ -148,7 +154,7 @@ def _push_on_top(repo: Path, start: str, mine: str, changed: list[str], message:
             print(f"Try {attempt} of {attempts} in {wait} s ({why}).")
             time.sleep(wait)
 
-        r = git(repo, "fetch", "--no-tags", remote, f"+refs/heads/{branch}:{tracking}", check=False)
+        r = git(repo, "fetch", "--no-tags", remote, f"+refs/heads/{branch}:{tracking}", check=False, timeout=NET_TIMEOUT)
         if r.returncode != 0:
             why = "could not read the newest version of the branch: " + r.stderr.decode("utf-8", "replace").strip()[-300:]
             continue
@@ -182,7 +188,7 @@ def _push_on_top(repo: Path, start: str, mine: str, changed: list[str], message:
         commit = out(git(repo, "commit-tree", tree, "-p", tip, "-m", message))
 
         # An ordinary push: GitHub refuses it if the branch moved since the fetch above.
-        r = git(repo, "push", remote, f"{commit}:refs/heads/{branch}", check=False)
+        r = git(repo, "push", remote, f"{commit}:refs/heads/{branch}", check=False, timeout=NET_TIMEOUT)
         if r.returncode == 0:
             print(f"Saved to {remote}/{branch} as {commit[:10]}" + (f" (on try {attempt})." if attempt > 1 else "."))
             return OK

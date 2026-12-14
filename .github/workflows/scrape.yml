@@ -113,6 +113,7 @@ jobs:
       - name: Save data and pages
         id: save
         continue-on-error: true
+        timeout-minutes: 10
         run: >-
           python scraper/git_save.py
           -m "Update fight card data $(date -u +%Y-%m-%d)"
@@ -158,6 +159,7 @@ jobs:
         id: savefeed
         if: steps.feed.outcome == 'success' || steps.feed.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 10
         run: >-
           python scraper/git_save.py
           -m "Update Discord feed memory $(date -u +%Y-%m-%d)"

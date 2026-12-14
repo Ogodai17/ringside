@@ -163,6 +163,8 @@ def test_both_saves_go_through_the_retrying_script_and_nothing_pushes_by_hand(st
     by = {s["short"]: s for s in steps}
     assert "scraper/git_save.py" in by["save"]["run"] and "scraper/git_save.py" in by["savefeed"]["run"]
     assert 'Update fight card data $(date -u +%Y-%m-%d)' in by["save"]["run"]      # the commit message is unchanged
+    # A save that hangs must not hold up the job, or the runs queued behind it.
+    assert by["save"]["timeout-minutes"] <= 15 and by["savefeed"]["timeout-minutes"] <= 15
 
 
 def test_the_two_saves_never_save_each_others_files(steps):
