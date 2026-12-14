@@ -308,10 +308,16 @@ def result_line(fight: dict) -> str:
         return ""
     if r.get("winner") == "void":
         return '\n      <div class="result-badge">Bout cancelled</div>'
-    fa, fb = fight["fighter_a"], fight["fighter_b"]
-    who = h(fa["name"]) if r.get("winner") == "a" else h(fb["name"]) if r.get("winner") == "b" else "Draw"
-    how = h(r.get("method") or "finish")
     rnd = f" (Round {int(r['round'])})" if r.get("round") else ""
+    if r.get("winner") not in ("a", "b"):
+        # Nobody won. The scrapers write a draw and a No Contest both as
+        # winner 'draw' and tell them apart by the method; picks on either
+        # are refunded. ("Draw wins via No Contest" is what this used to say.)
+        what = "No Contest" if r.get("method") == "No Contest" else "Draw"
+        return f'\n      <div class="result-badge">Result: {what}{rnd} — picks refunded</div>'
+    fa, fb = fight["fighter_a"], fight["fighter_b"]
+    who = h(fa["name"]) if r.get("winner") == "a" else h(fb["name"])
+    how = h(r.get("method") or "finish")
     return f'\n      <div class="result-badge">Result: {who} wins via {how}{rnd}</div>'
 
 
