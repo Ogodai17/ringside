@@ -22,10 +22,9 @@ from saved import load_espn
 
 CARDS = list(truth.BOUTS)
 # A result that says "no winner". settle_all() gives signed-in players their
-# stake back for either spelling; the site's own code for guests does so only
-# for 'void' (bug G1, test_guest_settlement.py). So the tests below check that
-# the scraper REPORTED the bout, not that every player was refunded — the
-# guest side of these same bouts is tested in test_guest_settlement.py.
+# stake back for either spelling, and so does the site's own code for guests.
+# The tests below check that the scraper REPORTED the bout — the guest side
+# of these same bouts is tested in test_guest_settlement.py.
 NO_WINNER = ("draw", "void")
 
 

@@ -5,19 +5,21 @@ templates/index.html, run as written (see guest_side.py; needs Node).
 Picks are settled in two places. Signed-in picks: settle_all() in
 supabase/setup.sql, which gives the stake back on every market when the
 result's winner is 'void' OR 'draw'. Guest picks: the site's own code in the
-browser, which gives it back only for 'void'. So a result the scraper reports
-as a draw or a No Contest is refunded to one kind of player and not the other.
+browser, which has to do the same — a guest's pick is settled once, in their
+own browser, and can't be settled again afterwards. (Until the scrapers
+started reporting draws and No Contests it gave the stake back only for
+'void': bug G1.)
 
-Each pick below stakes 100 from a balance of 5000. Tests marked
-xfail(strict=True) describe what the site SHOULD do for a known bug; the fix
-for that bug removes the marker.
+Each pick below stakes 100 from a balance of 5000.
 """
+import json
+
 import pytest
 
 import scrape_ufc
 import guest_side as guest
 from guest_side import START_BALANCE, STAKE, pick
-from saved import load_espn
+from saved import ROOT, load_espn
 
 A, B = "Tang Kai", "Enkh-Orgil Baatarkhuu"
 LOST_ALL = START_BALANCE - 10 * STAKE        # every_market() makes ten picks
@@ -115,11 +117,10 @@ def test_signed_in_visitors_are_left_to_the_server():
 
 # ── G1: a draw or a No Contest must give guests their stake back too ────────
 
-G1 = ("G1 (found in review, not in the original bug list): resolveResults() in templates/index.html "
-      "refunds only winner 'void'. For winner 'draw' — which is how the scrapers report both a draw and a "
-      "No Contest — it marks winner picks lost, and when the method is 'No Contest' or the bout is flagged "
-      "as a finish it pays \"Doesn't go the distance\" / the round as a win. settle_all() refunds every "
-      "market for a draw, so guests and signed-in players are settled differently")
+# G1 as it was: resolveResults() refunded only winner 'void'. For winner 'draw'
+# — which is how the scrapers report both a draw and a No Contest — it marked
+# winner picks lost, and when the method was 'No Contest' or the bout was
+# flagged as a finish it paid "Doesn't go the distance" / the round as a win.
 
 DRAWN = {
     "ONE draw sticker": {"winner": "draw", "method": "Draw", "round": 3},
@@ -154,7 +155,6 @@ def test_drawn_shapes_are_what_the_scrapers_write(parse_one, parse_ufc):
     assert said(scrape_ufc.parse_bout(comp, 1)["result"]) == said(DRAWN["UFC draw"])
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=G1)
 @pytest.mark.parametrize("shape", list(DRAWN))
 def test_draw_or_no_contest_gives_guests_every_stake_back(shape):
     got, balance = settle_all_markets(DRAWN[shape])
@@ -163,24 +163,37 @@ def test_draw_or_no_contest_gives_guests_every_stake_back(shape):
 
 
 # ── the real no-winner bouts in the saved pages, start to finish ────────────
-# scraper output -> the site's settlement. The scrapers now report all three
-# (A2 / A4 fixed: winner 'draw', which settle_all() refunds for signed-in
-# players). These stay red until guests are refunded for it too (G1).
+# scraper output -> the site's settlement. The scrapers report all three as
+# winner 'draw' (A2 / A4), which settle_all() refunds for signed-in players
+# and resolveResults() for guests.
 
 def refunded_in_full(event, fight):
     settled = guest.settle(event, fight, guest.every_market(fight))
     return set(guest.outcomes(settled).values()) == {"void"} and settled["balance"] == START_BALANCE
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="G1: FF181's No Contest is reported as winner 'draw' "
-                   "(method 'No Contest'), and resolveResults() marks guests' picks on a draw lost instead of refunding them")
 def test_guest_picks_on_the_ff181_no_contest_are_refunded(parse_one):
     event = parse_one("one-friday-fights-181")
     assert refunded_in_full(event, event["fights"][5])
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="G1: a finished UFC bout with no winner is reported as winner "
-                   "'draw', and resolveResults() marks guests' picks on a draw lost instead of refunding them")
+@pytest.mark.parametrize("data_file,promotion", [("events.json", "ONE"), ("ufc_events.json", "UFC")])
+def test_every_no_winner_result_in_the_data_files_refunds_guests(data_file, promotion):
+    """The data files are published as they are committed, and a guest's
+    browser settles against them the moment the site loads. So whatever
+    no-winner result sits in data/ right now has to give every stake back
+    with the site's code as it is in this same commit. (When this was
+    written that was FF181's No Contest, restored by hand in the change that
+    taught the scrapers to report one; the files move on with every scrape,
+    so no bout is named here.)"""
+    events = json.loads((ROOT / "data" / data_file).read_text(encoding="utf-8"))["events"]
+    for ev in events:
+        for fight in ev["fights"]:
+            if (fight.get("result") or {}).get("winner") in ("draw", "void"):
+                assert refunded_in_full({**ev, "promotion": ev.get("promotion") or promotion}, fight), (
+                    ev["name"], fight["fighter_a"]["name"], fight["result"])
+
+
 @pytest.mark.parametrize("card_key,a,b", [
     ("20261212", "Chase Hooper", "Chris Padilla"),       # stopped in round 2, no winner
     ("20261114", "Uroš Medić", "Kevin Holland"),         # three full rounds, no winner

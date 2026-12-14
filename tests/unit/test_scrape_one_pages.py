@@ -166,9 +166,8 @@ def test_no_contest_bout_keeps_its_fighters_and_gets_a_result(parse_one):
     assert (f["fighter_a"]["profile"], f["fighter_b"]["profile"]) == (
         truth.profile("kumanthong-jitmuangnon"), truth.profile("berkbarn-lookmuangpet"))
     # 'draw' is the convention for a no-winner result, 'void' the one for a
-    # cancelled bout. settle_all() refunds signed-in players for either;
-    # guests only for 'void' (bug G1) — whether guests get their stake back
-    # for this bout is tested in test_guest_settlement.py.
+    # cancelled bout. Both are refunded — to signed-in players by
+    # settle_all(), to guests by the site (test_guest_settlement.py).
     # The sticker gives no round, so there is none to store.
     assert f["result"] == {"winner": "draw", "method": "No Contest", "round": None}
 

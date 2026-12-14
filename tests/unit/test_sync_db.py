@@ -243,8 +243,8 @@ def test_method_draw_forces_a_draw_whatever_the_winner_says(rows):
 
 def test_no_contest_is_sent_as_a_draw(rows):
     """What scrape.py produces for a NO CONTEST marker. settle_all() refunds
-    every market on a 'draw' row, so signed-in players get their stake back;
-    guests don't (bug G1, test_guest_settlement.py)."""
+    every market on a 'draw' row, so signed-in players get their stake back
+    (guests: test_guest_settlement.py)."""
     row = rows(one=[{**ONE_EVENT, "fights": [fight(result={"winner": "draw", "method": "No Contest", "round": None})]}])[0]
     assert (row["result_winner"], row["result_method"]) == ("draw", "No Contest")
 

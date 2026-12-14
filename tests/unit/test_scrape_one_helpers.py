@@ -245,8 +245,8 @@ def test_draw_sticker():
 
 @pytest.mark.parametrize("text", ["NO CONTEST", "NC", "NO CONTEST NC"])
 def test_upper_case_no_contest_sticker(text):
-    """Reported as a draw with method 'No Contest'. Only settle_all() refunds
-    that; the site's own code for guests does not (bug G1, test_guest_settlement.py)."""
+    """Reported as a draw with method 'No Contest', which settle_all() and
+    the site's own code for guests both refund (test_guest_settlement.py)."""
     marks = {"fighter-a": mark(text), "fighter-b": mark(text)}
     assert scrape.result_from_marks(A, B, marks) == {"winner": "draw", "method": "No Contest", "round": None}
 
