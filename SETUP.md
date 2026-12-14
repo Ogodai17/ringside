@@ -135,6 +135,12 @@ never need to edit this file, but you can read it:
 A single webhook missing a single post does not turn the run red. It shows
 as a yellow warning and is retried by itself.
 
+One more yellow warning, which should never appear: *"Two events look like
+one to the Discord feed"*. Two different events on the calendar came with
+the same onefc.com page or the same ESPN number. Both are posted, so
+nothing is lost that day, but the feed can no longer tell those events
+apart — ask for help when you see it.
+
 ---
 
 # Username + password accounts (optional)
