@@ -146,6 +146,49 @@ def test_only_the_named_files_are_saved(world):
     assert (world.runner / FEED).read_text() == '{"posted": {"x": 1}}\n'
 
 
+def staged(repo):
+    """What `git commit` would take right now: the checkout's staging area."""
+    return g(repo, "diff", "--cached", "--name-only").splitlines()
+
+
+def test_the_checkouts_own_staging_area_is_never_used(world, no_waiting):
+    """The script builds its commit in a scratch staging area in a temp
+    folder. If it used the checkout's real one instead, that would be left
+    holding somebody else's newer files as "staged changes", and anything
+    in the job that looks at git afterwards would be looking at a mix."""
+    write(world.runner, {"data/events.json": '{"events": ["new"]}\n', "previews/b.html": "<p>b</p>\n"})
+    (world.runner / "previews/a.html").unlink()
+    push_as_someone_else(world.other, {"scraper/code.py": "print('v2')\n"})
+    assert staged(world.runner) == []
+    index_before = (world.runner / ".git" / "index").read_bytes()
+
+    assert git_save.save(world.runner, SITE, "Update fight card data", skip=[FEED]) == 0
+    assert world.on_origin("previews/b.html") == "<p>b</p>\n" and world.on_origin("scraper/code.py") == "print('v2')\n"
+    assert staged(world.runner) == [], "after a save nothing is staged in the checkout"
+    assert (world.runner / ".git" / "index").read_bytes() == index_before
+    # The run's files are still just "changed", exactly as the run left them.
+    changed = [line.split() for line in g(world.runner, "--no-optional-locks", "status", "--porcelain").splitlines()]
+    assert changed == [["M", "data/events.json"], ["D", "previews/a.html"], ["??", "previews/b.html"]]
+
+    # A clash and a push that fails leave it alone just the same.
+    write(world.runner, {"index.html": "<h1>mine</h1>\n"})
+    push_as_someone_else(world.other, {"index.html": "<h1>theirs</h1>\n"})
+    assert git_save.save(world.runner, SITE, "Update fight card data", skip=[FEED]) == 2
+    g(world.runner, "remote", "set-url", "--push", "origin", str(world.origin.parent / "gone.git"))
+    write(world.runner, {"previews/c.html": "<p>c</p>\n"})
+    assert git_save.save(world.runner, ["previews"], "Update fight card data") == 1
+    assert staged(world.runner) == []
+
+
+def test_something_staged_by_hand_is_neither_saved_nor_unstaged(world):
+    write(world.runner, {"scraper/code.py": "print('half done')\n", "data/events.json": "fresh\n"})
+    g(world.runner, "add", "scraper/code.py")
+    assert git_save.save(world.runner, SITE, "Update fight card data") == 0
+    assert world.files_in(world.tip()) == ["data/events.json"]
+    assert world.on_origin("scraper/code.py") == FILES["scraper/code.py"]
+    assert staged(world.runner) == ["scraper/code.py"]
+
+
 def test_new_and_removed_files_inside_a_folder_are_saved(world):
     write(world.runner, {"previews/b.html": "<p>b</p>\n", "sitemap.xml": "<urlset/>\n"})
     (world.runner / "previews/a.html").unlink()

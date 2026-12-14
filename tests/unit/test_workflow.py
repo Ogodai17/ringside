@@ -130,6 +130,51 @@ def test_what_starts_a_run_is_unchanged_except_for_tests(workflow):
     assert workflow["permissions"] == {"contents": "write", "pages": "write"}
 
 
+def test_nothing_else_can_start_a_run(workflow):
+    """Exactly three things start this job: the timetable, the "Run
+    workflow" button, and a push to main. In particular not a pull request:
+    a run started by one (pull_request_target) would hand the repository's
+    secrets and its write access to code nobody has reviewed yet."""
+    on = triggers(workflow)
+    assert set(on) == {"schedule", "workflow_dispatch", "push"}
+    assert on["workflow_dispatch"] is None, "the button takes no inputs"
+    assert set(on["push"]) == {"branches", "paths"}
+    assert list(workflow["jobs"]) == ["scrape"], "one job; a second one would not be covered by these tests"
+
+
+SECRETS = {"market": "ODDS_API_KEY", "sync": "SUPABASE_SECRET_KEY", "feed": "DISCORD_WEBHOOKS"}
+
+
+def test_each_secret_is_handed_to_the_one_step_that_needs_it(workflow, steps):
+    """A secret is only readable by the step that names it under `env`. The
+    database key belongs to the sync step alone and the webhook addresses to
+    the post step alone — not to the feed's test (which must never be able
+    to post to a real server), not to a save step, not to the whole job."""
+    assert "env" not in workflow and "env" not in workflow["jobs"]["scrape"] and "secrets" not in workflow["jobs"]["scrape"]
+    for s in steps:
+        want = {SECRETS[s["short"]]: "${{ secrets." + SECRETS[s["short"]] + " }}"} if s["short"] in SECRETS else None
+        assert s.get("env") == want, s["short"]
+        assert "secrets." not in s.get("run", "") and "secrets." not in str(s.get("with", "")), s["short"]
+    # ...and nowhere else in the file, in any form.
+    text = "\n".join(line.split("#")[0] for line in WORKFLOW.read_text(encoding="utf-8").splitlines())
+    assert text.count("secrets.") == len(SECRETS) and "secrets[" not in text and "toJSON(secrets" not in text.replace(" ", "")
+    assert "GITHUB_TOKEN" not in text and "github.token" not in text
+
+
+def test_the_commands_that_guard_or_spend_are_exactly_these(steps):
+    """The feed's own test is the gate in front of the Discord post: with
+    "|| true" on the end, or any other softening, it could never stop a
+    broken feed. The three commands that settle picks or post are pinned
+    too, so nothing can be slipped in beside them."""
+    by = {s["short"]: s for s in steps}
+    assert by["feedtest"]["run"] == "python tests/discord_feed_test.py"
+    assert by["sync"]["run"] == "python scraper/sync_db.py"
+    assert by["feed"]["run"] == "python scraper/discord_feed.py"
+    for short in ("feedtest", "sync", "feed", "save", "savefeed"):
+        assert not re.search(r"\|\||&&|;|\bexit\b|\btrue\b", by[short]["run"]), short
+        assert "shell" not in by[short] and "working-directory" not in by[short], short
+
+
 def test_the_checkout_takes_the_newest_commit_of_the_branch(steps):
     """A run that waited in the queue must not start from the commit that was
     newest when it was queued: the run before it has pushed data since."""

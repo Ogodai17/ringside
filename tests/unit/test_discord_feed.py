@@ -378,6 +378,35 @@ def test_the_same_webhook_written_twice_is_posted_to_once(run, discord):
     assert list(run.state()["webhooks"]) == [fp(HOOK_A)]
 
 
+@pytest.mark.parametrize("address", [
+    f"http://discord.com/api/webhooks/444444444444444444/{TOKEN_C}",        # a real address typed without the "s"
+    f"http://example.com/hook/{TOKEN_C}",
+    f"HTTP://discord.com/api/webhooks/444444444444444444/{TOKEN_C}",
+    f"ftp://discord.com/api/webhooks/444444444444444444/{TOKEN_C}",
+    f"discord.com/api/webhooks/444444444444444444/{TOKEN_C}",
+], ids=["http discord", "http elsewhere", "HTTP in capitals", "ftp", "no scheme"])
+def test_a_webhook_that_is_not_https_is_ignored_not_posted_to(run, discord, address):
+    """Over plain http the address — which works like a password — and the
+    post would cross the internet readable by anyone on the way. Such an
+    entry is skipped with a warning that does not repeat it."""
+    week(run)
+    code, said = run("2026-12-12", [address, HOOK_A])
+    assert code == 0
+    assert discord.tried == [HOOK_A, HOOK_A], "only the https webhook was posted to (cards, results)"
+    assert "::warning title=Discord webhook ignored::Entry 1 of the DISCORD_WEBHOOKS secret" in said
+    assert TOKEN_C not in said and "444444444444444444" not in said
+    assert list(run.state()["webhooks"]) == [fp(HOOK_A)]
+
+
+@pytest.mark.parametrize("address", ["http://127.0.0.1:8123/hookA", "http://localhost:8123/hookA"])
+def test_plain_http_is_accepted_for_this_computer_only(run, discord, address):
+    """tests/discord_feed_test.py, the gate in the workflow, posts to a
+    little web server it starts on the same machine."""
+    week(run)
+    code, said = run("2026-12-12", [address])
+    assert code == 0 and "::warning" not in said and discord.tried == [address, address]
+
+
 def test_no_webhooks_configured_skips_and_leaves_the_memory_alone(run, discord):
     week(run)
     code, said = run("2026-12-12", [])
