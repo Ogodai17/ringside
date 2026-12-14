@@ -28,7 +28,9 @@ the workflow commits. The memory is kept per webhook:
     the next run. The ones that already have it never get it twice.
   • An event is remembered by where it comes from (its onefc.com page, its
     ESPN event number), not by its title, so renaming an event neither posts
-    it twice nor hides the next event with the same name.
+    it twice nor hides the next event with the same name. Only an event
+    whose link is missing or written in a way the feed does not know is
+    remembered by its title and day (see event_source).
   • A webhook is written down only as a 12-character fingerprint (see
     webhook_fingerprint), never as its address: the file is public.
   • A webhook you add later gets this week's cards on its first run (one
@@ -137,23 +139,47 @@ def event_day(ev: dict) -> date | None:
         return None
 
 
+# The two kinds of address the feed knows an event by. Both are written out
+# in full on purpose: an address in any other shape is NOT guessed at (see
+# event_source).
+ESPN_EVENT_LINK = re.compile(r"^https?://(?:[a-z0-9-]+\.)*espn\.com/mma/fightcenter/_/id/(\d+)(?=$|[/?#])", re.I)
+ONE_EVENT_LINK = re.compile(r"^https?://(?:[a-z0-9-]+\.)*onefc\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?events/"
+                            r"([a-z0-9][a-z0-9-]*)/?(?=$|[?#])", re.I)
+
+
 def event_source(ev: dict) -> str:
     """A name for the event that stays the same when its title changes: where
     it comes from. ONE gives every event its own page on onefc.com, ESPN
     gives every UFC event a number; both keep them when the event is renamed
-    or its headline bout changes. (ESPN writes the same address with and
-    without "/league/ufc" on the end, so only the number is used.)"""
-    url = (ev.get("url") or "").strip()
-    m = re.search(r"espn\.com/.*?/id/(\d+)", url)
+    or its headline bout changes.
+
+    Looked for in this order:
+      1. ESPN's own number for a UFC event, when the scraper saved it with
+         the event ("source_id"). Then the link does not matter at all.
+      2. The number in an ESPN fight-centre link, .../mma/fightcenter/_/id/
+         <number> (ESPN writes it with and without "/league/ufc" on the end).
+      3. The page name in a onefc.com link, .../events/<page name>/.
+      4. Anything else — no link, or a link written in a way this feed has
+         never seen: the event's title and day.
+
+    Step 4 is deliberately not clever. A link in an unknown shape might be
+    the same for every event (a general "fight centre" page, say). Filing
+    events under such a link would make every later event look "already
+    posted", and the feed would go quiet without any error. Title and day
+    can at worst post a renamed event once more; they can never hide one."""
+    promotion = str(ev.get("promotion") or "").upper()
+    saved = ev.get("source_id")
+    if promotion == "UFC" and isinstance(saved, (str, int)) and str(saved).strip().isdigit():
+        return "espn:" + str(saved).strip()
+    url = ev.get("url")
+    url = url.strip() if isinstance(url, str) else ""
+    m = ESPN_EVENT_LINK.match(url)
     if m:
         return "espn:" + m.group(1)
-    m = re.search(r"onefc\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?events/([^/?#]+)", url, re.I)
+    m = ONE_EVENT_LINK.match(url)
     if m:
         return "one:" + m.group(1).lower()
-    if url:
-        return "url:" + re.sub(r"^[a-z]+://", "", url.split("#")[0].split("?")[0], flags=re.I).rstrip("/").lower()
-    # No address at all: the title and the day are the best there is.
-    return f"title:{event_slug(ev)}@{ev.get('date', '')[:10]}"
+    return f"title:{event_slug(ev)}@{str(ev.get('date') or '')[:10]}"
 
 
 def item_key(kind: str, ev: dict) -> str:
@@ -414,13 +440,27 @@ def clamp(s: str, n: int) -> str:
 # ---------- selection ----------
 
 def one_per_source(events: list[dict]) -> list[dict]:
-    """The same event listed twice is still one announcement."""
-    seen, out = set(), []
+    """The same event listed twice is still one announcement.
+
+    "The same event" means the same source AND the same title and day. Two
+    listings that share a source but differ in title or day should not
+    happen — but if they ever do, they may be two different events, and
+    leaving one out would hide it without a trace. So both are kept and a
+    yellow warning says so."""
+    first: dict[str, tuple] = {}
+    out = []
     for ev in events:
-        src = event_source(ev)
-        if src not in seen:
-            seen.add(src)
-            out.append(ev)
+        src, what = event_source(ev), (event_title(ev), str(ev.get("date") or "")[:10])
+        if src not in first:
+            first[src] = what
+        elif first[src] == what:
+            continue                                   # listed twice: one announcement
+        else:
+            print(f"::warning title=Two events look like one to the Discord feed::\"{first[src][0]}\" "
+                  f"({first[src][1]}) and \"{what[0]}\" ({what[1]}) both come from the same source ({src}). "
+                  f"Both are posted rather than risk leaving one out. If they really are two different events, "
+                  f"the feed can no longer tell this source's events apart — ask for help.")
+        out.append(ev)
     return out
 
 
@@ -708,8 +748,9 @@ def main(argv: list[str] | None = None) -> int:
                 state["webhooks"].setdefault(h.fingerprint, {"first_seen": stamp, "failed_runs": 0})
             deliveries = plan(state, hooks, cards, results)
         else:   # no webhooks to hand: show what is new to everybody
-            deliveries = [(kind, evs, []) for kind, evs in (("card", pick_cards(events, state, today)),
-                                                           ("results", pick_results(events, state, today))) if evs]
+            new = {kind: [ev for ev in due if not posted_anywhere(state, kind, ev)]
+                   for kind, due in (("card", cards), ("results", results))}
+            deliveries = [(kind, evs, []) for kind, evs in new.items() if evs]
         if not deliveries:
             print(f"nothing new to post for {today}")
         for kind, evs, group in deliveries:
@@ -739,7 +780,8 @@ def main(argv: list[str] | None = None) -> int:
     if not deliveries:
         print(f"nothing new to post for {today}")
 
-    need_verdicts = one_per_source([ev for kind, evs, _ in deliveries if kind == "results" for ev in evs])
+    # Each event once, however many webhooks need its results.
+    need_verdicts = list({id(ev): ev for kind, evs, _ in deliveries if kind == "results" for ev in evs}.values())
     verdicts = fetch_verdicts(need_verdicts, cfg) if need_verdicts else {}
 
     _waited["left"] = RATE_LIMIT_BUDGET

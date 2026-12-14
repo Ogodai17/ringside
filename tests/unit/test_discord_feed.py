@@ -591,11 +591,142 @@ def test_all_the_waiting_in_one_run_stays_under_the_budget(run, discord):
     ({"url": "https://www.onefc.com/events/onefightnight50/"}, "one:onefightnight50"),
     ({"url": "https://www.espn.com/mma/fightcenter/_/id/600061401/league/ufc"}, "espn:600061401"),
     ({"url": "https://www.espn.com/mma/fightcenter/_/id/600061401"}, "espn:600061401"),
-    ({"url": "https://example.org/Cards/Big-One/?x=1#top"}, "url:example.org/cards/big-one"),
+    ({"url": "https://www.onefc.com/th/events/one-friday-fights-183/"}, "one:one-friday-fights-183"),
+    ({"url": "http://espn.com/mma/fightcenter/_/id/600061401?x=1"}, "espn:600061401"),
     ({"name": "UFC Fight Night", "subtitle": "", "date": "2026-12-19", "url": ""}, "title:ufc-fight-night@2026-12-19"),
+    # A link written in a way the feed has never seen is not guessed at. It
+    # may be the same for every event, so the title and the day are used.
+    ({"name": "Big One", "date": "2026-12-19", "url": "https://example.org/Cards/Big-One/?x=1#top"}, "title:big-one@2026-12-19"),
+    ({"name": "UFC 336", "subtitle": "Main vs Event", "date": "2026-12-19",
+      "url": "https://www.espn.com/mma/fightcenter?id=600070000&league=ufc"}, "title:ufc-336-main-vs-event@2026-12-19"),
+    ({"name": "UFC 336", "date": "2026-12-19", "url": "https://www.espn.com/tickets/ufc/event-600070000"}, "title:ufc-336@2026-12-19"),
+    # A number in the link that is not the event's (here: a fighter's page).
+    ({"name": "UFC 336", "date": "2026-12-19",
+      "url": "https://www.espn.com/mma/fighter/_/id/2504169/charles-oliveira"}, "title:ufc-336@2026-12-19"),
+    # An extra folder in the link: "2026" must not become every event's name.
+    ({"name": "ONE Fight Night 50", "date": "2026-12-19",
+      "url": "https://www.onefc.com/events/2026/onefightnight50/"}, "title:one-fight-night-50@2026-12-19"),
+    ({"name": "ONE Fight Night 50", "date": "2026-12-19", "url": "https://www.onefc.com/events/"}, "title:one-fight-night-50@2026-12-19"),
+    ({"name": "Fake", "date": "2026-12-19", "url": "https://notonefc.com/events/onefightnight50/"}, "title:fake@2026-12-19"),
+    ({"name": "Odd", "date": None, "url": 123}, "title:odd@"),
+    # ESPN's own number, saved with the event by the scraper: the link no longer matters.
+    ({"promotion": "UFC", "source_id": "600070000", "name": "UFC 336", "date": "2026-12-19",
+      "url": "https://www.espn.com/tickets/ufc/event-600070000"}, "espn:600070000"),
+    ({"promotion": "UFC", "source_id": "600070000", "url": ""}, "espn:600070000"),
+    ({"promotion": "UFC", "source_id": 600070000, "url": ESPN_A}, "espn:600070000"),
+    ({"promotion": "UFC", "source_id": "", "url": ESPN_A}, "espn:600061401"),
+    ({"promotion": "UFC", "source_id": "not a number", "url": ESPN_A}, "espn:600061401"),
+    # ONE's saved id is the page name read from the link, so the link itself is what is checked.
+    ({"promotion": "ONE", "source_id": "2026", "name": "ONE Fight Night 50", "date": "2026-12-19",
+      "url": "https://www.onefc.com/events/2026/onefightnight50/"}, "title:one-fight-night-50@2026-12-19"),
+    ({"promotion": "ONE", "source_id": "onefightnight50", "url": FN50}, "one:onefightnight50"),
 ])
 def test_event_source(ev, want):
     assert feed.event_source(ev) == want
+
+
+QUERY_LINK = "https://www.espn.com/mma/fightcenter?id={}&league=ufc"      # no "/id/<number>" in it
+TICKET_LINK = "https://www.espn.com/tickets/ufc/event-{}"
+PLAIN_LINK = "https://www.espn.com/mma/fightcenter/_/id/{}/league/ufc"     # how ESPN writes it today
+
+
+def test_links_in_an_unknown_shape_never_hide_an_event(run, discord):
+    """If ESPN one day lists its links as ".../fightcenter?id=<number>", the
+    part before the "?" is the same for every event. Filed under that, the
+    second card of the week was dropped and every later UFC event counted as
+    "already posted": no post, no error, a green run."""
+    run.data(ufc=[upcoming("UFC 336", "2026-12-19", QUERY_LINK.format(600070000), sub="Main vs Event"),
+                  upcoming("UFC Fight Night", "2026-12-20", QUERY_LINK.format(600070001), sub="Other vs Card"),
+                  finished("UFC 335", "2026-12-12", QUERY_LINK.format(600061401), sub="Oliveira vs. Lopes"),
+                  finished("UFC Fight Night", "2026-12-13", QUERY_LINK.format(600062700), sub="Late vs Card")])
+    code, said = run("2026-12-14", [HOOK_A], now="2026-12-14T10:00:00+00:00")
+    assert code == 0 and "::warning" not in said
+    assert summary(discord, HOOK_A) == [
+        ("cards", ["UFC 336: Main vs Event", "UFC Fight Night: Other vs Card"]),
+        ("results", ["UFC 335: Oliveira vs. Lopes", "UFC Fight Night: Late vs Card"])]
+    assert len(run.state()["sent"]) == 4, "four events, four entries in the memory"
+
+    # A week later: two events the feed has never seen. Both must go out.
+    run.data(ufc=[upcoming("UFC 337", "2026-12-26", QUERY_LINK.format(600080000), sub="New vs Card"),
+                  finished("UFC 336", "2026-12-19", QUERY_LINK.format(600070000), sub="Main vs Event")])
+    discord.got.clear()
+    code, _ = run("2026-12-21", [HOOK_A], now="2026-12-21T10:00:00+00:00")
+    assert code == 0
+    assert summary(discord, HOOK_A) == [("cards", ["UFC 337: New vs Card"]), ("results", ["UFC 336: Main vs Event"])]
+
+    code, said = run("2026-12-21", [HOOK_A], now="2026-12-21T18:00:00+00:00")
+    assert len(discord.got) == 2 and "nothing new to post" in said
+
+
+@pytest.mark.parametrize("new_link", [TICKET_LINK, QUERY_LINK], ids=["ticket link first", "number moved behind a ?"])
+def test_a_link_written_differently_posts_once_more_at_worst_and_then_is_quiet(run, discord, new_link):
+    """Same events, same titles, only the link is written differently from
+    one day to the next. The feed can no longer be sure it is the same
+    event, so one repeat is the price — but never a second one."""
+    def week_with(link):
+        run.data(ufc=[upcoming("UFC 336", "2026-12-19", link.format(600070000), sub="Main vs Event"),
+                      finished("UFC 335", "2026-12-12", link.format(600061401), sub="Oliveira vs. Lopes")])
+    once = [("cards", ["UFC 336: Main vs Event"]), ("results", ["UFC 335: Oliveira vs. Lopes"])]
+    week_with(PLAIN_LINK)
+    run("2026-12-14", [HOOK_A, HOOK_B], now="2026-12-14T10:00:00+00:00")
+    assert summary(discord, HOOK_A) == summary(discord, HOOK_B) == once
+    week_with(new_link)
+    for day in ("15", "16"):
+        assert run(f"2026-12-{day}", [HOOK_A, HOOK_B], now=f"2026-12-{day}T10:00:00+00:00")[0] == 0
+    assert summary(discord, HOOK_A) == summary(discord, HOOK_B) == once + once
+    # And when ESPN goes back to the old way of writing it: nothing, the first entries are still there.
+    week_with(PLAIN_LINK)
+    run("2026-12-16", [HOOK_A, HOOK_B], now="2026-12-16T18:00:00+00:00")
+    assert len(discord.got) == 8
+
+
+@pytest.mark.parametrize("new_link", [TICKET_LINK, QUERY_LINK, ""], ids=["ticket link first", "number moved behind a ?", "no link"])
+def test_with_espns_own_number_saved_the_link_can_change_freely(run, discord, new_link):
+    """Once the scraper saves ESPN's number for the event with the event
+    ("source_id"), the event is known by that number and nothing repeats."""
+    def week_with(link):
+        card = upcoming("UFC 336", "2026-12-19", link.format(600070000), sub="Main vs Event")
+        done = finished("UFC 335", "2026-12-12", link.format(600061401), sub="Oliveira vs. Lopes")
+        card["source_id"], done["source_id"] = "600070000", "600061401"
+        run.data(ufc=[card, done])
+    week_with(PLAIN_LINK)
+    run("2026-12-14", [HOOK_A], now="2026-12-14T10:00:00+00:00")
+    assert set(run.state()["sent"]) == {"card:espn:600070000", "results:espn:600061401"}
+    week_with(new_link)
+    code, said = run("2026-12-15", [HOOK_A], now="2026-12-15T10:00:00+00:00")
+    assert code == 0 and len(discord.got) == 2 and "nothing new to post" in said
+
+
+def test_the_saved_number_and_the_link_give_the_same_entry(run, discord):
+    """The day the scraper starts saving ESPN's number must not post
+    anything again: the number in today's links is that same number."""
+    card = upcoming("UFC 336", "2026-12-19", PLAIN_LINK.format(600070000))
+    run.data(ufc=[card])
+    run("2026-12-14", [HOOK_A], now="2026-12-14T10:00:00+00:00")
+    run.data(ufc=[dict(card, source_id="600070000")])
+    code, said = run("2026-12-15", [HOOK_A], now="2026-12-15T10:00:00+00:00")
+    assert len(discord.got) == 1 and "nothing new to post" in said
+
+
+def test_two_different_events_under_one_source_are_both_posted_with_a_warning(run, discord):
+    """It should never happen. If it does, leaving one out silently is the
+    worse mistake: post both and say so."""
+    run.data(ufc=[upcoming("UFC 336", "2026-12-19", ESPN_A, sub="Main vs Event"),
+                  upcoming("UFC Fight Night", "2026-12-20", ESPN_A, sub="Other vs Card"),
+                  finished("UFC 335", "2026-12-12", ESPN_B), finished("UFC 335", "2026-12-13", ESPN_B)])
+    code, said = run("2026-12-14", [HOOK_A, HOOK_B])
+    assert code == 0
+    want = [("cards", ["UFC 336: Main vs Event", "UFC Fight Night: Other vs Card"]), ("results", ["UFC 335", "UFC 335"])]
+    assert summary(discord, HOOK_A) == summary(discord, HOOK_B) == want
+    assert said.count("::warning title=Two events look like one to the Discord feed::") == 2, "one for the cards, one for the results"
+    assert "UFC 336: Main vs Event" in said and "UFC Fight Night: Other vs Card" in said and "espn:600061401" in said
+    assert len(run.verdict_calls) == 1 and len(run.verdict_calls[0]) == 2
+
+    code, said = run("2026-12-14", [HOOK_A, HOOK_B], now="2026-12-14T18:00:00+00:00")
+    assert code == 0 and len(discord.got) == 4 and "nothing new to post" in said
+
+    code, said = run("2026-12-14", [], extra=["--dry-run"])
+    assert said.count("::warning title=Two events look like one") == 2, "the dry run says it once per post as well"
 
 
 def test_a_renamed_event_is_not_posted_twice(run, discord):
@@ -627,8 +758,9 @@ def test_two_events_with_the_same_name_are_both_posted(run, discord):
 
 def test_the_same_event_listed_twice_is_one_announcement(run, discord):
     run.data(ufc=[upcoming("UFC 335", "2026-12-19", ESPN_A), upcoming("UFC 335", "2026-12-19", ESPN_A.replace("/league/ufc", ""))])
-    run("2026-12-13", [HOOK_A])
+    code, said = run("2026-12-13", [HOOK_A])
     assert summary(discord, HOOK_A) == [("cards", ["UFC 335"])]
+    assert "::warning" not in said, "the same event twice is nothing to warn about"
 
 
 def test_the_memory_file_is_readable_by_a_person(run, discord):

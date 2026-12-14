@@ -103,7 +103,10 @@ never need to edit this file, but you can read it:
   webhooks have it. If one server's webhook fails, only that server gets the
   post on the next run; the servers that already have it get nothing twice.
 - An event is filed under where it comes from (its onefc.com page or its ESPN
-  number), so it is not announced again when it is renamed.
+  number), so it is not announced again when it is renamed. If the feed
+  can't read that from the event's link (no link, or a link written in a
+  new way), it files the event under its title and day instead. The worst
+  that can do is announce a renamed event once more; it never hides one.
 - A webhook is listed only as 12 letters and digits, its *fingerprint*. A
   webhook URL works like a password (whoever has it can post to that
   channel) and this file is public, so the URL itself is never written
