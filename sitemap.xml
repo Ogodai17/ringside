@@ -41,17 +41,27 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/ufc-335-oliveira-vs-lopes.html</loc>
+    <loc>https://pickafight.now/previews/ufc-fight-night-rodriguez-vs-garcia.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/ufc-fight-night-brady-vs-bonfim.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/ufc-336-van-vs-kape.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/ufc-fight-night-salkilld-vs-saint-denis.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
     <loc>https://pickafight.now/previews/one-friday-fights-182-the-inner-circle-42.html</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://pickafight.now/previews/ufc-fight-night-adesanya-vs-kopylov.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -66,12 +76,12 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/fights/nico-carrillo-vs-nabil-anane-prediction.html</loc>
+    <loc>https://pickafight.now/previews/fights/jaradchai-maxjandee-vs-sandro-bosi-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/fights/aliff-sor-dechapan-vs-abdallah-ondash-prediction.html</loc>
+    <loc>https://pickafight.now/previews/fights/akram-hamidi-vs-teeyai-tded99-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
@@ -92,6 +102,46 @@
   </url>
   <url>
     <loc>https://pickafight.now/previews/fights/hyu-vs-kongthoranee-sor-sommai-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/yair-rodriguez-vs-steve-garcia-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/ryan-spann-vs-louie-sutherland-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/sean-brady-vs-gabriel-bonfim-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/yadier-del-valle-vs-ezra-elliott-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/joshua-van-vs-manel-kape-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/marc-andre-barriault-vs-tresean-gore-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/quillan-salkilld-vs-benoit-saint-denis-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/rabindra-dhant-vs-ryo-tajima-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
