@@ -13,6 +13,7 @@
 -- │ settle_all() at least once a day, and on every push to main.            │
 -- └─────────────────────────────────────────────────────────────────────────┘
 --
+-- (Done the box above already? Then pasting this file is all.)
 -- This version also settles picks again when a result is corrected (see
 -- "Results that change" and settle_all below); SETUP.md, "When a result is
 -- corrected", says what players see. The paste ends by showing a list:

@@ -187,20 +187,30 @@ def check_setup(url, key, fetch=get):
     keeps working — the sync sends nothing that needs the new columns — but
     corrected results are not settled again, so the run says so. Returns
     True when the database is current, False when it is older, None when
-    the question itself failed (then nothing is said)."""
-    try:
-        fetch(url, key, "/rest/v1/fights?select=result_changed_at&limit=1")
-        return True
-    except urllib.error.HTTPError as e:
-        if e.code in (400, 404) and "result_changed_at" in e.read().decode("utf-8", "replace"):
-            print("::warning title=Database setup is out of date::The database does not have this version's "
-                  "supabase/setup.sql yet, so a result that is corrected later is NOT settled again (picks stay as "
-                  "they were first settled). Paste the current supabase/setup.sql into the Supabase SQL editor once "
-                  "(SETUP.md, \"Updating the database\"). Everything else synced normally.")
-            return False
-        return None
-    except (urllib.error.URLError, OSError, ValueError):
-        return None
+    the question itself failed (then nothing is said).
+
+    A database older still (without fights.last_seen_at, from before the
+    settlement safety net) gets no word from here: push_fights() has
+    already said what to do, and in which order — the one-off repair
+    files FIRST, then the paste. "Just paste setup.sql" here as well would
+    contradict that, and pasting first refunds picks the repair was meant
+    to move (a refund can't be undone)."""
+    for column in ("last_seen_at", "result_changed_at"):
+        try:
+            fetch(url, key, f"/rest/v1/fights?select={column}&limit=1")
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 404) and column in e.read().decode("utf-8", "replace"):
+                if column == "result_changed_at":
+                    print("::warning title=Database setup is out of date::The database does not have this "
+                          "version's supabase/setup.sql yet, so a result that is corrected later is NOT settled "
+                          "again (picks stay as they were first settled). Paste the current supabase/setup.sql "
+                          "into the Supabase SQL editor once (SETUP.md, \"Updating the database\"). Everything "
+                          "else synced normally.")
+                return False
+            return None
+        except (urllib.error.URLError, OSError, ValueError):
+            return None
+    return True
 
 
 def main():

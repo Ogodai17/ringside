@@ -214,7 +214,15 @@ round corrected, a win overturned to a No Contest, or a method that was
 unknown filled in later. Picks used to be settled once, on the first result,
 and never again. From this version on they are settled again.
 
-*What you do, once:* paste the current [`supabase/setup.sql`](supabase/setup.sql)
+*First:* if you have not yet done the safety-net steps above (the two
+one-off files, **then** `setup.sql`, then `select settle_all();`), do those,
+in that order. Their `setup.sql` step is this paste, so don't paste it
+again; just look at what it shows at the end (see the next paragraph). Pasting
+`setup.sql` before the one-off files refunds picks the repair was meant to
+move, and a refund can't be undone. If GitHub Actions shows a yellow note
+naming the one-off files, that note is the one to follow.
+
+*What you do, once (safety-net steps already done):* paste the current [`supabase/setup.sql`](supabase/setup.sql)
 into Supabase → **SQL Editor → New query → Run**, and look at what the editor
 shows at the end. Usually "Success. No rows returned": then that's all (no
 `select settle_all();` needed). If it shows a list of picks, read "Picks
