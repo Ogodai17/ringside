@@ -726,8 +726,16 @@ def enrich_fighters(event: dict, delay: float = 0.5):
             time.sleep(delay)
 
 
-RECHECK_DAYS = 4         # re-read a finished event's page this long whatever it shows...
-KEEP_FINISHED_DAYS = off_card.KEEP_DAYS  # ...and for as long as a bout has no result, until it leaves the file (14 days)
+# A finished event stays in the file for 14 days after its day, and its page
+# is read again on every run for all of those days, even when every bout
+# already has its result: onefc.com corrects results now and then (ONE
+# Friday Fights 180), and the database settles picks again on a correction
+# that comes within 14 days of the fight (settle_all in supabase/setup.sql).
+# It used to be read for 4 days only, and a correction after that was lost.
+# Cost: one page more per run for each finished card older than 4 days —
+# usually one or two.
+KEEP_FINISHED_DAYS = off_card.KEEP_DAYS
+RECHECK_DAYS = KEEP_FINISHED_DAYS
 CANCELLED = off_card.CANCELLED
 
 
@@ -880,8 +888,8 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
 
       * a finished event stays for KEEP_FINISHED_DAYS (14) after its day, so
         late results arrive and late visitors' picks still settle. Its page
-        is re-read for RECHECK_DAYS, and after that for as long as one of
-        its bouts still has no result;
+        is re-read on every run for those 14 days (RECHECK_DAYS), so a
+        result the page corrects reaches the file and the database;
       * an event that hasn't started and has left the upcoming list is kept
         and its own page is asked (read_unlisted_card).
 
@@ -928,9 +936,6 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
             continue
         if age > KEEP_FINISHED_DAYS:
             continue  # too old
-        if age > RECHECK_DAYS and all(f.get("result") for f in old.get("fights", [])):
-            kept.append(old)  # every bout has its result; keep as saved
-            continue
 
         print(f"\n  [re-check finished] {old.get('name')} ({ev_date})")
         soup = fetch(url)

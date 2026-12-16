@@ -282,7 +282,7 @@ def test_a_finished_card_stays_14_days_however_many_newer_cards_have_finished(ru
     over = {"20261212": board(scheduled=False)}
     out = run("2026-12-14T10:00", {**over, **FN_DONE}, cal, only_one)
     assert list(out) == [UFC335, FIGHT_NIGHT] and out[FIGHT_NIGHT] == first[FIGHT_NIGHT]
-    assert "20261205" not in run.asked                          # every bout has its result: kept as saved, not asked again
+    assert "20261205" in run.asked                              # read again although every bout has its result (14 days)
     assert list(run("2026-12-19T14:59", {**over, **FN_DONE}, cal, only_one)) == [UFC335, FIGHT_NIGHT]   # 14 days less a minute
     assert list(run("2026-12-19T15:01", {**over, **FN_DONE}, cal, only_one)) == [UFC335]
 
@@ -305,7 +305,28 @@ def test_a_finished_card_is_read_again_while_a_bout_has_no_result(run):
     got = bout(out[FIGHT_NIGHT], comp["id"])
     assert got["result"]["winner"] in ("a", "b") and got["key"] == waiting["key"]
     run("2026-12-16T10:00", {**over, **FN_DONE}, cal, only_one)
-    assert "20261205" not in run.asked                          # complete now: no longer asked
+    assert "20261205" in run.asked                              # complete now, and still read: a result may yet be corrected
+
+
+def test_a_result_espn_corrects_on_day_ten_reaches_the_file(run, capsys):
+    """Ten days after the Fight Night, beyond --max-completed, ESPN swaps a
+    winner. The card is read again, the file takes ESPN's result, and the
+    run's log says which bout and both results (Discord does not post it)."""
+    only_one = ("--max-completed", "1")
+    cal = (CAL_FN, CAL_335)
+    first = run("2026-12-07T10:00", {**FULL, **FN_DONE}, cal, only_one)
+    fixed = board("20261205", scheduled=False)
+    comp = fixed["events"][0]["competitions"][3]
+    for c in comp["competitors"]:
+        c["winner"] = not c["winner"]
+    before = bout(first[FIGHT_NIGHT], comp["id"])["result"]["winner"]
+    capsys.readouterr()
+    out = run("2026-12-15T10:00", {"20261212": board(scheduled=False), "20261205": fixed}, cal, only_one)
+    got = bout(out[FIGHT_NIGHT], comp["id"])
+    assert got["result"]["winner"] == {"a": "b", "b": "a"}[before]
+    assert got["key"] == bout(first[FIGHT_NIGHT], comp["id"])["key"]
+    notes = [line for line in capsys.readouterr().out.splitlines() if line.startswith("::notice title=UFC result corrected::")]
+    assert len(notes) == 1 and got["key"] in notes[0]
 
 
 def test_a_finished_card_that_is_gone_from_espns_calendar_stays_14_days_too(run):
