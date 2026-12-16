@@ -206,6 +206,64 @@ normal payouts keep working on the old setup.
 - A bout that has left its card takes no new picks ("This bout is no longer
   on the card").
 
+**When a result is corrected (paste `setup.sql` once more)**
+
+Sources put results right now and then: a winner swapped (ONE Friday Fights
+180, Caliskan v Onodera, was first written the wrong way round), a method or
+round corrected, a win overturned to a No Contest, or a method that was
+unknown filled in later. Picks used to be settled once, on the first result,
+and never again. From this version on they are settled again.
+
+*What you do, once:* paste the current [`supabase/setup.sql`](supabase/setup.sql)
+into Supabase → **SQL Editor → New query → Run**. Nothing else (no one-off
+script, no `select settle_all();` needed). Do it as soon as this version is on
+`main`, ideally before its first daily run: the first runs fill in the method
+for ten UFC bouts of the last two weeks whose method was unknown (UFC Fight
+Night of 5 December and UFC 335), and only a change the database sees
+*after* the paste is settled again. Until you paste it, every sync shows a
+yellow "Database setup is out of date" note; everything else keeps working
+as before.
+
+*What players see when a result is corrected:*
+
+- Nothing at first. The database waits until the new result has stood for
+  **12 hours** (a result that flips back the same day changes nothing), so
+  it is normally the next day's run that settles the picks again.
+- Then each pick on that fight shows what it is worth on the new result: a
+  "lost" pick that was right becomes "won" and is paid; a "won" pick that was
+  wrong becomes "lost" and its winnings are taken back; a refund on a draw or
+  No Contest that turns out to have a winner is settled as won or lost
+  (and the other way round).
+- Only within **14 days** of the fight. After that, a pick stays as it is.
+- Winnings are taken back only as far as the player's balance goes — never
+  below 0. What couldn't be taken back is written down (see below) and not
+  chased. If the result later flips back, the player is paid only what was
+  really taken, so no one is paid twice.
+- Never touched: a pick refunded by the safety net because no result came
+  (refunds are final), and anything on a bout the scrapers cancelled.
+  Nothing happens either when a result loses something it knew (a method
+  that goes back to "unknown"): that is a hiccup in the source, not a
+  correction.
+- The leaderboard's won/settled counts, the profile stats and streaks
+  follow the corrected picks. League tables count a pick in the week it was
+  *first* settled, so a correction can change last week's numbers, not this
+  week's. A player whose balance drops below 300 can claim the daily top-up,
+  as always.
+- Hot Takes are graded again the same way (aged well ↔ aged badly).
+- Visitors who aren't signed in get the same in their own browser, the next
+  time they open the site within the 14 days (without the 12-hour wait —
+  their balance lives only in their browser).
+- Discord does not post the change. The GitHub Actions run shows a blue
+  note "ONE result corrected" / "UFC result corrected" naming the bout and
+  both results, so you can tell players if it matters.
+
+*To see why a balance is what it is:* every settlement, refund and
+correction is a row in the `settlement_log` table (Supabase → **Table
+Editor**, or SQL: `select * from settlement_log where fight_key = 'f2jpxib'
+order by at;`). `balance_change` is what the balance really moved by;
+`shortfall` is winnings a correction could not take back. Players can't see
+this table.
+
 **Fights keep their key (nothing to do by hand)**
 
 Every pick is stored against its fight's *key*, a short code like `fqc937o`.
@@ -279,9 +337,11 @@ when a newly announced card pushed it out of the first four.) Now:
   reader needs a look.
 - A finished card stays in the file for 14 days after its date, whatever
   the source lists (a UFC card used to leave as soon as two newer ones had
-  finished). As long as one of its bouts has no result, it is read again on
-  every run, so a late result or a correction still arrives and is paid
-  out. After 14 days it leaves the file; by then the safety net has
+  finished). It is read again on every run for those 14 days, also once
+  every bout has its result, so a late result or a correction still
+  arrives and is paid out (see "When a result is corrected"). That costs
+  one or two extra page requests per run. After 14 days it leaves the
+  file; by then the safety net has
   refunded anything still open. ESPN's two latest finished cards stay on
   the site however old they are, as before.
 - A card that hasn't started and that the source no longer lists: see the

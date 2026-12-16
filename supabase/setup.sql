@@ -13,6 +13,10 @@
 -- │ settle_all() at least once a day, and on every push to main.            │
 -- └─────────────────────────────────────────────────────────────────────────┘
 --
+-- This version also settles picks again when a result is corrected (see
+-- "Results that change" and settle_all below). Pasting it is all that takes;
+-- SETUP.md, "When a result is corrected", says what players see.
+--
 -- What lives here
 --   profiles    public usernames (one per account)
 --   accounts    each player's Chang balance + daily top-up
