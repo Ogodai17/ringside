@@ -632,6 +632,63 @@ def test_a_check_that_fails_for_another_reason_says_nothing(capsys, trouble):
     assert capsys.readouterr().out == ""
 
 
+# ── the whole sync run (main) against a fake database ──────────────────────
+
+def run_sync(monkeypatch, rows, *, has_last_seen_at, has_result_changed_at):
+    """sync_db.main() as the workflow runs it, with the database replaced:
+    a database that has (or lacks) the two columns newer setup.sql files add."""
+    missing = [c for c, has in (("last_seen_at", has_last_seen_at), ("result_changed_at", has_result_changed_at))
+               if not has]
+    monkeypatch.setattr(sync_db.site_config, "load", lambda: {"database_url": "https://db.example"})
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "secret")
+    monkeypatch.setattr(sync_db, "rows_from_data", lambda: rows)
+    settled = []
+
+    def call(url, key, path, body, prefer=None):
+        if path == "/rest/v1/rpc/settle_all":
+            settled.append(path)
+            return 3
+        if any(c in r for r in body for c in missing):
+            raise http_error(400, NO_COLUMN)
+        return None
+
+    def get(url, key, path):
+        for c in missing:
+            if c in path:
+                raise http_error(400, '{"code":"42703","message":"column fights.%s does not exist"}' % c)
+        return []
+    push_fights, check_setup = sync_db.push_fights, sync_db.check_setup
+    monkeypatch.setattr(sync_db, "call", call)
+    monkeypatch.setattr(sync_db, "push_fights", lambda u, k, r: push_fights(u, k, r, send=call))
+    monkeypatch.setattr(sync_db, "check_setup", lambda u, k: check_setup(u, k, fetch=get))
+    sync_db.main()
+    assert settled == ["/rest/v1/rpc/settle_all"]
+
+
+def test_the_sync_run_warns_when_the_database_cannot_settle_corrections(mixed_rows, monkeypatch, capsys):
+    """The owner's only reminder to paste setup.sql: it has to come from the
+    real run, not only from check_setup() called on its own."""
+    run_sync(monkeypatch, mixed_rows, has_last_seen_at=True, has_result_changed_at=False)
+    out = capsys.readouterr().out
+    assert out.count("::warning title=Database setup is out of date::") == 1
+    assert "NOT settled again" in out
+    assert "::notice title=Database sync::" in out
+
+
+def test_the_sync_run_on_a_current_database_has_no_warning(mixed_rows, monkeypatch, capsys):
+    run_sync(monkeypatch, mixed_rows, has_last_seen_at=True, has_result_changed_at=True)
+    out = capsys.readouterr().out
+    assert "::warning" not in out and "::notice title=Database sync::" in out
+
+
+def test_the_sync_run_on_a_database_from_before_the_safety_net_gives_only_the_ordered_note(
+        mixed_rows, monkeypatch, capsys):
+    run_sync(monkeypatch, mixed_rows, has_last_seen_at=False, has_result_changed_at=False)
+    out = capsys.readouterr().out
+    assert out.count("::warning") == 1
+    assert "FIRST run supabase/oneoff/2026-12-01-count-stranded-picks.sql" in out
+
+
 def test_the_sync_sends_no_column_an_older_database_lacks(mixed_rows):
     """Corrections need nothing from the sync job: every column it writes
     existed before this version (the trigger in setup.sql stamps the rest)."""
