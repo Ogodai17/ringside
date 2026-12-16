@@ -399,16 +399,19 @@ again, up to four times. Two things can still stop it, and the run then
 turns red:
 
 - **"Not saved — could not push"**: GitHub could not be reached, or `main`
-  kept changing. Nothing to do; the next run builds the files again. The
-  rest of the run still happened with the fresh data: the database was
-  synced and picks were settled. Only the Discord post waits for the next
-  run that saves cleanly, so that a results post never links to a site that
-  does not show the results yet.
+  kept changing. Nothing to do; the next run builds the files again. This
+  run does **not** sync the database, settle picks or post to Discord: the
+  next run starts from the older files on `main`, and a payout or refund
+  made from data that never reached the site can't be taken back (a bout
+  this run cancelled and refunded could be back on the site the next day,
+  still open). A yellow note "Picks not settled in this run" says so. The
+  next run that saves cleanly does all of it. If you see it on every run,
+  picks are not being settled in the meantime — ask for help.
 - **"Not saved — the branch has a different version"**: while the run was
   working, one of the very files it writes (a data file, a built page) was
   changed on `main` by someone else. The run does not overwrite that change
   and does not try to blend the two versions. Its own version will never be
-  on the site, so in this one case it also does **not** sync the database,
+  on the site, so it does **not** sync the database,
   settle picks or post to Discord: a payout or a refund can't be taken
   back, and it should not be made from data the site never shows. A yellow
   note "Picks not settled in this run" says so. Nothing to do; the next run

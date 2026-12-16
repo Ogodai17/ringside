@@ -109,10 +109,10 @@ jobs:
       # pushed to the branch meanwhile, git_save.py puts these files on top of
       # their work and tries again (never a forced push). The Discord feed's
       # memory file is left out here: it has its own save step further down.
-      # If the push fails the job carries on — the database sync below reads
-      # the fresh files from this checkout, not from GitHub — and the last
-      # step turns the run red. The script also tells the workflow how it
-      # went (steps.save.outputs.result: ok, not-pushed or clash).
+      # If the push fails the job carries on (the site check still runs) but
+      # the database sync and Discord below are skipped, and the last step
+      # turns the run red. The script also tells the workflow how it went
+      # (steps.save.outputs.result: ok, not-pushed or clash).
       # timeout-minutes is longer than the script's own worst case (about
       # 8.5 minutes when GitHub never answers), so the script always gets to
       # say why it gave up.
@@ -129,16 +129,17 @@ jobs:
 
       # Push fights, odds and results into the database and settle picks.
       # Needs the SUPABASE_SECRET_KEY repository secret; skips cleanly without it.
-      # Skipped in one case only: the save above reported a "clash" — while
-      # this run was working, main got its own, different version of a data
-      # file or page this run wrote (a fix by hand, say). Then there are two
-      # versions of the data, and this run's one will never be on the site.
-      # A payout or a refund can't be taken back, so picks are not settled on
-      # it. The next run starts from main's version and settles then.
-      # (A save that simply could not push does NOT skip this step.)
+      # Runs only when the save above worked. If it did not — it could not
+      # push, or main got its own, different version of a file this run
+      # wrote ("clash") — this run's data is not on main, and the next run
+      # starts from main's older version. A payout or a refund can't be taken
+      # back, so picks are not settled on data that may never be on the site:
+      # a bout this run cancelled (and refunded) could be back on the site,
+      # open, under the same key the next day. The next run that saves
+      # cleanly syncs and settles everything then.
       - name: Sync fights to database + settle picks
         id: sync
-        if: steps.save.outputs.result != 'clash'
+        if: steps.save.outcome == 'success'
         continue-on-error: true
         env:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
@@ -219,6 +220,8 @@ jobs:
         run: |
           if [ "${{ steps.save.outputs.result }}" = "clash" ]; then
             echo "::warning title=Picks not settled in this run::While this run was working, main got its own change to a data file or page this run also wrote. Nothing was saved, the database was not synced and picks were not settled, so that nothing is paid out on data the site will never show. Nothing to do: the next run starts from main's version and does all of it."
+          elif [ "${{ steps.save.outcome }}" = "failure" ]; then
+            echo "::warning title=Picks not settled in this run::The data and pages could not be saved, so the database was not synced and picks were not settled, so that nothing is paid out or refunded on data the site may never show. Nothing to do: the next run that saves does all of it. If you see this on every run, picks are not being settled — ask for help."
           fi
           if [ "${{ steps.savefeed.outcome }}" = "failure" ]; then
             echo "::warning title=Discord posts may repeat once::The Discord feed's memory could not be saved. Whatever this run posted to Discord, the feed could not write down that it did, so the next run posts the same cards and results once more. Nothing to do: it stops after that one repeat."

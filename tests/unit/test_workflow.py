@@ -189,7 +189,7 @@ def test_conditions_that_were_there_before_mean_the_same(steps):
         assert "if" not in by[short]
     # The database sync runs on every kind of run, as before. Its one
     # condition is about the save step, not about what started the run.
-    assert by["sync"]["if"] == "steps.save.outputs.result != 'clash'"
+    assert by["sync"]["if"] == "steps.save.outcome == 'success'"
 
 
 # ---------- saving ----------
@@ -316,12 +316,14 @@ def test_discord_comes_after_the_save_and_the_settlement(steps):
     assert order.index("previews") < order.index("save"), "the save must include the pages and previews"
 
 
-def test_a_failed_save_does_not_stop_the_database_sync(steps):
-    """Before: the push failed, the job died, picks were not settled."""
-    ran, red = walk(steps, "schedule", DAILY, failing={"save"})
-    assert "sync" in ran and red
+def test_a_save_that_could_not_push_holds_the_settlement_back_but_stops_nothing_else(steps):
+    """The next run starts from main's older data file, so nothing is paid
+    out or refunded on this run's data (test_lost_save.py shows what went
+    wrong when it was). The job itself carries on and ends red."""
+    ran, red = walk(steps, "schedule", DAILY, failing={"save"}, save_result="not-pushed")
+    assert "sync" not in ran and red
     assert "feed" not in ran and "savefeed" not in ran, "no results post while the site doesn't show the results"
-    assert ran[-1] == "flag" and "sitetest" in ran
+    assert ran[-1] == "flag" and {"awake", "sitetest"} <= set(ran)
 
 
 EVENTS = [("schedule", DAILY), ("schedule", FIGHT_NIGHTS[0]), ("workflow_dispatch", None), ("push", None)]
@@ -341,11 +343,15 @@ def test_two_versions_of_a_data_file_means_no_settlement_in_this_run(steps, even
 
 
 @pytest.mark.parametrize("event,cron", EVENTS)
-@pytest.mark.parametrize("result,fails", [("ok", False), ("not-pushed", True), ("", True), ("", False)],
-                         ids=["saved", "could not push", "stopped before it could say (timed out)", "said nothing"])
-def test_only_a_clash_holds_the_settlement_back(steps, event, cron, result, fails):
+@pytest.mark.parametrize("result,fails", [("ok", False), ("not-pushed", True), ("clash", True), ("", True), ("", False)],
+                         ids=["saved", "could not push", "clash", "stopped before it could say (timed out)",
+                              "saved but could not say so"])
+def test_only_a_save_that_worked_lets_the_settlement_run(steps, event, cron, result, fails):
+    """Whether the save worked is read from the step's exit code (its
+    outcome), not from what it said: a save that worked but could not hand
+    its word to the workflow still settles, one that timed out does not."""
     ran, _ = walk(steps, event, cron, failing={"save"} if fails else (), save_result=result)
-    assert "sync" in ran
+    assert ("sync" in ran) == (not fails)
 
 
 def test_the_run_says_in_plain_words_that_picks_were_not_settled(steps):
@@ -355,6 +361,9 @@ def test_the_run_says_in_plain_words_that_picks_were_not_settled(steps):
     assert '"${{ steps.save.outputs.result }}" = "clash"' in clash_part
     assert "::warning title=Picks not settled in this run::" in clash_part
     assert "next run" in clash_part and "exit" not in clash_part
+    # and the same note, in other words, after a save that could not push
+    after = clash_part[clash_part.index('elif [ "${{ steps.save.outcome }}" = "failure" ]'):]
+    assert "::warning title=Picks not settled in this run::" in after and "could not be saved" in after
 
 
 def test_the_run_says_that_discord_posts_repeat_when_their_memory_was_not_saved(steps):
@@ -376,7 +385,9 @@ def test_the_save_script_and_the_workflow_use_the_same_word_for_a_clash(steps):
     import git_save
     by = {s["short"]: s for s in steps}
     assert git_save.RESULT_WORD[git_save.CLASH] == "clash"
-    assert f"!= '{git_save.RESULT_WORD[git_save.CLASH]}'" in by["sync"]["if"]
+    assert f'= "{git_save.RESULT_WORD[git_save.CLASH]}"' in by["flag"]["run"]
+    # the sync is held back by the save's exit code: 0 only when it saved
+    assert git_save.OK == 0 and git_save.NOT_PUSHED != 0 and git_save.CLASH != 0
     assert "clash" not in git_save.RESULT_WORD[git_save.OK] + git_save.RESULT_WORD[git_save.NOT_PUSHED]
     # Only the data save decides this; the Discord memory save comes after the sync.
     assert "steps.savefeed.outputs" not in WORKFLOW.read_text(encoding="utf-8")
