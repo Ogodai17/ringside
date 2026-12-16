@@ -165,11 +165,43 @@ TWO_OPEN_FIGHTS_JS = """() => { for(let i=0;i<events.length;i++){ if(eventLocked
 
 
 class NoOpenFight(Exception):
-    """No fight anywhere on the site takes a pick right now: between cards,
-    or every card coming up is off the schedule. That is a correct state of
-    the site, not a fault, so a check that needs an open fight is reported
-    as a WARN (skipped), never as a FAIL — a red site check turns the whole
-    daily run red."""
+    """The page offers no fight to pick. Between cards, or when every card
+    coming up is off the schedule, that is a correct state of the site, so
+    the check that needed an open fight is reported as a WARN (skipped).
+    But when the data files do hold fights that should take picks
+    (fights_that_should_take_picks), the page is broken and it is a FAIL."""
+
+
+def fights_that_should_take_picks(data_dir, now=None):
+    """The fights the data files say a visitor can pick right now, read
+    straight from the JSON (not through the page): a card not finished, not
+    off the schedule ("unlisted") and not yet started — with a quarter of an
+    hour to spare, so a card starting during the run is not counted — and on
+    it a bout with no result that is still on the card (not "missing").
+    The page should offer at least one of these; when it offers none while
+    this list is not empty, the page is broken, not merely between cards."""
+    from datetime import datetime, timezone
+    now = now or datetime.now(timezone.utc)
+    found = []
+    for name in ("events.json", "ufc_events.json"):
+        try:
+            evs = json.loads((Path(data_dir) / name).read_text(encoding="utf-8")).get("events") or []
+        except (OSError, ValueError):
+            continue
+        for ev in evs:
+            if not isinstance(ev, dict) or ev.get("status") == "completed" or ev.get("unlisted"):
+                continue
+            date = str(ev.get("date") or "")
+            when = str(ev.get("start") or (date + "T00:00:00Z" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else ""))
+            try:
+                t = datetime.fromisoformat(when.replace("Z", "+00:00"))
+                t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+            except ValueError:
+                t = None        # no readable start: the page leaves it open too
+            if t is not None and (t - now).total_seconds() < 15 * 60:
+                continue
+            found += [f for f in ev.get("fights") or [] if isinstance(f, dict) and not f.get("result") and not f.get("missing")]
+    return found
 
 
 def open_fight(found):
@@ -1109,7 +1141,11 @@ def main():
             try:
                 t(browser)
             except NoOpenFight:
-                record("WARN", f"{t.__name__} skipped", "no fight on the site takes picks right now")
+                if fights_that_should_take_picks(REPO / "data"):
+                    record("FAIL", f"{t.__name__}: the page offers no open fight",
+                           "the data has fights that should take picks, but the page lets nobody pick")
+                else:
+                    record("WARN", f"{t.__name__} skipped", "no fight on the site takes picks right now")
             except Exception as e:
                 record("FAIL", f"{t.__name__} crashed", repr(e)[:300])
         browser.close()
@@ -1120,6 +1156,8 @@ def main():
         print(f"  {s}: {n} — {d}")
         if s == "FAIL":
             print(f"::error title=Site test failed::{n} — {d[:300]}")
+        else:   # a WARN shows on the run's summary page too, not only in the log
+            print(f"::warning title=Site test warning::{n} — {d[:300]}")
     sys.exit(1 if fails else 0)
 
 

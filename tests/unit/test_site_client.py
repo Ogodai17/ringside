@@ -15,7 +15,8 @@ does), plus the pages scraper/generate_previews.py and build_pages.py write.
     next one; a placed pick is reported placed even when re-reading fails.
   * The daily top-up banner counts days the way the server does.
   * No hot take on a bout that is off its card.
-  * tests/stress.py reports "no fight takes picks right now" as a warning.
+  * tests/stress.py reports "no fight takes picks right now" as a warning,
+    but as a failure when the data files hold fights that should take picks.
 """
 import ast
 import json
@@ -538,28 +539,83 @@ def test_no_page_name_in_the_data_files_changes():
                     assert not re.search(r"-[0-9a-f]{8}$", gp.slugify(text)) or re.search(r"[0-9a-f]{8}$", text.lower())
 
 
-# ── tests/stress.py with no fight open anywhere ─────────────────────────────
+# ── tests/stress.py when the page offers no open fight ──────────────────────
 
 STRESS = ROOT / "tests" / "stress.py"
 
 
-def test_the_site_check_warns_instead_of_failing_when_no_fight_takes_picks():
-    tree = ast.parse(STRESS.read_text(encoding="utf-8"))
-    funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
-    classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
-    # open_fight() itself: null -> NoOpenFight, anything else passed through
-    ns = {}
-    exec(compile(ast.Module([classes["NoOpenFight"], funcs["open_fight"]], []), "stress", "exec"), ns)
-    with pytest.raises(ns["NoOpenFight"]):
-        ns["open_fight"](None)
-    assert ns["open_fight"]({"ev": 0, "id": "f1"}) == {"ev": 0, "id": "f1"}
-    # every answer of the two "find an open fight" texts goes through open_fight()
+def load_stress(monkeypatch):
+    """tests/stress.py as a module, with Playwright replaced (no browser here)."""
+    import importlib.util
+    import sys
+    import types
+    api = types.ModuleType("playwright.sync_api")
+    api.sync_playwright = None
+    monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", api)
+    monkeypatch.setattr("sys.argv", ["stress.py", str(ROOT)])
+    spec = importlib.util.spec_from_file_location("stress_under_test", STRESS)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def card(**kw):
+    ev = {"name": "Card", "date": "2099-01-01", "status": "upcoming",
+          "fights": [{"fighter_a": {"name": "A"}, "fighter_b": {"name": "B"}, "result": None}]}
+    ev.update(kw)
+    return ev
+
+
+def run_stress_with_no_open_fight(monkeypatch, tmp_path, events, capsys):
+    """Run stress.py's main() with one check that finds no open fight on the
+    page, against data files holding `events`. Returns (exit code, output)."""
+    st = load_stress(monkeypatch)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "events.json").write_text(json.dumps({"events": events}), encoding="utf-8")
+    (tmp_path / "data" / "ufc_events.json").write_text(json.dumps({"events": []}), encoding="utf-8")
+
+    def needs_open_fight(browser):
+        st.first_open_fight(type("Pg", (), {"js": lambda self, code: None})())   # the page answers: none
+    needs_open_fight.__name__ = "t_double_submit"
+
+    class Playwright:
+        chromium = type("C", (), {"launch": lambda self: type("B", (), {"close": lambda self: None})()})()
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    monkeypatch.setattr(st, "REPO", tmp_path)
+    monkeypatch.setattr(st, "sync_playwright", Playwright)
+    monkeypatch.setattr(st, "t_double_submit", needs_open_fight)
+    monkeypatch.setattr("sys.argv", ["stress.py", str(tmp_path), "t_double_submit"])
+    with pytest.raises(SystemExit) as done:
+        st.main()
+    return done.value.code, capsys.readouterr().out
+
+
+def test_the_site_check_fails_when_the_data_has_open_fights_but_the_page_offers_none(monkeypatch, tmp_path, capsys):
+    code, out = run_stress_with_no_open_fight(monkeypatch, tmp_path, [card()], capsys)
+    assert code == 1 and "[FAIL] t_double_submit: the page offers no open fight" in out and "::error" in out, out
+
+
+@pytest.mark.parametrize("events", [
+    [],                                                                     # between cards
+    [card(status="completed")],
+    [card(date="2000-01-01")],                                              # already started
+    [card(start="2000-01-01T10:00:00Z", date="2099-01-01")],
+    [card(unlisted={"since": "2026-12-01"})],                               # card off the schedule
+    [card(fights=[{"fighter_a": {"name": "A"}, "fighter_b": {"name": "B"}, "result": None, "missing": True}])],
+    [card(fights=[{"fighter_a": {"name": "A"}, "fighter_b": {"name": "B"}, "result": {"winner": "A"}}])],
+])
+def test_the_site_check_only_warns_when_no_fight_should_take_picks(monkeypatch, tmp_path, capsys, events):
+    code, out = run_stress_with_no_open_fight(monkeypatch, tmp_path, events, capsys)
+    assert code == 0 and "[WARN] t_double_submit skipped" in out
+    assert "::warning title=Site test warning::t_double_submit skipped" in out      # shows on the run summary
+
+
+def test_every_find_an_open_fight_answer_goes_through_open_fight():
     text = STRESS.read_text(encoding="utf-8")
-    for m in re.finditer(r"(?:pg\.js|p\.evaluate)\((FIRST_OPEN_FIGHT_JS|TWO_OPEN_FIGHTS_JS)\)", text):
+    found = list(re.finditer(r"(?:pg\.js|p\.evaluate)\((FIRST_OPEN_FIGHT_JS|TWO_OPEN_FIGHTS_JS)\)", text))
+    assert found
+    for m in found:
         assert text[max(0, m.start() - 11):m.start()] == "open_fight(", text[m.start() - 40:m.end()]
-    # and main() files NoOpenFight as a WARN, before the catch-all FAIL
-    handlers = [h for n in ast.walk(funcs["main"]) if isinstance(n, ast.Try) for h in n.handlers]
-    names = [getattr(h.type, "id", None) for h in handlers]
-    assert names.index("NoOpenFight") < names.index("Exception")
-    warn = ast.unparse(handlers[names.index("NoOpenFight")])
-    assert "record('WARN'" in warn
