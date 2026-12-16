@@ -309,6 +309,83 @@ def test_picks_that_arrive_after_the_player_signed_out_are_not_drawn():
     assert got["n"] == 0 and got["balance"] == 0 and got["lastUBIClaim"] is None
 
 
+# ── signing out, or switching player, while the account loads ───────────────
+
+_SESSION = r"""
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+let user = null, profile = null, balance = 5000, lastUBIClaim = null, guestStash = null, pwPendingName = null;
+let bets = [{fightId: 'f1', type: 'method', pick: 'Decision', odds: 1.9, stake: 100, result: 'pending', resolved: false}];
+let events = [{fights: [{id: 'f1', a: {name: 'A'}, b: {name: 'B'}}]}];
+const opened = [], said = [], placed = [], renamed = [], store = {};
+const localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+const takesLoaded = {}, takesCache = {}, takeSide = {};
+const document = { getElementById: () => ({style: {display: 'none'}}) };
+const accounts = {A: {username: null, balance: 777}, B: {username: 'Bob_22', balance: 50}};
+const wait = ms => new Promise(r => setTimeout(r, ms));
+let asWho = null;     // the account the database answers for: whoever's token the client holds now
+async function rpc(name, args){
+  const who = asWho;
+  if (name === 'my_account') { await wait(input.slow); return [{...accounts[who], last_topup: null}]; }
+  if (name === 'set_username') { renamed.push([who, args.p_name]); return null; }
+  if (name === 'place_pick') { if (!who) throw new Error('not signed in');   // sent with the token of the moment
+    await wait(input.slowPlace || 0); placed.push([who, args.p_fight]); return [{balance: 0}]; }
+  return null;
+}
+const sb = { from(){ const q = { order(){ return q; }, select(){ return q; },
+  range(){ return Promise.resolve({data: [], error: null}); } }; return q; } };
+function openModal(id){ opened.push(id); } function closeModal(){}
+function showToast(m){ said.push(m); } function renderAuth(){} function updateBal(){} function checkUBI(){} function renderFights(){}
+function renderLeagues(){} function renderMyBets(){} function renderStats(){}
+function eventLocked(){ return false; }
+function loadState(){ const s = JSON.parse(store['ringside_state'] || 'null'); if (s) { balance = s.balance; bets = s.bets; } }
+const isPasswordUser = () => false;
+%s
+const signIn = name => { asWho = name; return onSession({user: {id: name, email: name + '@x'}}); };
+const signOut = () => { asWho = null; return onSession(null); };
+(async () => {
+  const runs = [];
+  for (const [when, step] of input.steps) { await wait(when); runs.push(step[0] === 'in' ? signIn(step[1]) : signOut()); }
+  await Promise.all(runs); await wait(input.slow + 50);
+  process.stdout.write(JSON.stringify({opened, said, placed, renamed, user: user && user.id, username: profile && profile.username,
+    balance, bets: bets.length, saved: JSON.parse(store['ringside_state'] || 'null')}));
+})();
+"""
+
+
+def session(steps, slow=80, **extra):
+    return guest_side.run_node(_SESSION % js("payoutFor", "findFight", "pickSide", "toServerPick", "serverBetToLocal",
+                                             "refreshAccount", "carryOverGuestPicks", "joinPendingLeague", "onSession")
+                               + "\n" + re.search(r"^const PICK_PAGE=.*$", SOURCE, re.M).group(0),
+                               {"steps": steps, "slow": slow, **extra})
+
+
+def test_a_player_who_signs_out_while_the_account_loads_gets_no_fight_name_sheet():
+    got = session([[0, ["in", "A"]], [20, ["out"]]])
+    assert got["opened"] == [] and got["user"] is None and got["username"] is None
+    assert got["balance"] == 5000 and got["bets"] == 1                 # the guest's own money and pick, not A's
+    assert got["said"] == [] and got["placed"] == []
+
+
+def test_switching_to_a_named_player_while_the_first_loads_keeps_his_name():
+    got = session([[0, ["in", "A"]], [10, ["out"]], [10, ["in", "B"]]])
+    assert got["opened"] == [] and got["renamed"] == []                # Bob_22 is not asked to pick a name again
+    assert got["user"] == "B" and got["username"] == "Bob_22" and got["balance"] == 50
+
+
+def test_a_new_player_with_no_name_is_still_asked_for_one():
+    got = session([[0, ["in", "A"]]])
+    assert got["opened"] == ["usernameModal"] and got["user"] == "A"
+
+
+def test_signing_out_while_guest_picks_move_keeps_each_pick_in_one_place():
+    """A's account took the guest's open pick; the guest, back on the page,
+    gets the stake back instead of keeping the same pick a second time."""
+    got = session([[0, ["in", "A"]], [110, ["out"]]], slow=20, slowPlace=150)
+    assert got["placed"] == [["A", "f1"]] and got["user"] is None
+    assert got["bets"] == 0 and got["balance"] == 5100
+    assert got["saved"]["balance"] == 5100 and got["saved"]["bets"] == []
+
+
 # ── placing a pick when signed in ───────────────────────────────────────────
 
 _PLACE = r"""
