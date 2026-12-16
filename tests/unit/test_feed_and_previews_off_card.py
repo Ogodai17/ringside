@@ -9,8 +9,10 @@ than before:
     bout next to its re-listed self (scraper/off_card.py) — none of them is
     a bout "on this week's card".
 
-discord_feed.pick_cards() / pick_results() are called in-process on event
-lists; nothing is posted anywhere.
+discord_feed.pick_cards() / pick_results() (the feed's selection rules) are
+called in-process on event lists; the 14-day test runs the feed's main()
+with Discord replaced by test_discord_feed.FakeDiscord. Nothing is posted
+anywhere.
 """
 import copy
 from datetime import date, timedelta
@@ -19,6 +21,7 @@ import pytest
 
 import discord_feed as feed
 import generate_previews as gp
+from test_discord_feed import HOOK_A, HOOK_B, discord, run, summary  # noqa: F401  (discord, run are fixtures)
 
 VOID = {"winner": "void", "method": "Cancelled", "round": None}
 TODAY = date(2026, 12, 14)
@@ -54,23 +57,26 @@ def test_only_fresh_results_are_posted_from_a_14_day_file(two_weeks):
     assert names(results) == ["ONE Friday Fights 182 & The Inner Circle 42", "UFC 335: Oliveira vs. Lopes"]
 
 
-def test_nothing_is_posted_twice_while_a_card_sits_in_the_file_for_14_days(two_weeks):
-    """Day by day until every card has left: what was posted once is never
-    posted again, and no card older than four days is ever posted."""
-    state, posted = {"posted": {}}, []
+def test_nothing_is_posted_twice_while_a_card_sits_in_the_file_for_14_days(two_weeks, run, discord):
+    """Day by day until every card has left, through the feed's real run
+    (main(), its memory per webhook; Discord itself is FakeDiscord): what
+    was posted to a webhook once is never posted to it again, and no card
+    older than four days is ever posted. A second webhook added on the
+    second day gets this week's cards once, and no old results."""
     for day in range(0, 16):
         today = TODAY + timedelta(days=day)
         in_file = [e for e in two_weeks if (today - date.fromisoformat(e["date"])).days <= 14]
-        for kind, picked in (("card:", feed.pick_cards(in_file, state, today)), ("results:", feed.pick_results(in_file, state, today))):
-            for ev in picked:
-                key = kind + feed.event_slug(ev)
-                assert key not in state["posted"]
-                if kind == "results:":
-                    assert (today - date.fromisoformat(ev["date"])).days <= feed.RESULTS_MAX_AGE_DAYS
-                state["posted"][key] = "posted"
-                posted.append((day, key))
-    assert len(posted) == len({key for _day, key in posted}) == 4
-    assert all(day == 0 for day, _key in posted)
+        run.data(one=[e for e in in_file if e["promotion"] == "ONE"], ufc=[e for e in in_file if e["promotion"] == "UFC"])
+        hooks = (HOOK_A,) if day == 0 else (HOOK_A, HOOK_B)
+        code, _said = run(today.isoformat(), hooks=hooks, now=f"{today.isoformat()}T10:30:00+00:00")
+        assert code == 0
+    this_week = ["ONE Friday Fights 183 & The Inner Circle 43", "ONE Fight Night 50"]
+    fresh = ["ONE Friday Fights 182 & The Inner Circle 42", "UFC 335: Oliveira vs. Lopes"]
+    assert summary(discord, HOOK_A) == [("cards", this_week), ("results", fresh)]
+    assert summary(discord, HOOK_B) == [("cards", this_week)]
+    sent = run.state()["sent"]
+    assert sorted(v["title"] for k, v in sent.items() if k.startswith("card:")) == sorted(this_week)
+    assert sorted(v["title"] for k, v in sent.items() if k.startswith("results:")) == sorted(fresh)
 
 
 def test_a_late_result_on_an_old_card_is_not_posted(two_weeks):
