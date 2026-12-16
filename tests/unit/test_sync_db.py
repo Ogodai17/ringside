@@ -581,3 +581,40 @@ def test_push_fights_does_not_hide_any_other_error(mixed_rows, error):
         sync_db.push_fights("https://db.example", "secret", mixed_rows, send=send)
     assert caught.value is error
     assert len(send.sent) == 1                                  # no second attempt
+
+
+# ── is the database on the current setup.sql? ──────────────────────────────
+
+def test_a_current_database_says_nothing(capsys):
+    asked = []
+    assert sync_db.check_setup("https://db.example", "secret", fetch=lambda u, k, p: asked.append(p) or []) is True
+    assert asked == ["/rest/v1/fights?select=result_changed_at&limit=1"]
+    assert capsys.readouterr().out == ""
+
+
+def test_a_database_without_corrections_gets_a_warning_and_nothing_else_stops(capsys):
+    """The API's answer when a column doesn't exist (PostgREST, 400)."""
+    def old_database(url, key, path):
+        raise http_error(400, '{"code":"42703","message":"column fights.result_changed_at does not exist"}')
+    assert sync_db.check_setup("https://db.example", "secret", fetch=old_database) is False
+    out = capsys.readouterr().out
+    assert out.startswith("::warning title=Database setup is out of date::")
+    assert "NOT settled again" in out and "supabase/setup.sql" in out
+
+
+@pytest.mark.parametrize("trouble", [http_error(500, "boom"), http_error(401, "no"),
+                                     urllib.error.URLError("down"), TimeoutError()])
+def test_a_check_that_fails_for_another_reason_says_nothing(capsys, trouble):
+    def broken(url, key, path):
+        raise trouble
+    assert sync_db.check_setup("https://db.example", "secret", fetch=broken) is None
+    assert capsys.readouterr().out == ""
+
+
+def test_the_sync_sends_no_column_an_older_database_lacks(mixed_rows):
+    """Corrections need nothing from the sync job: every column it writes
+    existed before this version (the trigger in setup.sql stamps the rest)."""
+    sent = {k for r in mixed_rows for k in r}
+    assert sent <= {"fight_key", "promotion", "event_name", "event_date", "starts_at", "fighter_a", "fighter_b",
+                    "discipline", "rounds", "odds_a", "odds_b", "result_winner", "result_method", "result_round",
+                    "result_finish", "last_seen_at"}
