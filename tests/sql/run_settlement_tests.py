@@ -1968,9 +1968,7 @@ def test_two_runs_at_the_same_moment_apply_a_correction_once(w):
         time.sleep(0.05)
     else:
         pytest.fail(f"second run did not wait for the first: {state_of('paf_second')}")
-    first.stdin.write("commit;\n")
-    first.stdin.close()
-    out1, err1 = first.communicate(timeout=30)
+    out1, err1 = first.communicate("commit;\n", timeout=30)
     out2, err2 = second.communicate(timeout=30)
     assert first.returncode == 0 and second.returncode == 0, (err1, err2)
     assert (out1.split(), out2.split()) == (["1"], ["0"])
