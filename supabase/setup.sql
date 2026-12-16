@@ -466,23 +466,31 @@ drop trigger if exists fights_stamp on public.fights;
 create trigger fights_stamp before insert or update on public.fights
   for each row execute function public.fights_stamp();
 
--- Is a changed result ready to be acted on? Two conditions:
---   * it has stood for 12 hours. A result that flips back and forth (a
---     source mistake put right the same day, a page read half-loaded) is
---     then only acted on once it has settled down: every new change starts
---     the 12 hours again. The sync job runs at least once a day, so a
---     correction normally reaches picks with the next day's run.
---   * the change came within 14 days of the fight's start — the same 14
---     days the scrapers keep a finished card and read it again. After that
---     a settled pick stays as it is. No start date at all: never.
+-- Is a changed result one settle_all() may act on? correction_window():
+-- the change came within 14 days of the fight's start — the same 14 days
+-- the scrapers keep a finished card and read it again. After that a
+-- settled pick stays as it is. No start date at all: never.
+-- correction_ready() adds: the change has stood for 12 hours. A result
+-- that flips back and forth (a source mistake put right the same day, a
+-- page read half-loaded) is then only acted on once it has settled down:
+-- every new change starts the 12 hours again.
+-- Which one applies (settle_all, "corrections"): a correction that PAYS OUT
+-- waits the 12 hours (correction_ready). One that TAKES winnings BACK does
+-- not wait (correction_window): the site shows the corrected result as soon
+-- as it is synced, and a player who sees the clawback coming could
+-- otherwise spend the winnings first, where they can't be taken back.
 -- The FIRST result on a fight is not held back: picks settle at once, as
--- they always have. Only corrections wait.
+-- they always have.
+create or replace function public.correction_window(f public.fights)
+returns boolean
+language sql stable as $$
+  select coalesce(f.result_changed_at <= coalesce(f.starts_at, f.event_date::timestamp at time zone 'UTC')
+                                         + interval '14 days', false);
+$$;
 create or replace function public.correction_ready(f public.fights)
 returns boolean
 language sql stable as $$
-  select coalesce(f.result_changed_at <= now() - interval '12 hours'
-              and f.result_changed_at <= coalesce(f.starts_at, f.event_date::timestamp at time zone 'UTC')
-                                         + interval '14 days', false);
+  select correction_window(f) and coalesce(f.result_changed_at <= now() - interval '12 hours', false);
 $$;
 
 -- What a pick is worth on a result: 'won', 'lost', 'void' (refund) or null
@@ -624,9 +632,14 @@ create trigger settlement_log_append_only before update on public.settlement_log
 --     that later becomes 'void', leaves the picks as they are and writes a
 --     'not_corrected' row (and a notice) once — the scrapers refuse to turn
 --     a cancelled bout into a live one, so this is not expected to happen.
---   * the fight's result now differs from the one the pick was settled on,
---     has stood for 12 hours, and changed within 14 days of the start
---     (correction_ready).
+--   * the fight's result now differs from the one the pick was settled on
+--     and changed within 14 days of the start (correction_window). If the
+--     correction pays the player out (more than was really added for this
+--     pick so far), it also waits until the new result has stood for 12
+--     hours (correction_ready). If it takes winnings back, it is made in
+--     the first run that sees it: otherwise a player could see it coming
+--     on the site and spend the winnings first. A wrong result put right
+--     again pays back exactly what was taken, once it has stood 12 hours.
 --   * something that was known and is now missing (a method or finish that
 --     went back to empty, or the round of a finish) is a hiccup, not a
 --     correction: nothing happens, even if the winner changed too. A result
@@ -697,15 +710,17 @@ begin
     select p.id, p.user_id, p.fight_key, p.market, p.selection, p.stake, p.odds, p.status, p.payout,
            coalesce(p.credited, p.payout) paid,
            p.judged_winner jw, p.judged_method jm, p.judged_round jr, p.judged_finish jf,
-           f.result_winner w, f.result_method m, f.result_round r, f.result_finish fin, f.result_changed_at
+           f.result_winner w, f.result_method m, f.result_round r, f.result_finish fin, f.result_changed_at,
+           correction_ready(f) ready
     from picks p join fights f using (fight_key)
     where p.status <> 'pending' and p.settled_by = 'result' and f.result_winner is not null
       and (f.result_winner, f.result_method, f.result_round, f.result_finish)
           is distinct from (p.judged_winner, p.judged_method, p.judged_round, p.judged_finish)
-      and correction_ready(f)
+      and correction_window(f)
     for update of p
   loop
     if k.w = 'void' or k.jw = 'void' then
+      continue when not k.ready;
       if not exists (select 1 from settlement_log l
                      where l.pick_id = k.id and l.reason = 'not_corrected' and l.at >= k.result_changed_at) then
         insert into settlement_log (pick_id, user_id, fight_key, market, selection, stake, odds, reason,
@@ -727,6 +742,9 @@ begin
     outcome := pick_outcome(k.market, k.selection, k.w, k.m, k.r, k.fin);
     continue when outcome is null;
     pay := pick_payout(outcome, k.stake, k.odds);
+    -- Paying out waits until the new result has stood for 12 hours; taking
+    -- back doesn't (see above). Nothing is remembered while it waits.
+    continue when pay > k.paid and not k.ready;
     if outcome = k.status and pay = k.payout then
       -- worth the same on the new result: only remember what it was checked on
       update picks set judged_winner = k.w, judged_method = k.m, judged_round = k.r, judged_finish = k.fin
@@ -974,10 +992,10 @@ language sql immutable as $$
 $$;
 
 -- Grades open takes on their fight's result, and grades again a take whose
--- fight's winner was corrected — by the same rule as picks: the change has
--- stood for 12 hours and came within 14 days of the start
--- (correction_ready), and a cancelled bout ('void') on either side changes
--- nothing. Takes carry no Chang, so there is nothing else to it.
+-- fight's winner was corrected — once the change has stood for 12 hours and
+-- if it came within 14 days of the start (correction_ready); a cancelled
+-- bout ('void') on either side changes nothing. Takes carry no Chang, so
+-- there is nothing to take back and nothing gained by waiting either way.
 create or replace function public.grade_takes()
 returns integer
 language plpgsql security definer set search_path = public as $$
@@ -1059,6 +1077,7 @@ revoke all on function public.create_league(text), public.join_league(text), pub
   public.flipped_twin(public.fights, public.fights)
   from public, anon, authenticated;
 revoke all on function public.fights_stamp(), public.correction_ready(public.fights),
+  public.correction_window(public.fights),
   public.pick_outcome(text, text, text, text, smallint, boolean), public.pick_payout(text, integer, numeric),
   public.move_balance(uuid, bigint), public.settlement_log_is_append_only(), public.take_grade(text, text)
   from public, anon, authenticated;

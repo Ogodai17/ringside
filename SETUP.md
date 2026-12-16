@@ -226,14 +226,20 @@ as before.
 
 *What players see when a result is corrected:*
 
-- Nothing at first. The database waits until the new result has stood for
-  **12 hours** (a result that flips back the same day changes nothing), so
-  it is normally the next day's run that settles the picks again.
-- Then each pick on that fight shows what it is worth on the new result: a
-  "lost" pick that was right becomes "won" and is paid; a "won" pick that was
-  wrong becomes "lost" and its winnings are taken back; a refund on a draw or
-  No Contest that turns out to have a winner is settled as won or lost
+- Each pick on that fight comes to show what it is worth on the new result:
+  a "won" pick that was wrong becomes "lost" and its winnings are taken back;
+  a "lost" pick that was right becomes "won" and is paid; a refund on a draw
+  or No Contest that turns out to have a winner is settled as won or lost
   (and the other way round).
+- **Taking winnings back happens at once**, in the same run that brings the
+  corrected result to the site. If it waited, a player could see the new
+  result on the site and spend the winnings on another pick first, where
+  they could no longer be taken back.
+- **Paying out waits** until the new result has stood for **12 hours**, so
+  it is normally the next day's run that pays. Until then the pick shows
+  "lost" next to a result that says it was right. If the source gets it
+  wrong and puts it right again the same day, the winnings taken back are
+  paid back the same way, 12 hours later: exactly what was taken.
 - Only within **14 days** of the fight. After that, a pick stays as it is.
 - Winnings are taken back only as far as the player's balance goes — never
   below 0. What couldn't be taken back is written down (see below) and not

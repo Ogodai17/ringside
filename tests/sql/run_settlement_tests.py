@@ -1561,9 +1561,10 @@ def test_remap_rolls_back_completely_if_anything_fails(w):
 
 # ── corrections: a result that changes after picks were settled ────────────
 #
-# settle_all() settles a pick again when its fight's result has changed, the
-# change has stood for 12 hours and came within 14 days of the start
-# (correction_ready). The tests below write a result, settle, change the
+# settle_all() settles a pick again when its fight's result has changed and
+# the change came within 14 days of the start (correction_window); a
+# correction that pays out also waits until the change has stood for 12
+# hours (correction_ready), one that takes winnings back doesn't. The tests below write a result, settle, change the
 # result and date the change back past the 12 hours, as the next day's run
 # would find it.
 
@@ -1708,17 +1709,74 @@ def test_a_correction_waits_until_it_has_stood_for_12_hours(w):
     assert (w.state(p), w.balance(1)) == (won(200), 1100)
 
 
-def test_a_result_that_flips_back_within_12_hours_changes_nothing(w):
+def test_winnings_are_taken_back_in_the_run_that_sees_the_correction(w):
+    """The site shows the corrected result in the same run that syncs it.
+    If taking the winnings back waited 12 hours too, a player could see it
+    coming and stake the winnings elsewhere first: the balance can't go
+    below 0, so what was spent could never be taken back (and a winning
+    second pick would keep paying). So a correction that takes money back is
+    made at once; only one that pays out waits the 12 hours."""
+    w.player(1, balance=0)
+    w.fight("fdodge", starts="-2 days", winner="b", method="Decision", rnd=3, finish=False)
+    w.fight("fnext", starts="+2 days")
+    p = w.pick(1, "fdodge", "winner", "b", stake=100, odds=10.00)
+    w.settle()
+    assert w.balance(1) == 1000
+    correct(w, "fdodge", ago=None, winner="a", method="Decision", rnd=3, finish=False)   # stamped just now
+    assert w.settle() == 1
+    assert (w.state(p), w.balance(1), credited(w, p)) == (LOST, 0, 0)
+    assert "Not enough Chang" in w.db.error(place(w, 1, "fnext", 1000))
+    w.db.run(f"update public.fights set result_changed_at = {w.at('-13 hours')} where fight_key = 'fdodge';")
+    assert w.settle() == 0
+    assert [r["reason"] for r in log(w, p)] == ["settled", "corrected"]
+
+
+def test_a_result_that_flips_back_within_12_hours_pays_back_what_was_taken(w):
+    """A wrong result that is put right again the same day: the winnings
+    taken back at once are paid back once the right result has stood for
+    12 hours — exactly what was taken, nothing more."""
     w.player(1, balance=900)
     w.fight("fflip1", starts="-2 days", winner="a", method="Decision", rnd=3, finish=False)
     p = w.pick(1, "fflip1", "winner", "a", stake=100, odds=2.00)
     w.settle()
     correct(w, "fflip1", ago=None, winner="b", method="Decision", rnd=3, finish=False)
-    w.settle()
+    assert w.settle() == 1
+    assert (w.state(p), w.balance(1)) == (LOST, 900)
     correct(w, "fflip1", ago=None, winner="a", method="Decision", rnd=3, finish=False)
+    assert w.settle() == 0                                     # paying out waits the 12 hours
+    assert (w.state(p), w.balance(1)) == (LOST, 900)
     w.db.run(f"update public.fights set result_changed_at = {w.at('-13 hours')} where fight_key = 'fflip1';")
+    assert w.settle() == 1
+    assert (w.state(p), w.balance(1), credited(w, p)) == (won(200), 1100, 200)
+    assert [r["reason"] for r in log(w, p)] == ["settled", "corrected", "corrected"]
+
+
+def test_a_payout_correction_still_waits_while_the_result_keeps_changing(w):
+    """Every change starts the 12 hours again, for a payout."""
+    w.player(1, balance=900)
+    w.fight("fflip2", starts="-2 days", winner="b", method="Decision", rnd=3, finish=False)
+    p = w.pick(1, "fflip2", "winner", "a", stake=100, odds=2.00)
+    w.settle()
+    correct(w, "fflip2", ago="-11 hours", winner="a", method="Decision", rnd=3, finish=False)
     assert w.settle() == 0
-    assert (w.state(p), w.balance(1), [r["reason"] for r in log(w, p)]) == (won(200), 1100, ["settled"])
+    correct(w, "fflip2", ago=None, winner="a", method="KO/TKO", rnd=1, finish=True)
+    assert w.settle() == 0
+    assert (w.state(p), w.balance(1)) == (LOST, 900)
+
+
+def test_a_payout_that_flips_back_within_12_hours_changes_nothing(w):
+    """A lost pick whose result flips to its fighter and back the same day:
+    nothing was ever paid out, nothing was taken back."""
+    w.player(1, balance=900)
+    w.fight("fflip3", starts="-2 days", winner="b", method="Decision", rnd=3, finish=False)
+    p = w.pick(1, "fflip3", "winner", "a", stake=100, odds=2.00)
+    w.settle()
+    correct(w, "fflip3", ago=None, winner="a", method="Decision", rnd=3, finish=False)
+    assert w.settle() == 0
+    correct(w, "fflip3", ago=None, winner="b", method="Decision", rnd=3, finish=False)
+    w.db.run(f"update public.fights set result_changed_at = {w.at('-13 hours')} where fight_key = 'fflip3';")
+    assert w.settle() == 0
+    assert (w.state(p), w.balance(1), [r["reason"] for r in log(w, p)]) == (LOST, 900, ["settled"])
 
 
 @pytest.mark.parametrize("changed,corrected", [("-145 hours", True),     # 13 days 23 hours after the start
@@ -2080,11 +2138,11 @@ def test_a_corrected_twin_result_reaches_the_picks_on_the_old_listing(w):
     assert (w.state(almabayev), w.state(horiguchi)) == (LOST, won(200))
     # the fresh listing's result is corrected: Almabayev ('b' there) won
     correct(w, "fnew", winner="b", method="Decision", rnd=3, finish=False)
-    w.settle()                                       # copied to the old listing now...
+    assert w.settle() == 1                           # copied to the old listing now: winnings taken back at once...
     assert result_on(w, "fold") == ("a", "Decision", 3, False)
-    assert (w.state(almabayev), w.state(horiguchi)) == (LOST, won(200))      # ...and stands 12 hours from now
+    assert (w.state(almabayev), w.state(horiguchi)) == (LOST, LOST)          # ...the payout once it has stood 12 hours
     w.db.run(f"update public.fights set result_changed_at = {w.at('-13 hours')} where fight_key = 'fold';")
-    assert w.settle() == 2
+    assert w.settle() == 1
     assert (w.state(almabayev), w.state(horiguchi)) == (won(200), LOST)
     assert (w.balance(1), w.balance(2)) == (1200, 1000)
 

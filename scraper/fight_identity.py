@@ -556,7 +556,8 @@ def say_what_changed(report: dict, promotion: str, event_name: str) -> None:
     for f, old_r, new_r in report.get("corrected", []):
         print(f"::notice title={promotion} result corrected::{event_name}: {vs(f)} ({f.get('key')}) was "
               f"\"{describe_result(f, old_r)}\", now \"{describe_result(f, new_r)}\". Picks already settled on it are "
-              f"settled again once the new result has stood for 12 hours (if that is within 14 days of the fight). "
+              f"settled again (if that is within 14 days of the fight): winnings are taken back in this run, payouts "
+              f"wait until the new result has stood for 12 hours. "
               f"Discord does not post the change — tell players if it matters.")
     # One fighter stays and the other is replaced: say so, it explains a new key.
     for s in report["unseen"]:
