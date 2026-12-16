@@ -440,3 +440,17 @@ def test_no_combination_of_failures_ends_green(steps):
                 ran, red = walk(steps, event, cron, failing={first, second})
                 if first in ran or second in ran:
                     assert red, (event, first, second)
+
+
+def test_the_header_says_when_the_sync_and_discord_are_skipped(steps):
+    """The comment at the top of the workflow is what the owner reads; it
+    must say what the conditions below actually do."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    header = " ".join(line.lstrip("# ").strip() for line in text[:text.index("\non:")].splitlines())
+    by = {s["short"]: s for s in steps}
+    assert "3 runs only when save 2 worked" in header
+    assert by["sync"]["if"] == "steps.save.outcome == 'success'"
+    assert "4 runs only when save 2 worked AND step 3 worked" in header
+    assert "steps.save.outcome == 'success'" in by["feed"]["if"] and "steps.sync.outcome == 'success'" in by["feed"]["if"]
+    assert "5 runs whenever step 4 ran" in header
+    assert by["savefeed"]["if"] == "steps.feed.outcome == 'success' || steps.feed.outcome == 'failure'"

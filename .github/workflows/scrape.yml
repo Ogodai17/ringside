@@ -8,10 +8,13 @@ name: Scrape Fight Cards
 #      picks are paid out
 #   5. SAVE the Discord feed's memory of what it posted
 # Each save tries again if someone else pushed first (scraper/git_save.py).
-# A failed step in 2-5 doesn't stop the ones after it; the last step turns
-# the run red so GitHub emails you. One exception: if save 2 finds that main
-# has its own, different version of a file this run wrote, step 3 is skipped
-# as well (see the comment there).
+# A failed step in 2-5 never stops the job; the last step turns the run red
+# so GitHub emails you. But each step waits for what it needs:
+#   3 runs only when save 2 worked (it could not push, or main has its own
+#     version of a file this run wrote: no sync, no settling);
+#   4 runs only when save 2 worked AND step 3 worked (and the feed's own
+#     test passed) — otherwise nothing is posted, and the next run posts it;
+#   5 runs whenever step 4 ran.
 
 on:
   # Daily at 10:00 UTC (3am Pacific; GitHub often starts it hours late) —
