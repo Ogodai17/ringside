@@ -306,7 +306,12 @@ def test_setup_adds_the_column_to_a_database_from_before_it_existed(w):
 @pytest.mark.parametrize("role", ["anon", "authenticated"])
 @pytest.mark.parametrize("call", ["public.settle_all()", "public.grade_takes()",
                                   "public.fight_expired(f, now()) from public.fights f",
-                                  "public.flipped_twin(f, f) from public.fights f"])
+                                  "public.flipped_twin(f, f) from public.fights f",
+                                  "public.correction_ready(f) from public.fights f",
+                                  "public.pick_outcome('winner', 'a', 'a', null, null, null)",
+                                  "public.pick_payout('won', 100, 2.0)",
+                                  "public.take_grade('a', 'a')",
+                                  f"public.move_balance('{uid(1)}', 1000000)"])
 def test_players_cannot_run_settlement(w, role, call):
     w.fight("fgrant1")
     assert "permission denied for function" in w.db.error(f"set role {role};\nselect {call};")
@@ -1551,6 +1556,621 @@ def test_remap_rolls_back_completely_if_anything_fails(w):
     with pytest.raises(SqlError, match="boom"):
         w.db.file(REMAP_SQL)
     assert w.everything() == before
+
+
+
+# ── corrections: a result that changes after picks were settled ────────────
+#
+# settle_all() settles a pick again when its fight's result has changed, the
+# change has stood for 12 hours and came within 14 days of the start
+# (correction_ready). The tests below write a result, settle, change the
+# result and date the change back past the 12 hours, as the next day's run
+# would find it.
+
+def correct(w, key, ago="-13 hours", **result):
+    """Change a fight's result the way the sync job's upsert does, then date
+    the change `ago` (the trigger stamped it with the real clock)."""
+    cols = {"winner": "result_winner", "method": "result_method", "rnd": "result_round", "finish": "result_finish"}
+    sets = ", ".join(f"{cols[k]} = {lit(result.get(k))}" for k in cols)
+    w.db.run(f"update public.fights set {sets} where fight_key = {lit(key)};")
+    if ago is not None:
+        w.db.run(f"update public.fights set result_changed_at = {w.at(ago)} where fight_key = {lit(key)};")
+
+
+def log(w, pick_id=None):
+    where = f"where pick_id = {pick_id}" if pick_id is not None else ""
+    return w.db.rows("select pick_id, reason, old_status, old_payout, new_status, new_payout, balance_change, shortfall,"
+                     f" result_winner, result_method from public.settlement_log {where} order by id")
+
+
+def credited(w, pick_id):
+    return w.db.value(f"select credited from public.picks where id = {pick_id}")
+
+
+def expected(result_name):
+    """(state of each SLIP line, total paid) under one of RESULTS."""
+    _, outcomes = RESULTS[result_name]
+    states, paid = [], 0
+    for (_, _, stake, cents), o in zip(SLIP, outcomes.split()):
+        payout = {"W": stake * cents // 100, "V": stake, "L": 0, "P": 0}[o]
+        states.append({"W": won(payout), "V": refunded(stake), "L": LOST, "P": PENDING}[o])
+        paid += payout
+    return states, paid
+
+
+# Every result a bout can end on (a cancelled bout is never corrected, and
+# "winner only" can't be reached by a correction without something known
+# going missing — both tested on their own below).
+CORRECTABLE = ["KO in round 2", "submission in round 1", "decision (ONE)", "decision (UFC, no round)",
+               "finish of unknown type", "draw", "no contest"]
+
+
+@pytest.mark.parametrize("first,then", [(a, b) for a in CORRECTABLE for b in CORRECTABLE if a != b])
+def test_every_pick_ends_up_exactly_as_if_the_corrected_result_had_come_first(w, first, then):
+    """Every market, every transition: lost->won, won->lost, won->refund,
+    refund->won (a draw or No Contest that turns out to have a winner), a
+    method or round alone put right, an unknown method filled in. The
+    picks end up exactly as on the corrected result, the balance moves by
+    exactly the difference, and the log explains every Chang."""
+    start = 5000 - sum(stake for _, _, stake, _ in SLIP)
+    w.player(1, balance=start)
+    w.player(2, balance=777)
+    w.fight("fcor1", starts="-2 days", **RESULTS[first][0])
+    ids = [w.pick(1, "fcor1", m, sel, stake, cents / 100) for m, sel, stake, cents in SLIP]
+    w.settle()
+    first_states, first_paid = expected(first)
+    assert [w.state(i) for i in ids] == first_states
+    assert w.balance(1) == start + first_paid
+
+    correct(w, "fcor1", **RESULTS[then][0])
+    states, paid = expected(then)
+    if then == "finish of unknown type":
+        # the method that was known is gone: a hiccup, not a correction
+        states, paid = first_states, first_paid
+    changed = sum(a != b for a, b in zip(first_states, states))
+    assert w.settle() == changed
+    assert [w.state(i) for i in ids] == states
+    assert w.balance(1) == start + paid
+    assert w.balance(2) == 777
+    for i, (_, _, stake, cents) in zip(ids, SLIP):
+        rows = log(w, i)
+        assert sum(r["balance_change"] for r in rows) == credited(w, i) == w.state(i)[1]
+        assert [r["reason"] for r in rows] == ["settled"] + ["corrected"] * (len(rows) - 1)
+        assert len(rows) <= 2
+    if then != "finish of unknown type":                       # each pick remembers what it was settled on
+        assert w.db.value("select count(*) from public.picks p join public.fights f using (fight_key) where"
+                          " (p.judged_winner, p.judged_method, p.judged_round, p.judged_finish) is distinct from"
+                          " (f.result_winner, f.result_method, f.result_round, f.result_finish)") == 0
+    before = w.everything()
+    assert w.settle() == 0                                     # a second run changes nothing
+    assert w.everything() == before
+
+
+def test_the_real_case_ff180_caliskan_v_onodera(w):
+    """First written as a win for Onodera (b), corrected to Caliskan (a)."""
+    for n in (1, 2, 3):
+        w.player(n, balance=900)
+    w.fight("f2jpxib", starts="-3 days", a="Efe Caliskan", b="Fuga Onodera", odds=(2.40, 1.55),
+            winner="b", method="KO/TKO", rnd=2)
+    on_caliskan = w.pick(1, "f2jpxib", "winner", "a", stake=100, odds=2.40)
+    on_onodera = w.pick(2, "f2jpxib", "winner", "b", stake=100, odds=1.55)
+    by_ko = w.pick(3, "f2jpxib", "method", "KO/TKO", stake=100, odds=2.80)
+    assert w.settle() == 3
+    assert (w.balance(1), w.balance(2), w.balance(3)) == (900, 1055, 1180)
+    correct(w, "f2jpxib", winner="a", method="KO/TKO", rnd=2)
+    assert w.settle() == 2                                     # the KO pick was right either way
+    assert (w.state(on_caliskan), w.state(on_onodera), w.state(by_ko)) == (won(240), LOST, won(280))
+    assert (w.balance(1), w.balance(2), w.balance(3)) == (1140, 900, 1180)
+    assert log(w, on_onodera)[-1] == {
+        "pick_id": on_onodera, "reason": "corrected", "old_status": "won", "old_payout": 155,
+        "new_status": "lost", "new_payout": 0, "balance_change": -155, "shortfall": 0,
+        "result_winner": "a", "result_method": "KO/TKO"}
+
+
+def test_an_unknown_method_filled_in_later_settles_the_refunded_method_picks(w):
+    """UFC wrote 'a finish in round 2' first; the method came later (the
+    result-parsing change fills it in from the play-by-play)."""
+    w.player(1, balance=4850)
+    w.fight("fufc1", starts="-2 days", promotion="UFC", event="UFC Test", winner="a", rnd=2, finish=True)
+    ko, sub, dec = (w.pick(1, "fufc1", "method", m, stake=50, odds=2.80) for m in ("KO/TKO", "Submission", "Decision"))
+    assert w.settle() == 3
+    assert [w.state(i) for i in (ko, sub, dec)] == [refunded(50)] * 3
+    correct(w, "fufc1", winner="a", method="KO/TKO", rnd=2, finish=True)
+    assert w.settle() == 3
+    assert [w.state(i) for i in (ko, sub, dec)] == [won(140), LOST, LOST]
+    assert w.balance(1) == 4850 + 140
+
+
+def test_a_pending_method_pick_is_never_called_lost_on_an_unknown_method(w):
+    """What today's rules do with a method pick when the method is not known:
+    with neither method nor finish it waits, with a finish of unknown type
+    it is refunded — never 'lost'. So no method pick is wrongly lost today."""
+    w.player(1, balance=4900)
+    w.fight("fnull1", starts="-1 day", winner="a")
+    w.fight("fnull2", starts="-1 day", winner="a", rnd=1, finish=True)
+    waits, refund = w.pick(1, "fnull1", "method", "Decision", stake=50), w.pick(1, "fnull2", "method", "Decision", stake=50)
+    w.settle()
+    assert (w.state(waits), w.state(refund)) == (PENDING, refunded(50))
+
+
+def test_a_correction_waits_until_it_has_stood_for_12_hours(w):
+    w.player(1, balance=900)
+    w.fight("fhold1", starts="-2 days", winner="b", method="Decision", rnd=3, finish=False)
+    p = w.pick(1, "fhold1", "winner", "a", stake=100, odds=2.00)
+    w.settle()
+    correct(w, "fhold1", ago=None, winner="a", method="Decision", rnd=3, finish=False)    # stamped just now
+    assert w.settle() == 0
+    assert w.state(p) == LOST
+    w.db.run(f"update public.fights set result_changed_at = {w.at('-11 hours')} where fight_key = 'fhold1';")
+    assert w.settle() == 0
+    w.db.run(f"update public.fights set result_changed_at = {w.at('-13 hours')} where fight_key = 'fhold1';")
+    assert w.settle() == 1
+    assert (w.state(p), w.balance(1)) == (won(200), 1100)
+
+
+def test_a_result_that_flips_back_within_12_hours_changes_nothing(w):
+    w.player(1, balance=900)
+    w.fight("fflip1", starts="-2 days", winner="a", method="Decision", rnd=3, finish=False)
+    p = w.pick(1, "fflip1", "winner", "a", stake=100, odds=2.00)
+    w.settle()
+    correct(w, "fflip1", ago=None, winner="b", method="Decision", rnd=3, finish=False)
+    w.settle()
+    correct(w, "fflip1", ago=None, winner="a", method="Decision", rnd=3, finish=False)
+    w.db.run(f"update public.fights set result_changed_at = {w.at('-13 hours')} where fight_key = 'fflip1';")
+    assert w.settle() == 0
+    assert (w.state(p), w.balance(1), [r["reason"] for r in log(w, p)]) == (won(200), 1100, ["settled"])
+
+
+@pytest.mark.parametrize("changed,corrected", [("-145 hours", True),     # 13 days 23 hours after the start
+                                               ("-143 hours", False)])   # 14 days 1 hour after the start
+def test_a_correction_counts_only_within_14_days_of_the_start(w, changed, corrected):
+    w.player(1, balance=900)
+    w.fight("fedge1", starts="-20 days", seen="-19 days", winner="b", method="Decision", rnd=3, finish=False)
+    p = w.pick(1, "fedge1", "winner", "a", stake=100, odds=2.00, made="-21 days")
+    w.settle()
+    correct(w, "fedge1", ago=changed, winner="a", method="Decision", rnd=3, finish=False)
+    assert w.settle() == int(corrected)
+    assert w.state(p) == (won(200) if corrected else LOST)
+
+
+def test_a_fight_without_any_date_is_never_corrected(w):
+    w.player(1, balance=900)
+    w.fight("fnodate", starts=None, winner="b", method="Decision", rnd=3, finish=False)
+    p = w.pick(1, "fnodate", "winner", "a", stake=100)
+    w.settle()
+    correct(w, "fnodate", winner="a", method="Decision", rnd=3, finish=False)
+    assert (w.settle(), w.state(p)) == (0, LOST)
+
+
+def test_a_sweep_refund_stays_refunded_whatever_result_turns_up(w):
+    """The safety net's refunds are final: the player has had the stake back."""
+    w.player(1, balance=800)
+    w.fight("fsw1", starts="-11 days", seen="-11 days")                          # no result for 10 days
+    w.fight("fsw2", starts="-11 days", seen="-11 days", event="ONE Other Night", winner="a")   # winner only
+    nothing = w.pick(1, "fsw1", "winner", "a", stake=100, made="-12 days")
+    method = w.pick(1, "fsw2", "method", "KO/TKO", stake=100, made="-12 days")
+    assert w.settle() == 2
+    assert (w.state(nothing), w.state(method), w.balance(1)) == (refunded(100), refunded(100), 1000)
+    correct(w, "fsw1", ago="-2 hours", winner="a", method="KO/TKO", rnd=1, finish=True)
+    correct(w, "fsw2", ago="-2 hours", winner="a", method="KO/TKO", rnd=1, finish=True)
+    w.db.run(f"update public.fights set result_changed_at = {w.at('-13 hours')};")
+    before = w.everything()
+    assert w.settle() == 0
+    assert w.everything() == before
+    assert [r["reason"] for r in log(w)] == ["swept", "swept"]
+
+
+@pytest.mark.parametrize("first,then", [
+    (dict(winner="void"), dict(winner="a", method="KO/TKO", rnd=1, finish=True)),
+    (dict(winner="a", method="KO/TKO", rnd=1, finish=True), dict(winner="void")),
+])
+def test_a_cancelled_bout_is_never_settled_again_but_the_log_says_so_once(w, first, then):
+    w.player(1, balance=900)
+    w.fight("fvoid1", starts="-2 days", **first)
+    p = w.pick(1, "fvoid1", "winner", "a", stake=100)
+    w.settle()
+    settled = w.state(p)
+    correct(w, "fvoid1", **then)
+    before = w.everything()
+    assert w.settle() == 0
+    assert w.everything()[:2] == before[:2]                            # picks and balances untouched
+    assert [r["reason"] for r in log(w, p)] == ["settled", "not_corrected"]
+    assert w.settle() == 0
+    assert [r["reason"] for r in log(w, p)] == ["settled", "not_corrected"]   # said once
+    assert w.state(p) == settled
+
+
+@pytest.mark.parametrize("then", [
+    dict(winner="a"),                                                   # method, round, finish gone
+    dict(winner="a", method="KO/TKO", rnd=None, finish=True),           # round gone
+    dict(winner="b", method=None, rnd=2, finish=True),                  # method gone, winner changed too
+])
+def test_something_known_that_goes_missing_never_unsettles_anything(w, then):
+    w.player(1, balance=4700)
+    w.fight("fgone2", starts="-2 days", winner="a", method="KO/TKO", rnd=2, finish=True)
+    ids = [w.pick(1, "fgone2", m, sel, stake=50) for m, sel in
+           (("winner", "a"), ("method", "KO/TKO"), ("round", "2"), ("distance", "no"), ("distance", "yes"), ("winner", "b"))]
+    w.settle()
+    correct(w, "fgone2", **then)
+    before = w.everything()
+    assert w.settle() == 0
+    assert w.everything()[:2] == before[:2]
+
+
+def test_taking_winnings_back_stops_at_zero_and_a_flipping_result_never_pays_twice(w):
+    """The player spends the winnings before the correction. The balance
+    stops at 0, the rest is logged as a shortfall and not chased; every
+    later change moves the balance against what was really paid, so going
+    back and forth can't pay out more than once."""
+    w.player(1, balance=0)
+    w.fight("fshort", starts="-3 days", winner="a", method="Decision", rnd=3, finish=False)
+    p = w.pick(1, "fshort", "winner", "a", stake=100, odds=2.00)
+    w.settle()
+    assert w.balance(1) == 200
+    w.db.run(f"update public.accounts set balance = 50 where user_id = '{uid(1)}';")     # spent 150 elsewhere
+    correct(w, "fshort", winner="b", method="Decision", rnd=3, finish=False)
+    assert w.settle() == 1
+    assert (w.state(p), w.balance(1), credited(w, p)) == (LOST, 0, 150)
+    assert log(w, p)[-1]["balance_change"] == -50 and log(w, p)[-1]["shortfall"] == 150
+    correct(w, "fshort", winner="a", method="Decision", rnd=3, finish=False)
+    assert w.settle() == 1
+    assert (w.state(p), w.balance(1), credited(w, p)) == (won(200), 50, 200)      # +50: what was really missing
+    correct(w, "fshort", winner="b", method="Decision", rnd=3, finish=False)
+    w.settle()
+    assert (w.state(p), w.balance(1), credited(w, p)) == (LOST, 0, 150)
+    assert sum(r["balance_change"] for r in log(w, p)) == credited(w, p)
+    # a correction that doesn't change what the pick is worth chases nothing
+    correct(w, "fshort", winner="b", method="Decision", rnd=None, finish=False)
+    w.db.run(f"update public.accounts set balance = 1000 where user_id = '{uid(1)}';")
+    assert w.settle() == 0
+    assert (w.balance(1), credited(w, p)) == (1000, 150)
+
+
+def test_a_correction_cannot_overflow_a_full_balance(w):
+    w.player(1, balance=INT_MAX - 10)
+    w.fight("fcap", starts="-2 days", winner="b", method="Decision", rnd=3, finish=False)
+    p = w.pick(1, "fcap", "winner", "a", stake=1000, odds=2.00)
+    w.settle()
+    correct(w, "fcap", winner="a", method="Decision", rnd=3, finish=False)
+    assert w.settle() == 1
+    assert (w.state(p), w.balance(1), credited(w, p)) == (won(2000), INT_MAX, 10)
+
+
+def test_money_is_conserved_through_corrections(w):
+    """For every player: balance now = balance before settlement + everything
+    the log says settlement added. And for every pick, the log adds up to
+    what it says was credited."""
+    starts = {n: 1000 * n for n in range(1, 6)}
+    for n, b in starts.items():
+        w.player(n, balance=b)
+    w.fight("fmc1", starts="-2 days", winner="a", method="KO/TKO", rnd=1, finish=True)
+    w.fight("fmc2", starts="-2 days", winner="draw", method="Draw", rnd=3, finish=False)
+    w.fight("fmc3", starts="-2 days", winner="b", rnd=2, finish=True)
+    w.fight("fmc4", starts="-12 days", seen="-12 days", event="ONE Old Night")
+    for n in starts:
+        for key in ("fmc1", "fmc2", "fmc3", "fmc4"):
+            for m, sel in (("winner", "ab"[n % 2]), ("method", "KO/TKO"), ("round", "1"), ("distance", "no")):
+                w.pick(n, key, m, sel, stake=10 * n + 1, odds=2.35, made="-13 days")
+    w.settle()
+    correct(w, "fmc1", winner="b", method="Submission", rnd=1, finish=True)
+    correct(w, "fmc2", winner="a", method="Decision", rnd=3, finish=False)
+    correct(w, "fmc3", winner="b", method="KO/TKO", rnd=2, finish=True)
+    correct(w, "fmc4", winner="a", method="KO/TKO", rnd=1, finish=True)       # swept before: stays refunded
+    w.db.run(f"update public.accounts set balance = 0 where user_id = '{uid(1)}';")   # one player spent it all
+    last = w.db.value("select max(id) from public.settlement_log")
+    w.settle()
+    for n, b in starts.items():
+        since = last if n == 1 else 0
+        added = w.db.value(f"select coalesce(sum(balance_change), 0) from public.settlement_log "
+                           f"where user_id = '{uid(n)}' and id > {since}")
+        assert w.balance(n) == (0 if n == 1 else b) + added
+    rows = w.db.rows("select p.id, p.credited, coalesce(sum(l.balance_change), 0) as logged from public.picks p "
+                     "left join public.settlement_log l on l.pick_id = p.id group by p.id, p.credited")
+    assert all(r["credited"] == r["logged"] for r in rows)
+    # player 1: shortfalls are the only thing that didn't come back
+    short = w.db.value(f"select sum(shortfall) from public.settlement_log where user_id = '{uid(1)}'")
+    assert short > 0
+    assert w.db.value("select count(*) from public.settlement_log where reason = 'corrected' and fight_key = 'fmc4'") == 0
+
+
+def test_two_runs_at_the_same_moment_apply_a_correction_once(w):
+    """The sync job on a schedule and on a push can overlap. The second run
+    waits for the first one's lock on the pick, then finds it done."""
+    import time
+    w.player(1, balance=900)
+    w.fight("fconc", starts="-2 days", winner="b", method="Decision", rnd=3, finish=False)
+    p = w.pick(1, "fconc", "winner", "a", stake=100, odds=2.00)
+    w.settle()
+    correct(w, "fconc", winner="a", method="Decision", rnd=3, finish=False)
+    psql = ["psql", "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1", "-d", w.db.url]
+    first = subprocess.Popen(psql, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    first.stdin.write("set application_name = 'paf_first';\nset role service_role;\nbegin;\nselect public.settle_all();\n")
+    first.stdin.flush()
+
+    def state_of(app):
+        return w.db.rows(f"select state, wait_event_type from pg_stat_activity where application_name = '{app}'")
+
+    for _ in range(200):
+        if state_of("paf_first") == [{"state": "idle in transaction", "wait_event_type": "Client"}]:
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail(f"first run never finished its settle_all: {state_of('paf_first')}")
+    second = subprocess.Popen(psql + ["-c", "set application_name = 'paf_second'", "-c", "set role service_role",
+                                      "-c", "select public.settle_all()"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for _ in range(200):
+        if state_of("paf_second") and state_of("paf_second")[0]["wait_event_type"] == "Lock":
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail(f"second run did not wait for the first: {state_of('paf_second')}")
+    first.stdin.write("commit;\n")
+    first.stdin.close()
+    out1, err1 = first.communicate(timeout=30)
+    out2, err2 = second.communicate(timeout=30)
+    assert first.returncode == 0 and second.returncode == 0, (err1, err2)
+    assert (out1.split(), out2.split()) == (["1"], ["0"])
+    assert (w.state(p), w.balance(1)) == (won(200), 1100)
+    assert [r["reason"] for r in log(w, p)] == ["settled", "corrected"]
+
+
+# ── corrections: the settlement log ─────────────────────────────────────────
+
+def test_every_settlement_refund_and_correction_is_logged(w):
+    w.player(1, balance=700)
+    w.fight("flog1", starts="-2 days", winner="a", method="Decision", rnd=3, finish=False)
+    w.fight("flog2", starts="-12 days", seen="-12 days", event="ONE Old Night")
+    a = w.pick(1, "flog1", "winner", "a", stake=100, odds=1.80)
+    b = w.pick(1, "flog1", "distance", "yes", stake=100, odds=1.90)
+    c = w.pick(1, "flog2", "winner", "a", stake=100, made="-13 days")
+    w.settle()
+    correct(w, "flog1", winner="b", method="Decision", rnd=3, finish=False)
+    w.settle()
+    assert log(w) == [
+        {"pick_id": a, "reason": "settled", "old_status": "pending", "old_payout": 0, "new_status": "won",
+         "new_payout": 180, "balance_change": 180, "shortfall": 0, "result_winner": "a", "result_method": "Decision"},
+        {"pick_id": b, "reason": "settled", "old_status": "pending", "old_payout": 0, "new_status": "won",
+         "new_payout": 190, "balance_change": 190, "shortfall": 0, "result_winner": "a", "result_method": "Decision"},
+        {"pick_id": c, "reason": "swept", "old_status": "pending", "old_payout": 0, "new_status": "void",
+         "new_payout": 100, "balance_change": 100, "shortfall": 0, "result_winner": None, "result_method": None},
+        {"pick_id": a, "reason": "corrected", "old_status": "won", "old_payout": 180, "new_status": "lost",
+         "new_payout": 0, "balance_change": -180, "shortfall": 0, "result_winner": "b", "result_method": "Decision"},
+    ]
+    assert w.balance(1) == 700 + 190 + 100
+    pick = w.db.rows(f"select settled_by, judged_winner, corrected_at is not null as corrected, "
+                     f"settled_at < corrected_at as first_time_kept from public.picks where id = {a}")[0]
+    assert pick == {"settled_by": "result", "judged_winner": "b", "corrected": True, "first_time_kept": True}
+    assert w.db.value(f"select settled_by from public.picks where id = {c}") == "sweep"
+
+
+@pytest.mark.parametrize("role", ["anon", "authenticated"])
+def test_players_cannot_read_or_write_the_log(w, role):
+    w.player(1, balance=900)
+    w.fight("flog3", starts="-2 days", winner="a", method="Decision", rnd=3, finish=False)
+    w.pick(1, "flog3", "winner", "a", stake=100)
+    w.settle()
+    me = f"set test.uid = '{uid(1)}';\nset role {role};\n"
+    assert "permission denied" in w.db.error(me + "select * from public.settlement_log;")
+    assert "permission denied" in w.db.error(
+        me + "insert into public.settlement_log (pick_id, user_id, fight_key, market, selection, stake, odds, reason,"
+             f" old_status, old_payout, new_status, new_payout) values (1, '{uid(1)}', 'flog3', 'winner', 'a', 1, 2,"
+             " 'settled', 'pending', 0, 'won', 2);")
+
+
+def test_the_sync_job_can_read_the_log_but_nobody_can_change_it(w):
+    w.player(1, balance=900)
+    w.fight("flog4", starts="-2 days", winner="a", method="Decision", rnd=3, finish=False)
+    w.pick(1, "flog4", "winner", "a", stake=100)
+    w.settle()
+    assert w.db.returning("set role service_role;\nselect count(*) from public.settlement_log;") == 1
+    for sql in ("update public.settlement_log set balance_change = 0;", "delete from public.settlement_log;",
+                "truncate public.settlement_log;"):
+        assert "permission denied" in w.db.error("set role service_role;\n" + sql)
+    assert "append-only" in w.db.error("update public.settlement_log set balance_change = 0;")   # not even the owner
+
+
+def test_deleting_an_account_still_deletes_its_log_rows(w):
+    w.player(1, balance=900)
+    w.fight("flog5", starts="-2 days", winner="a", method="Decision", rnd=3, finish=False)
+    w.pick(1, "flog5", "winner", "a", stake=100)
+    w.settle()
+    w.db.run(f"delete from auth.users where id = '{uid(1)}';")
+    assert w.db.value("select count(*) from public.settlement_log") == 0
+
+
+# ── corrections: what the fights table records ─────────────────────────────
+
+def stamps(w, key):
+    return w.db.rows(f"select updated_at, result_changed_at, last_seen_at from public.fights where fight_key = '{key}'")[0]
+
+
+def test_writing_the_same_result_again_changes_no_stamp(w):
+    """The sync job upserts every fight every run. Only a real change counts."""
+    w.fight("fst1", starts="-2 days", winner="a", method="Decision", rnd=3, finish=False)
+    w.db.run("update public.fights set updated_at = now() - interval '5 days', result_changed_at = now() - interval '5 days';")
+    before = stamps(w, "fst1")
+    upsert = ("insert into public.fights (fight_key, promotion, event_name, fighter_a, fighter_b, odds_a, odds_b,"
+              " result_winner, result_method, result_round, result_finish, last_seen_at)"
+              " values ('fst1', 'ONE', {e}, 'Red Corner', 'Blue Corner', 1.80, 2.10, {w}, 'Decision', 3, false, now())"
+              " on conflict (fight_key) do update set promotion = excluded.promotion, event_name = excluded.event_name,"
+              " fighter_a = excluded.fighter_a, fighter_b = excluded.fighter_b, odds_a = excluded.odds_a,"
+              " odds_b = excluded.odds_b, result_winner = excluded.result_winner, result_method = excluded.result_method,"
+              " result_round = excluded.result_round, result_finish = excluded.result_finish,"
+              " last_seen_at = excluded.last_seen_at;")
+    w.db.run(upsert.format(e=lit(CARD), w="'a'"))
+    after = stamps(w, "fst1")
+    assert (after["updated_at"], after["result_changed_at"]) == (before["updated_at"], before["result_changed_at"])
+    assert after["last_seen_at"] != before["last_seen_at"]
+    w.db.run(upsert.format(e=lit(CARD), w="'b'"))
+    after = stamps(w, "fst1")
+    assert after["updated_at"] > before["updated_at"] and after["result_changed_at"] > before["result_changed_at"]
+
+
+def test_new_odds_move_updated_at_but_not_the_result_stamp(w):
+    w.fight("fst2", starts="+2 days")
+    w.db.run("update public.fights set updated_at = now() - interval '5 days';")
+    before = stamps(w, "fst2")
+    w.db.run("update public.fights set odds_a = 1.5 where fight_key = 'fst2';")
+    after = stamps(w, "fst2")
+    assert after["updated_at"] > before["updated_at"] and after["result_changed_at"] is None
+
+
+def test_the_first_result_is_stamped_too(w):
+    w.fight("fst3", starts="-1 day")
+    assert stamps(w, "fst3")["result_changed_at"] is None
+    w.db.run("update public.fights set result_winner = 'a' where fight_key = 'fst3';")
+    assert stamps(w, "fst3")["result_changed_at"] is not None
+
+
+# ── corrections: Hot Takes ──────────────────────────────────────────────────
+
+def test_takes_are_graded_again_on_a_corrected_winner(w):
+    for n in (1, 2, 3):
+        w.player(n)
+    w.fight("ftc1", starts="-2 days", winner="b", method="Decision", rnd=3, finish=False)
+    w.fight("ftc2", starts="-2 days", winner="draw", method="Draw", rnd=3, finish=False, event="ONE Draw Night")
+    on_a, on_b, drawn = w.take(1, "ftc1", "a"), w.take(2, "ftc1", "b"), w.take(3, "ftc2", "a")
+    w.settle()
+    assert [w.take_status(t) for t in (on_a, on_b, drawn)] == ["aged_badly", "aged_well", "void"]
+    correct(w, "ftc1", ago=None, winner="a", method="Decision", rnd=3, finish=False)
+    correct(w, "ftc2", ago=None, winner="a", method="Decision", rnd=3, finish=False)
+    w.settle()
+    assert [w.take_status(t) for t in (on_a, on_b, drawn)] == ["aged_badly", "aged_well", "void"]   # 12 hours first
+    w.db.run(f"update public.fights set result_changed_at = {w.at('-13 hours')};")
+    w.settle()
+    assert [w.take_status(t) for t in (on_a, on_b, drawn)] == ["aged_well", "aged_badly", "aged_well"]
+
+
+@pytest.mark.parametrize("first,then,status", [
+    (dict(winner="void"), dict(winner="a"), "void"),                    # cancelled stays cancelled
+    (dict(winner="a"), dict(winner="void"), "aged_well"),
+    (dict(winner="a"), dict(winner="b"), "aged_badly"),
+])
+def test_a_take_on_a_cancelled_bout_is_not_graded_again(w, first, then, status):
+    w.player(1)
+    w.fight("ftc3", starts="-2 days", **first)
+    t = w.take(1, "ftc3", "a")
+    w.settle()
+    correct(w, "ftc3", **then)
+    w.settle()
+    assert w.take_status(t) == status
+
+
+def test_a_take_voided_because_no_result_came_stays_void(w):
+    w.player(1)
+    w.fight("ftc4", starts="-11 days", seen="-11 days")
+    t = w.take(1, "ftc4", "a", made="-12 days")
+    w.settle()
+    assert w.take_status(t) == "void"
+    correct(w, "ftc4", winner="a", method="KO/TKO", rnd=1, finish=True)
+    w.settle()
+    assert w.take_status(t) == "void"
+
+
+# ── corrections: a flipped twin ─────────────────────────────────────────────
+
+def test_a_corrected_twin_result_reaches_the_picks_on_the_old_listing(w):
+    for n in (1, 2):
+        w.player(n, balance=1000)
+    twins(w, result=dict(winner="a", method="Decision", rnd=3, finish=False))
+    almabayev = w.pick(1, "fold", "winner", "a", stake=100, odds=2.00, made="-20 days")
+    horiguchi = w.pick(2, "fold", "winner", "b", stake=100, odds=2.00, made="-20 days")
+    w.settle()
+    assert (w.state(almabayev), w.state(horiguchi)) == (LOST, won(200))
+    # the fresh listing's result is corrected: Almabayev ('b' there) won
+    correct(w, "fnew", winner="b", method="Decision", rnd=3, finish=False)
+    w.settle()                                       # copied to the old listing now...
+    assert result_on(w, "fold") == ("a", "Decision", 3, False)
+    assert (w.state(almabayev), w.state(horiguchi)) == (LOST, won(200))      # ...and stands 12 hours from now
+    w.db.run(f"update public.fights set result_changed_at = {w.at('-13 hours')} where fight_key = 'fold';")
+    assert w.settle() == 2
+    assert (w.state(almabayev), w.state(horiguchi)) == (won(200), LOST)
+    assert (w.balance(1), w.balance(2)) == (1200, 1000)
+
+
+def test_a_listing_with_its_own_result_does_not_follow_its_twins_correction(w):
+    w.fight("fold", a="Asu Almabayev", b="Kyoji Horiguchi", starts="-6 hours", seen="-1 day", winner="a", method="KO/TKO", rnd=1, finish=True)
+    w.fight("fnew", a="Kyoji Horiguchi", b="Asu Almabayev", starts="-6 hours", seen="now", **DEC_B)
+    w.settle()
+    correct(w, "fnew", winner="a", method="Decision", rnd=3, finish=False)
+    w.settle()
+    assert result_on(w, "fold") == ("a", "KO/TKO", 1, True)
+
+
+def test_a_result_the_sync_job_writes_on_the_old_listing_is_its_own_from_then_on(w):
+    twins(w, result=dict(winner="a", method="Decision", rnd=3, finish=False))
+    w.settle()
+    assert w.db.value("select result_from from public.fights where fight_key = 'fold'") == "fnew"
+    correct(w, "fold", winner="a", method="KO/TKO", rnd=1, finish=True)      # the sync job lists it again, with a result
+    assert w.db.value("select result_from from public.fights where fight_key = 'fold'") is None
+    correct(w, "fnew", winner="a", method="Submission", rnd=2, finish=True)
+    w.settle()
+    assert result_on(w, "fold") == ("a", "KO/TKO", 1, True)
+
+
+# ── corrections: upgrading a database from before this version ──────────────
+
+OLD_COLUMNS = ("drop trigger if exists fights_stamp on public.fights;\n"
+               "drop table public.settlement_log;\n"
+               "drop function public.settle_all();\n"
+               "drop function public.grade_takes();\n"
+               "alter table public.fights drop column result_changed_at, drop column result_from;\n"
+               "alter table public.picks drop column settled_by, drop column judged_winner, drop column judged_method,"
+               " drop column judged_round, drop column judged_finish, drop column credited, drop column corrected_at;\n"
+               "alter table public.takes drop column graded_winner;\n")
+
+
+def test_setup_upgrades_a_database_from_before_corrections(w):
+    """The owner's real database: settled picks with none of the new columns.
+    Won and lost picks were settled on the result; a refund only counts as
+    one when that is certain; everything else is a final sweep refund."""
+    w.player(1, balance=1000)
+    w.fight("fup1", starts="-3 days", winner="a", method="Decision", rnd=3, finish=False)
+    w.fight("fup2", starts="-3 days", winner="a", rnd=2, finish=True, event="ONE Unknown Finish")
+    w.fight("fup3", starts="-12 days", seen="-12 days", event="ONE Swept Night")
+    w.fight("fup4", starts="-12 days", seen="-12 days", winner="a", event="ONE Winner Only")
+    w.fight("fup5", starts="-3 days", winner="void", event="ONE Cancelled")
+    w.fight("fup6", starts="-3 days", winner="draw", method="Draw", rnd=3, finish=False, event="ONE Draw Night")
+    ids = {"won": w.pick(1, "fup1", "winner", "a", stake=100), "lost": w.pick(1, "fup1", "winner", "b", stake=100),
+           "unknown finish": w.pick(1, "fup2", "method", "KO/TKO", stake=100),
+           "nothing came": w.pick(1, "fup3", "winner", "a", stake=100, made="-13 days"),
+           "winner only": w.pick(1, "fup4", "method", "KO/TKO", stake=100, made="-13 days"),
+           "cancelled": w.pick(1, "fup5", "winner", "a", stake=100),
+           "draw": w.pick(1, "fup6", "winner", "a", stake=100)}
+    take = w.take(1, "fup1", "a")
+    w.settle()
+    w.db.run(OLD_COLUMNS)                  # settled exactly as the version before would have
+    before = w.everything()
+    w.db.file(SETUP_SQL)
+    w.db.file(SETUP_SQL)
+    assert w.everything()[:4] == before[:4]           # (fights has its new, empty columns back)
+    before = w.everything()
+    by = {k: w.db.value(f"select settled_by from public.picks where id = {i}") for k, i in ids.items()}
+    assert by == {"won": "result", "lost": "result", "unknown finish": "result", "nothing came": "sweep",
+                  "winner only": "sweep", "cancelled": "result", "draw": "result"}
+    assert all(w.db.value(f"select credited = payout from public.picks where id = {i}") for i in ids.values())
+    assert w.settle() == 0 and w.everything() == before
+    # corrections from now on
+    correct(w, "fup1", winner="b", method="Decision", rnd=3, finish=False)
+    correct(w, "fup2", winner="a", method="KO/TKO", rnd=2, finish=True)
+    correct(w, "fup4", winner="a", method="KO/TKO", rnd=1, finish=True)
+    correct(w, "fup5", winner="a", method="KO/TKO", rnd=1, finish=True)
+    correct(w, "fup6", winner="a", method="Decision", rnd=3, finish=False)
+    assert w.settle() == 4
+    assert {k: w.state(i) for k, i in ids.items()} == {
+        "won": LOST, "lost": won(200), "unknown finish": won(200), "nothing came": refunded(100),
+        "winner only": refunded(100), "cancelled": refunded(100), "draw": won(200)}
+    assert w.take_status(take) == "aged_badly"
+
+
+def test_the_sync_jobs_upsert_works_on_a_database_from_before_corrections(w):
+    """settle_all() from the version before and these tables: nothing the
+    sync job sends needs the new columns."""
+    w.fight("fold9", starts="-2 days")
+    w.db.run(OLD_COLUMNS)
+    sent_by_sync(w, "fold9", result_winner="a", result_method="Decision", result_round=3, result_finish=False)
+    assert result_on(w, "fold9") == ("a", "Decision", 3, False)
 
 
 if __name__ == "__main__":

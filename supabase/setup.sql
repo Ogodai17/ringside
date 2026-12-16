@@ -23,6 +23,8 @@
 --   fan_scores  People's Scorecard (one card per account per fight)
 --   leagues     private groups with invite codes + weekly / all-time tables
 --   takes       Hot Takes: one per player per fight, upvotes, graded after the result
+--   settlement_log  every settlement, refund and correction, one row per pick
+--               each time; only the sync job's secret key can read it
 --
 -- Visitors use the public publishable key. Row Level Security is on for every
 -- table; writes happen only through the functions below.
@@ -58,12 +60,18 @@ create table if not exists public.fights (
   result_method text,                  -- 'KO/TKO' | 'Submission' | 'Decision' | null (unknown)
   result_round  smallint,
   result_finish boolean,               -- true = stopped early, false = went the distance
-  updated_at    timestamptz not null default now(),
-  last_seen_at  timestamptz            -- last time the sync job found this bout in the scraped cards
+  updated_at    timestamptz not null default now(),   -- last time anything but last_seen_at changed
+  last_seen_at  timestamptz,           -- last time the sync job found this bout in the scraped cards
+  result_changed_at timestamptz,       -- last time the result (winner, method, round or finish) changed
+  result_from   text                   -- the result was copied from this listing (flipped_twin); empty = its own
 );
--- Re-runs: older setups don't have last_seen_at yet. It stays empty on bouts
--- the sync job never lists again, and settle_all() treats empty as "unknown".
+-- Re-runs: older setups don't have these columns yet. last_seen_at stays
+-- empty on bouts the sync job never lists again, and settle_all() treats
+-- empty as "unknown". result_changed_at stays empty until a result changes
+-- after this version is pasted (fights_stamp below fills it in).
 alter table public.fights add column if not exists last_seen_at timestamptz;
+alter table public.fights add column if not exists result_changed_at timestamptz;
+alter table public.fights add column if not exists result_from text;
 
 create table if not exists public.picks (
   id         bigint generated always as identity primary key,
@@ -76,10 +84,31 @@ create table if not exists public.picks (
   status     text not null default 'pending' check (status in ('pending', 'won', 'lost', 'void')),
   payout     integer not null default 0,
   created_at timestamptz not null default now(),
-  settled_at timestamptz
+  settled_at timestamptz               -- when it was FIRST settled (a correction later doesn't move it)
 );
 create index if not exists picks_user on public.picks (user_id, created_at desc);
 create index if not exists picks_pending on public.picks (fight_key) where status = 'pending';
+-- What a settled pick remembers, so a result that is corrected later can be
+-- settled again (settle_all, "corrections"). Empty on picks that are still
+-- pending. Picks settled before this version are filled in further down.
+--   settled_by     'result' = settled on the fight's result (a draw or No
+--                  Contest refund included); 'sweep' = refunded by the
+--                  safety net because no result came. A sweep refund is final.
+--   judged_*       the result it was settled on, as the fights row had it then
+--   credited       how much settlement has really added to the balance for
+--                  it so far (stake back + winnings, minus anything taken back
+--                  by a correction). Usually equal to payout; less when a
+--                  balance was too low to take a correction back in full.
+--   corrected_at   the last time a correction changed it
+alter table public.picks add column if not exists settled_by    text;
+alter table public.picks add column if not exists judged_winner text;
+alter table public.picks add column if not exists judged_method text;
+alter table public.picks add column if not exists judged_round  smallint;
+alter table public.picks add column if not exists judged_finish boolean;
+alter table public.picks add column if not exists credited      bigint;
+alter table public.picks add column if not exists corrected_at  timestamptz;
+alter table public.picks drop constraint if exists picks_settled_by_check;
+alter table public.picks add constraint picks_settled_by_check check (settled_by in ('result', 'sweep'));
 
 create table if not exists public.fan_scores (
   fight_key  text not null check (fight_key ~ '^f[0-9a-z]{1,15}$'),
@@ -393,90 +422,346 @@ begin
       and g.last_seen_at > now() - interval '1 day');
 end $$;
 
--- First, a bout the feed re-listed with its corners swapped (flipped_twin)
--- takes the result of its twin, mirrored, so the picks made on the old
--- listing are settled on what really happened.
--- Then the same rules as the site: winner picks settle on any result (draw =
--- refund); method/round/distance settle once the finish type is known; a
--- finish of unknown type refunds method picks.
--- Then the expiry sweep: whatever is still pending on a fight that
--- fight_expired() has given up on is refunded (status 'void', stake back).
--- That covers bouts with no result at all, and method/round/distance picks
--- on a bout whose winner is known but whose finish never was.
--- Returns how many picks were settled, refunds from the sweep included.
+-- ── Results that change ──
+-- Sources correct results now and then: a winner swapped (ONE Friday Fights
+-- 180, Caliskan v Onodera, was first written the wrong way round), a method
+-- or round put right, a win overturned to a No Contest, a method that was
+-- unknown filled in later. fights_stamp() notes WHEN a result really
+-- changed (result_changed_at), so settle_all() can settle the picks on it
+-- again (see "corrections" in settle_all). An upsert that writes the same
+-- values again changes nothing, so it stamps nothing. It also keeps
+-- updated_at honest: the time anything but the daily "seen" stamp changed.
+create or replace function public.fights_stamp()
+returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    if new.result_winner is not null then new.result_changed_at := now(); end if;
+    return new;
+  end if;
+  if (new.result_winner, new.result_method, new.result_round, new.result_finish)
+     is distinct from (old.result_winner, old.result_method, old.result_round, old.result_finish) then
+    new.result_changed_at := now();
+    -- A result written by anyone but settle_all()'s twin copy (below) is the
+    -- row's own result from then on, so a later change on the twin no
+    -- longer overwrites it.
+    if new.result_from is not distinct from old.result_from
+       and coalesce(current_setting('paf.twin_copy', true), '') <> 'on' then
+      new.result_from := null;
+    end if;
+  end if;
+  if to_jsonb(new) - 'last_seen_at' - 'updated_at' - 'result_changed_at'
+     is distinct from to_jsonb(old) - 'last_seen_at' - 'updated_at' - 'result_changed_at' then
+    new.updated_at := now();
+  else
+    new.updated_at := old.updated_at;
+  end if;
+  return new;
+end $$;
+drop trigger if exists fights_stamp on public.fights;
+create trigger fights_stamp before insert or update on public.fights
+  for each row execute function public.fights_stamp();
+
+-- Is a changed result ready to be acted on? Two conditions:
+--   * it has stood for 12 hours. A result that flips back and forth (a
+--     source mistake put right the same day, a page read half-loaded) is
+--     then only acted on once it has settled down: every new change starts
+--     the 12 hours again. The sync job runs at least once a day, so a
+--     correction normally reaches picks with the next day's run.
+--   * the change came within 14 days of the fight's start — the same 14
+--     days the scrapers keep a finished card and read it again. After that
+--     a settled pick stays as it is. No start date at all: never.
+-- The FIRST result on a fight is not held back: picks settle at once, as
+-- they always have. Only corrections wait.
+create or replace function public.correction_ready(f public.fights)
+returns boolean
+language sql stable as $$
+  select coalesce(f.result_changed_at <= now() - interval '12 hours'
+              and f.result_changed_at <= coalesce(f.starts_at, f.event_date::timestamp at time zone 'UTC')
+                                         + interval '14 days', false);
+$$;
+
+-- What a pick is worth on a result: 'won', 'lost', 'void' (refund) or null
+-- (the result doesn't say enough yet). The ONE place these rules live: the
+-- first settlement and every correction both use it.
+--   winner    settles on any result; a draw or No Contest refunds it
+--   method / round / distance   settle once the finish type is known;
+--             a finish of unknown type refunds method picks
+--   a cancelled bout ('void') refunds every market
+create or replace function public.pick_outcome(p_market text, p_selection text,
+                                               w text, m text, r smallint, fin boolean)
+returns text
+language plpgsql immutable as $$
+begin
+  if w is null then return null; end if;
+  if w = 'void' then return 'void'; end if;
+  if p_market = 'winner' then
+    return case when w = 'draw' then 'void' when p_selection = w then 'won' else 'lost' end;
+  end if;
+  if m = 'Draw' or w = 'draw' then return 'void'; end if;
+  if p_market = 'method' then
+    if m is not null then return case when p_selection = m then 'won' else 'lost' end; end if;
+    if fin is true then return 'void'; end if;
+  elsif p_market = 'round' then
+    if m = 'Decision' or fin is false then return 'lost'; end if;
+    if r is not null and (fin is true or m in ('KO/TKO', 'Submission')) then
+      return case when p_selection = r::text then 'won' else 'lost' end;
+    end if;
+  elsif p_market = 'distance' then
+    if m = 'Decision' or fin is false then return case when p_selection = 'yes' then 'won' else 'lost' end; end if;
+    if fin is true or m in ('KO/TKO', 'Submission') then return case when p_selection = 'no' then 'won' else 'lost' end; end if;
+  end if;
+  return null;
+end $$;
+
+-- What that outcome pays out: a win stake x odds rounded down, a refund the
+-- stake, a loss nothing. Worked out in 64 bits and stopped at the 32-bit
+-- ceiling of the payout column, so one huge win can never raise "integer
+-- out of range" and undo the whole run for everyone.
+create or replace function public.pick_payout(p_outcome text, p_stake integer, p_odds numeric)
+returns bigint
+language sql immutable as $$
+  select case p_outcome when 'won'  then least(floor(p_stake * p_odds), 2147483647)::bigint
+                        when 'void' then p_stake::bigint
+                        else 0::bigint end;
+$$;
+
+-- Adds p_change (negative = takes away) to a player's balance and returns
+-- how much it really moved. The balance never goes below 0 and never above
+-- the 32-bit ceiling: a correction that takes winnings back from a player
+-- who has already spent them takes what is there, and the rest (the
+-- "shortfall") is written in the settlement log and not chased.
+create or replace function public.move_balance(p_user uuid, p_change bigint)
+returns bigint
+language plpgsql set search_path = public as $$
+declare was bigint; now_ bigint;
+begin
+  if p_change = 0 then return 0; end if;
+  select balance into was from accounts where user_id = p_user for update;
+  if not found then return 0; end if;
+  now_ := greatest(0, least(was + p_change, 2147483647));
+  update accounts set balance = now_ where user_id = p_user;
+  return now_ - was;
+end $$;
+
+-- The settlement log: one row each time settle_all() settles, refunds or
+-- corrects a pick (and one for a correction it refused to make), so every
+-- balance can be explained afterwards. Rows are only ever added. Players
+-- can't read or write it at all; the sync job's secret key can read it.
+--   reason          'settled'        first settlement on the result
+--                   'swept'          refunded by the safety net (no result came)
+--                   'corrected'      settled again on a changed result
+--                   'not_corrected'  the result changed but the pick was left
+--                                    as it is (a cancelled bout either side)
+--   result_*        the result the pick was judged on in this row
+--   balance_change  what the player's balance really moved by
+--   shortfall       winnings a correction could not take back (balance was
+--                   too low); not chased
+create table if not exists public.settlement_log (
+  id             bigint generated always as identity primary key,
+  at             timestamptz not null default now(),
+  pick_id        bigint not null,
+  user_id        uuid not null references auth.users (id) on delete cascade,
+  fight_key      text not null,
+  market         text not null,
+  selection      text not null,
+  stake          integer not null,
+  odds           numeric(6,2) not null,
+  reason         text not null check (reason in ('settled', 'swept', 'corrected', 'not_corrected')),
+  result_winner  text,
+  result_method  text,
+  result_round   smallint,
+  result_finish  boolean,
+  old_status     text not null,
+  old_payout     bigint not null,
+  new_status     text not null,
+  new_payout     bigint not null,
+  balance_change bigint not null default 0,
+  shortfall      bigint not null default 0,
+  note           text
+);
+create index if not exists settlement_log_pick on public.settlement_log (pick_id, at);
+create index if not exists settlement_log_fight on public.settlement_log (fight_key, at);
+alter table public.settlement_log enable row level security;
+revoke all on public.settlement_log from public, anon, authenticated, service_role;
+grant select on public.settlement_log to service_role;
+create or replace function public.settlement_log_is_append_only()
+returns trigger
+language plpgsql as $$
+begin
+  raise exception 'the settlement log is append-only: rows can be added, never changed';
+end $$;
+drop trigger if exists settlement_log_append_only on public.settlement_log;
+create trigger settlement_log_append_only before update on public.settlement_log
+  for each row execute function public.settlement_log_is_append_only();
+
+-- settle_all(), in this order:
+--  1. A bout the feed re-listed with its corners swapped (flipped_twin)
+--     takes the result of its twin, mirrored, so the picks made on the old
+--     listing are settled on what really happened. If the twin's result is
+--     corrected later, the copy follows it.
+--  2. Pending picks on a fight with a result are settled (pick_outcome).
+--  3. Corrections: a pick settled on a result that has since changed is
+--     settled again on the current one (see below).
+--  4. Hot Takes are graded (grade_takes), corrections included.
+--  5. The expiry sweep: whatever is still pending on a fight that
+--     fight_expired() has given up on is refunded (status 'void', stake
+--     back). That covers bouts with no result at all, and method/round/
+--     distance picks on a bout whose winner is known but whose finish never
+--     was. A sweep refund is final: a result that turns up later never
+--     takes it back (the player has had the stake back and may have spent it).
+-- Every settlement, refund and correction writes a row to settlement_log.
+-- Returns how many picks were settled, refunded or corrected.
+--
+-- Corrections, exactly:
+--   * only picks settled on a result (settled_by 'result'), never a sweep
+--     refund, and never anything on a cancelled bout: a bout the scrapers
+--     cancelled ('void') that later shows a real result, or a real result
+--     that later becomes 'void', leaves the picks as they are and writes a
+--     'not_corrected' row (and a notice) once — the scrapers refuse to turn
+--     a cancelled bout into a live one, so this is not expected to happen.
+--   * the fight's result now differs from the one the pick was settled on,
+--     has stood for 12 hours, and changed within 14 days of the start
+--     (correction_ready).
+--   * something that was known and is now missing (a method or finish that
+--     went back to empty, or the round of a finish) is a hiccup, not a
+--     correction: nothing happens, even if the winner changed too. A result
+--     that disappears never un-settles anything. (A decision has no round
+--     and a draw or No Contest needs nothing else: those are not missing.)
+--   * the pick is judged again with pick_outcome(), the same rules as the
+--     first time. If that changes its status or payout, the balance moves
+--     by the difference between the new payout and what was REALLY added
+--     for this pick so far (credited) — never by what should have been —
+--     so a result that flips back and forth can't pay twice. The balance
+--     stops at 0 (shortfall logged, not chased). settled_at keeps the time
+--     of the first settlement; corrected_at says when it was corrected.
+--   * the pick then remembers the new result, so the next run does nothing.
+--     Each pick is locked while it is handled: two runs at once can't both
+--     apply the same correction.
 create or replace function public.settle_all()
 returns integer
 language plpgsql security definer set search_path = public as $$
-declare k record; outcome text; pay bigint; n integer := 0;
-  -- payout and balance are 32-bit columns. Sums are worked out in 64 bits and
-  -- stop at this ceiling, so one huge win can never raise "integer out of
-  -- range" and undo the whole run for everyone.
-  top constant bigint := 2147483647;
+declare k record; outcome text; pay bigint; moved bigint; n integer := 0;
 begin
-  -- The old listing's "a" is its twin's "b". Method, round and finish don't
-  -- depend on the corner. Only when betting on the old listing closed no
-  -- later than the twin's start: then every pick on it was made before the
-  -- fight. If the start was moved earlier after the flip that isn't certain,
-  -- so the old listing stays without a result and the sweep refunds it.
+  -- 1. The old listing's "a" is its twin's "b". Method, round and finish
+  -- don't depend on the corner. Only when betting on the old listing closed
+  -- no later than the twin's start: then every pick on it was made before
+  -- the fight. If the start was moved earlier after the flip that isn't
+  -- certain, so the old listing stays without a result and the sweep
+  -- refunds it. A listing with a result of its own keeps it; one whose
+  -- result was copied (result_from) follows its twin's corrections.
+  perform set_config('paf.twin_copy', 'on', true);
   update fights o
      set result_winner = case t.result_winner when 'a' then 'b' when 'b' then 'a' else t.result_winner end,
-         result_method = t.result_method, result_round = t.result_round, result_finish = t.result_finish
+         result_method = t.result_method, result_round = t.result_round, result_finish = t.result_finish,
+         result_from = t.fight_key
     from fights t
-   where o.result_winner is null and t.result_winner is not null and flipped_twin(o, t)
+   where t.result_winner is not null and flipped_twin(o, t)
+     and (o.result_winner is null or o.result_from = t.fight_key)
+     and (case t.result_winner when 'a' then 'b' when 'b' then 'a' else t.result_winner end,
+          t.result_method, t.result_round, t.result_finish)
+         is distinct from (o.result_winner, o.result_method, o.result_round, o.result_finish)
      and coalesce(o.starts_at, o.event_date::timestamp at time zone 'UTC')
          <= coalesce(t.starts_at, t.event_date::timestamp at time zone 'UTC');
+  perform set_config('paf.twin_copy', 'off', true);
 
+  -- 2. First settlement.
   for k in
-    select p.id, p.user_id, p.market, p.selection, p.stake, p.odds,
+    select p.id, p.user_id, p.fight_key, p.market, p.selection, p.stake, p.odds,
            f.result_winner w, f.result_method m, f.result_round r, f.result_finish fin
     from picks p join fights f using (fight_key)
     where p.status = 'pending' and f.result_winner is not null
     for update of p
   loop
-    outcome := null;
-    if k.w = 'void' then
-      outcome := 'void';                -- bout cancelled: refund every market
-    elsif k.market = 'winner' then
-      outcome := case when k.w = 'draw' then 'void' when k.selection = k.w then 'won' else 'lost' end;
-    elsif k.m = 'Draw' or k.w = 'draw' then
-      outcome := 'void';
-    elsif k.market = 'method' then
-      if k.m is not null then outcome := case when k.selection = k.m then 'won' else 'lost' end;
-      elsif k.fin is true then outcome := 'void';
-      end if;
-    elsif k.market = 'round' then
-      if k.m = 'Decision' or k.fin is false then outcome := 'lost';
-      elsif k.r is not null and (k.fin is true or k.m in ('KO/TKO', 'Submission')) then
-        outcome := case when k.selection = k.r::text then 'won' else 'lost' end;
-      end if;
-    elsif k.market = 'distance' then
-      if k.m = 'Decision' or k.fin is false then outcome := case when k.selection = 'yes' then 'won' else 'lost' end;
-      elsif k.fin is true or k.m in ('KO/TKO', 'Submission') then outcome := case when k.selection = 'no' then 'won' else 'lost' end;
-      end if;
-    end if;
-
-    if outcome is not null then
-      pay := case outcome when 'won' then least(floor(k.stake * k.odds), top)::bigint
-                          when 'void' then k.stake else 0 end;
-      update picks set status = outcome, settled_at = now(), payout = pay where id = k.id;
-      if outcome in ('won', 'void') then
-        update accounts set balance = least(balance::bigint + pay, top) where user_id = k.user_id;
-      end if;
-      n := n + 1;
-    end if;
+    outcome := pick_outcome(k.market, k.selection, k.w, k.m, k.r, k.fin);
+    continue when outcome is null;
+    pay := pick_payout(outcome, k.stake, k.odds);
+    moved := move_balance(k.user_id, pay);
+    update picks set status = outcome, settled_at = now(), payout = pay, settled_by = 'result', credited = moved,
+                     judged_winner = k.w, judged_method = k.m, judged_round = k.r, judged_finish = k.fin
+     where id = k.id;
+    insert into settlement_log (pick_id, user_id, fight_key, market, selection, stake, odds, reason,
+                                result_winner, result_method, result_round, result_finish,
+                                old_status, old_payout, new_status, new_payout, balance_change)
+    values (k.id, k.user_id, k.fight_key, k.market, k.selection, k.stake, k.odds, 'settled',
+            k.w, k.m, k.r, k.fin, 'pending', 0, outcome, pay, moved);
+    n := n + 1;
   end loop;
+
+  -- 3. Corrections.
+  for k in
+    select p.id, p.user_id, p.fight_key, p.market, p.selection, p.stake, p.odds, p.status, p.payout,
+           coalesce(p.credited, p.payout) paid,
+           p.judged_winner jw, p.judged_method jm, p.judged_round jr, p.judged_finish jf,
+           f.result_winner w, f.result_method m, f.result_round r, f.result_finish fin, f.result_changed_at
+    from picks p join fights f using (fight_key)
+    where p.status <> 'pending' and p.settled_by = 'result' and f.result_winner is not null
+      and (f.result_winner, f.result_method, f.result_round, f.result_finish)
+          is distinct from (p.judged_winner, p.judged_method, p.judged_round, p.judged_finish)
+      and correction_ready(f)
+    for update of p
+  loop
+    if k.w = 'void' or k.jw = 'void' then
+      if not exists (select 1 from settlement_log l
+                     where l.pick_id = k.id and l.reason = 'not_corrected' and l.at >= k.result_changed_at) then
+        insert into settlement_log (pick_id, user_id, fight_key, market, selection, stake, odds, reason,
+                                    result_winner, result_method, result_round, result_finish,
+                                    old_status, old_payout, new_status, new_payout, note)
+        values (k.id, k.user_id, k.fight_key, k.market, k.selection, k.stake, k.odds, 'not_corrected',
+                k.w, k.m, k.r, k.fin, k.status, k.payout, k.status, k.payout,
+                format('result was %s, is now %s: a cancelled bout is never settled again', k.jw, k.w));
+        raise notice 'Not corrected: % (result was %, is now %) — a cancelled bout is never settled again',
+          k.fight_key, k.jw, k.w;
+      end if;
+      continue;
+    end if;
+    -- Something known has gone missing (a method or finish that went back
+    -- to empty, or the round of a finish): a hiccup, not a correction.
+    -- Nothing that a draw or No Contest leaves out counts: it refunds all.
+    continue when k.w <> 'draw' and ((k.jm is not null and k.m is null) or (k.jf is not null and k.fin is null)
+               or (k.jr is not null and k.r is null and (k.fin is true or k.m in ('KO/TKO', 'Submission'))));
+    outcome := pick_outcome(k.market, k.selection, k.w, k.m, k.r, k.fin);
+    continue when outcome is null;
+    pay := pick_payout(outcome, k.stake, k.odds);
+    if outcome = k.status and pay = k.payout then
+      -- worth the same on the new result: only remember what it was checked on
+      update picks set judged_winner = k.w, judged_method = k.m, judged_round = k.r, judged_finish = k.fin
+       where id = k.id;
+      continue;
+    end if;
+    moved := move_balance(k.user_id, pay - k.paid);
+    update picks set status = outcome, payout = pay, credited = k.paid + moved, corrected_at = now(),
+                     judged_winner = k.w, judged_method = k.m, judged_round = k.r, judged_finish = k.fin
+     where id = k.id;
+    insert into settlement_log (pick_id, user_id, fight_key, market, selection, stake, odds, reason,
+                                result_winner, result_method, result_round, result_finish,
+                                old_status, old_payout, new_status, new_payout, balance_change, shortfall, note)
+    values (k.id, k.user_id, k.fight_key, k.market, k.selection, k.stake, k.odds, 'corrected',
+            k.w, k.m, k.r, k.fin, k.status, k.payout, outcome, pay, moved,
+            greatest(0, k.paid - pay + moved),
+            format('result was %s/%s/%s/%s', k.jw, coalesce(k.jm, '-'), coalesce(k.jr::text, '-'),
+                   coalesce(k.jf::text, '-')));
+    n := n + 1;
+  end loop;
+
+  -- 4.
   perform grade_takes();
 
-  -- Expiry sweep. Everything a result could settle was settled above, so a
+  -- 5. Expiry sweep. Everything a result could settle was settled above, so a
   -- pick that is still pending here has nothing to settle it.
   for k in
-    select p.id, p.user_id, p.stake
+    select p.id, p.user_id, p.fight_key, p.market, p.selection, p.stake, p.odds
     from picks p join fights f using (fight_key)
     where p.status = 'pending' and fight_expired(f, p.created_at)
     for update of p
   loop
-    update picks set status = 'void', settled_at = now(), payout = k.stake where id = k.id;
-    update accounts set balance = least(balance::bigint + k.stake, top) where user_id = k.user_id;
+    moved := move_balance(k.user_id, k.stake);
+    update picks set status = 'void', settled_at = now(), payout = k.stake, settled_by = 'sweep', credited = moved
+     where id = k.id;
+    insert into settlement_log (pick_id, user_id, fight_key, market, selection, stake, odds, reason,
+                                old_status, old_payout, new_status, new_payout, balance_change)
+    values (k.id, k.user_id, k.fight_key, k.market, k.selection, k.stake, k.odds, 'swept',
+            'pending', 0, 'void', k.stake, moved);
     n := n + 1;
   end loop;
   -- Takes on a bout that never got a result have nothing to be graded on.
@@ -595,6 +880,10 @@ create table if not exists public.takes (
   created_at timestamptz not null default now(),
   unique (user_id, fight_key)
 );
+-- The winner a take was graded on ('a', 'b', 'draw' or 'void'), so a
+-- corrected result can grade it again. Empty on open takes and on takes
+-- voided because no result ever came.
+alter table public.takes add column if not exists graded_winner text;
 create table if not exists public.take_votes (
   take_id bigint not null references public.takes (id) on delete cascade,
   user_id uuid not null references auth.users (id) on delete cascade,
@@ -673,17 +962,76 @@ language sql stable security definer set search_path = public as $$
   limit 500;
 $$;
 
+-- aged_well / aged_badly / void for a take backing `side` on result `w`.
+create or replace function public.take_grade(p_side text, w text)
+returns text
+language sql immutable as $$
+  select case when w in ('draw', 'void') then 'void' when p_side = w then 'aged_well' else 'aged_badly' end;
+$$;
+
+-- Grades open takes on their fight's result, and grades again a take whose
+-- fight's winner was corrected — by the same rule as picks: the change has
+-- stood for 12 hours and came within 14 days of the start
+-- (correction_ready), and a cancelled bout ('void') on either side changes
+-- nothing. Takes carry no Chang, so there is nothing else to it.
 create or replace function public.grade_takes()
 returns integer
-language sql security definer set search_path = public as $$
-  with g as (
-    update takes t set status = case when f.result_winner in ('draw', 'void') then 'void'
-                                     when t.side = f.result_winner then 'aged_well' else 'aged_badly' end
-    from fights f
-    where f.fight_key = t.fight_key and t.status = 'open' and f.result_winner is not null
-    returning 1
-  ) select count(*)::int from g;
-$$;
+language plpgsql security definer set search_path = public as $$
+declare first_time integer; again integer;
+begin
+  update takes t set status = take_grade(t.side, f.result_winner), graded_winner = f.result_winner
+  from fights f
+  where f.fight_key = t.fight_key and t.status = 'open' and f.result_winner is not null;
+  get diagnostics first_time = row_count;
+  update takes t set status = take_grade(t.side, f.result_winner), graded_winner = f.result_winner
+  from fights f
+  where f.fight_key = t.fight_key and t.status <> 'open' and t.graded_winner is not null
+    and f.result_winner is not null and f.result_winner is distinct from t.graded_winner
+    and 'void' not in (f.result_winner, t.graded_winner)
+    and correction_ready(f);
+  get diagnostics again = row_count;
+  return first_time + again;
+end $$;
+
+-- ───────────────────────── upgrading to corrections ─────────────────────────
+-- Picks and takes settled before this version don't say what they were
+-- settled on. Filled in once (only rows still empty are touched, so pasting
+-- this file again changes nothing):
+--   * judged_* = the fight's result as it is now. Only a change from now on
+--     is a correction; what happened before this version is left alone.
+--   * settled_by: every won or lost pick was settled on the result. A
+--     refund ('void') counts as one only when that is certain — the result
+--     as it is now refunds the pick (a draw, a No Contest, a cancelled bout,
+--     a finish of unknown type), it was refunded within 10 days of the start
+--     (the safety net's own 10-day rule can't have done it), and the bout
+--     had not been missing for 3 days when it was refunded (nor its 3-day
+--     rule). Any other refund counts as a sweep refund: final.
+--   * credited = payout (what settlement added to the balance).
+update picks p
+   set settled_by = case
+         when p.status in ('won', 'lost') then 'result'
+         when pick_outcome(p.market, p.selection, f.result_winner, f.result_method, f.result_round, f.result_finish) = 'void'
+              and p.settled_at < coalesce(f.starts_at, f.event_date::timestamp at time zone 'UTC') + interval '10 days'
+              and (f.last_seen_at is null or f.last_seen_at >= p.settled_at - interval '3 days') then 'result'
+         else 'sweep' end,
+       judged_winner = f.result_winner, judged_method = f.result_method,
+       judged_round = f.result_round, judged_finish = f.result_finish,
+       credited = coalesce(p.credited, p.payout)
+  from fights f
+ where f.fight_key = p.fight_key and p.status <> 'pending' and p.settled_by is null;
+update takes t set graded_winner = f.result_winner
+  from fights f
+ where f.fight_key = t.fight_key and t.graded_winner is null and f.result_winner is not null
+   and (t.status in ('aged_well', 'aged_badly') or (t.status = 'void' and f.result_winner in ('draw', 'void')));
+-- A listing that got its result from its flipped twin before this version:
+-- the copy follows the twin from now on. Only where the two agree now.
+update fights o set result_from = t.fight_key
+  from fights t
+ where o.result_from is null and o.result_winner is not null and flipped_twin(o, t)
+   and (o.last_seen_at is null or o.last_seen_at < t.last_seen_at)
+   and (case t.result_winner when 'a' then 'b' when 'b' then 'a' else t.result_winner end,
+        t.result_method, t.result_round, t.result_finish)
+       is not distinct from (o.result_winner, o.result_method, o.result_round, o.result_finish);
 
 -- ───────────────────────── who can call what ─────────────────────────
 revoke all on function public.my_account(), public.set_username(text),
@@ -706,6 +1054,10 @@ revoke all on function public.create_league(text), public.join_league(text), pub
   public.fight_takes(text[]), public.grade_takes(), public.fight_expired(public.fights, timestamptz),
   public.flipped_twin(public.fights, public.fights)
   from public, anon, authenticated;
+revoke all on function public.fights_stamp(), public.correction_ready(public.fights),
+  public.pick_outcome(text, text, text, text, smallint, boolean), public.pick_payout(text, integer, numeric),
+  public.move_balance(uuid, bigint), public.settlement_log_is_append_only(), public.take_grade(text, text)
+  from public, anon, authenticated;
 grant execute on function public.fight_takes(text[]) to anon, authenticated;
 grant execute on function public.create_league(text), public.join_league(text), public.leave_league(uuid),
   public.my_leagues(), public.league_table(uuid, text), public.post_take(text, text, text),
@@ -717,5 +1069,5 @@ grant all on public.fights to service_role;
 
 -- A new column is invisible to the API until it re-reads the table layout.
 -- Supabase normally does that by itself after a change; this makes sure, so
--- the sync job's next run can write last_seen_at.
+-- the sync job's next run sees the new columns.
 notify pgrst, 'reload schema';
