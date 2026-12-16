@@ -1,0 +1,488 @@
+"""
+What players see and can break on the site's own page (templates/index.html),
+run in Node on the page's own functions (cut out by name, as guest_side.py
+does), plus the pages scraper/generate_previews.py and build_pages.py write.
+
+  * Text from outside — fighter and event names, venues, results and fight
+    keys from the data files; usernames, league names and hot takes typed by
+    other players — is only ever shown as text. A name like O'Malley, or one
+    holding <img onerror=…>, neither breaks a button nor runs as code.
+    Buttons built from data carry what they do in data-* attributes, read by
+    one listener (ACTIONS in the page), never in onclick="…" code.
+  * A signed-in player's picks are all read, newest first (not only the
+    first 500, which left a busy player's open picks off the page).
+  * A slow answer for the player who just signed out is not drawn for the
+    next one; a placed pick is reported placed even when re-reading fails.
+  * The daily top-up banner counts days the way the server does.
+  * No hot take on a bout that is off its card.
+  * tests/stress.py reports "no fight takes picks right now" as a warning.
+"""
+import ast
+import json
+import re
+from html.parser import HTMLParser
+
+import pytest
+
+import build_pages
+import generate_previews as gp
+import guest_side
+from saved import ROOT
+
+SOURCE = guest_side.TEMPLATE.read_text(encoding="utf-8")
+
+# Things that would run if any of them reached the page as HTML
+EVIL = "<img src=x onerror=\"globalThis.__pwned=1\">"
+EVIL_KEY = "f1'\"><img src=x onerror=globalThis.__pwned=1>"
+NAME_A = "Sean O'Malley " + EVIL
+NAME_B = "محمد \"The Hammer\" </div><script>globalThis.__pwned=2</script>"
+
+
+def js(*names):
+    """The page's functions by name; an `async function` is cut out the same way."""
+    out = []
+    for n in names:
+        if f"\nasync function {n}(" in SOURCE:
+            out.append("async " + guest_side.js_function(n, SOURCE.replace(f"\nasync function {n}(", f"\nfunction {n}(")))
+        else:
+            out.append(guest_side.js_function(n, SOURCE))
+    return "\n".join(out)
+
+
+def actions_block():
+    start = SOURCE.index("const ACTIONS = {")
+    return SOURCE[start:SOURCE.index("\n};", start) + 3]
+
+
+class Tags(HTMLParser):
+    """Every tag and attribute in a piece of HTML, as a browser would read it."""
+
+    def __init__(self, html):
+        super().__init__(convert_charrefs=True)
+        self.tags = []
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append((tag, dict(attrs)))
+
+
+SAFE_TAGS = {"div", "span", "button", "a", "svg", "path", "h2", "h4", "br", "strong", "b", "p", "textarea"}
+
+
+def assert_only_text(html, keys=()):
+    """Nothing in `html` is a tag or handler that came from the data: only
+    the page's own tags, only its own constant onclick="…" texts, and every
+    data-fight/id is one of the given keys, read back exactly."""
+    tags = Tags(html).tags
+    assert tags, "nothing drawn"
+    for tag, attrs in tags:
+        assert tag in SAFE_TAGS, (tag, attrs)
+        for name, value in attrs.items():
+            if name.startswith("on"):
+                assert f'{name}="{value}"' in SOURCE or f"{name}=\"{value}\"" in SOURCE.replace("\\'", "'"), \
+                    f"{tag} {name}={value!r} is not one of the page's own handlers"
+            assert "__pwned" not in name
+        if "data-fight" in attrs:
+            assert attrs["data-fight"] in keys, attrs
+    assert "__pwned" not in "".join(t for t, _ in tags)
+
+
+# ── the fight list ──────────────────────────────────────────────────────────
+
+_RENDER = r"""
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const els = {};
+const document = { getElementById: id => (els[id] ??= {innerHTML: ''}), activeElement: null,
+                   querySelector: () => null };
+const AFFILIATE_URL = 'https://example.com/?a="b"', DB = {url: 'x', key: 'y'}, SCORE_API = DB;
+let activeEventIdx = 0, events = [], user = input.user, sb = null;
+const takesCache = input.takes, takesOpen = new Set(input.open), takeSide = {}, openCards = new Set(input.open),
+      cards = {}, community = {}, FAN_MIN = 10;
+const ROUND_PICKS = [['a108','10-8'],['a109','10-9'],['even','10-10'],['b109','10-9'],['b108','10-8']];
+const VERDICT_PICKS = [['a3','Dominant'],['a2','Clear'],['a1','Close'],['b1','Close'],['b2','Clear'],['b3','Dominant']];
+const isWholeFight = ev => ev.promotion==='ONE';
+function loadCommunity(){} function loadTakes(){}
+%s
+events = input.events.map((ev, i) => mapEvent(ev, i));
+const out = [];
+for (let i = 0; i < events.length; i++) {
+  switchEvent(i);
+  out.push(els['eventPicker'].innerHTML + els['eventHeader'].innerHTML + els['fight-cards'].innerHTML);
+}
+process.stdout.write(JSON.stringify({html: out, ids: events.map(e => e.fights.map(f => f.id))}));
+"""
+_RENDER_FUNCTIONS = ("esc", "unesc", "hashName", "genOdds", "fightKey", "pickSide", "mapFight", "mapEvent", "fmtDate",
+                     "eventLocked", "discClass", "discLabel", "renderEventPicker", "switchEvent", "renderFights",
+                     "fanShare", "robbery", "fanBadge", "roundsToScore", "lastName", "myTotals", "pickBtn",
+                     "communityRound", "scorecardHtml", "takesHtml")
+
+
+def hostile_events():
+    upcoming = {"name": "ONE " + EVIL + " O'Night", "subtitle": "\u200f" + "علي ضد محمد", "date": "2099-01-01",
+                "venue": EVIL, "status": "upcoming", "promotion": "ONE", "fights": [
+                    {"key": EVIL_KEY, "label": "Main </div>" + EVIL, "discipline": "mma", "odds": [1.5, 2.5],
+                     "fighter_a": {"name": NAME_A, "record": EVIL, "flag": EVIL},
+                     "fighter_b": {"name": NAME_B, "record": "1-0", "flag": ""}, "result": None},
+                    {"key": "fok", "label": "Flyweight", "discipline": "mt", "odds": [1.5, 2.5],
+                     "fighter_a": {"name": "A" * 300}, "fighter_b": {"name": "B"}, "result": None}]}
+    done = {"name": "UFC " + EVIL, "date": "2020-01-01", "status": "completed", "promotion": "UFC" + EVIL,
+            "venue": "x", "fights": [
+                {"key": "fk2'x", "label": "Bout", "discipline": "mma", "odds": [1.5, 2.5],
+                 "fighter_a": {"name": NAME_A}, "fighter_b": {"name": NAME_B},
+                 "result": {"winner": "a", "method": EVIL, "round": "2" + EVIL}}]}
+    return [upcoming, done]
+
+
+def render(user=None, takes=None, open_all=True):
+    events = hostile_events()
+    keys = [f["key"] for ev in events for f in ev["fights"]]
+    return guest_side.run_node(_RENDER % js(*_RENDER_FUNCTIONS), {
+        "events": events, "user": user, "takes": takes or {}, "open": keys if open_all else []}), keys
+
+
+def test_names_results_and_keys_from_the_data_files_are_only_text():
+    got, keys = render()
+    assert [i for ids in got["ids"] for i in ids] == keys          # the saved keys, unchanged
+    for html in got["html"]:
+        assert_only_text(html, keys)
+    # and the names are there, as text
+    page = "".join(got["html"])
+    assert "Sean O&#39;Malley" in page or "Sean O'Malley" in page
+    assert "&lt;img src=x" in page and "&lt;script&gt;" in page
+
+
+def test_hot_takes_and_usernames_typed_by_other_players_are_only_text():
+    takes = {EVIL_KEY: [{"id": 7, "fight_key": EVIL_KEY, "username": EVIL, "side": "a", "body": EVIL + "'\"",
+                         "status": "open\" onmouseover=\"globalThis.__pwned=3", "votes": 2, "voted": False, "mine": False},
+                        {"id": "8);globalThis.__pwned=4;(", "fight_key": EVIL_KEY, "username": "Me", "side": "b",
+                         "body": "</textarea>" + EVIL, "status": "open", "votes": 0, "voted": False, "mine": True}]}
+    got, keys = render(user={"id": "u1"}, takes=takes)
+    for html in got["html"]:
+        assert_only_text(html, keys)
+    first = got["html"][0]
+    assert first.count("&lt;img src=x") >= 3                       # username, take, own take in the edit box
+    assert 'data-take="8"' not in first and 'data-take="NaN"' in first   # a take id is only ever a number
+
+
+def test_every_button_drawn_from_data_runs_through_the_one_listener():
+    """No onclick="…" in the page is built from data (a ${…} inside it), and
+    every data-act the page draws has its entry in ACTIONS."""
+    for handler in re.findall(r'on[a-z]+="([^"]*)"', SOURCE):
+        assert "${" not in handler, handler
+    for handler in re.findall(r"on[a-z]+=\\?'([^']*)'", SOURCE):
+        assert "${" not in handler, handler
+    drawn = set(re.findall(r'data-act="([A-Za-z]+)"', SOURCE))
+    known = set(re.findall(r"^\s+([A-Za-z]+): d=>", actions_block(), re.M))
+    assert drawn and drawn <= known, drawn - known
+
+
+_LISTENER = r"""
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const listeners = {};
+const document = { addEventListener: (t, f) => (listeners[t] = listeners[t] || []).push(f),
+                   getElementById: () => ({ addEventListener(){} }) };
+let activeLeague = null, leaguePeriod = 'week';
+const calls = [];
+for (const name of ['switchEvent','toggleFight','selectWinner','selectMarket','toggleCard','scorePick','toggleTakes',
+                    'pickTakeSide','postTake','voteTake','deleteTake','reportTake','renderLeagues','shareInvite','leaveLeague'])
+  globalThis[name] = (...a) => calls.push([name, ...a]);
+function loadEvents(){ return { then(){} }; }
+%s
+// a click on an element inside a fight row that has its own data-act: only the innermost runs
+function el(dataset, parent, tag) { return { dataset, tagName: tag || 'BUTTON', disabled: false,
+  closest(sel){ let x = this; while (x && !(x.dataset && x.dataset.act)) x = x.parent; return x || null; }, parent }; }
+for (const [ds, inRow] of input.clicks) {
+  const row = el({act: 'fight', fight: 'frow'}, null, 'DIV');
+  const target = el(ds, inRow ? row : null);
+  for (const f of listeners.click) f({ target });
+}
+process.stdout.write(JSON.stringify({calls, activeLeague, leaguePeriod}));
+"""
+
+
+def test_the_listener_hands_each_button_its_own_data_back():
+    """What a button says in data-* is what the function gets: a key with a
+    quote in it, "Doesn't go the distance", the odds as a number."""
+    start = SOURCE.index("const ACTIONS = {")
+    end = SOURCE.index("loadEvents().then", start)
+    clicks = [
+        ({"act": "win", "fight": EVIL_KEY, "side": "B"}, True),
+        ({"act": "market", "fight": "fk2'x", "market": "distance", "pick": "Doesn't go the distance", "odds": "1.9"}, True),
+        ({"act": "score", "fight": "f9", "round": "0", "val": "a2"}, False),
+        ({"act": "vote", "take": "12", "up": "1"}, False),
+        ({"act": "vote", "take": "12", "up": ""}, False),
+        ({"act": "league", "league": "L'1"}, False),
+        ({"act": "period", "period": "all"}, False),
+        ({"act": "nothing-we-know"}, True),
+    ]
+    got = guest_side.run_node(_LISTENER % SOURCE[start:end], {"clicks": clicks})
+    assert got["calls"] == [
+        ["selectWinner", EVIL_KEY, "B"],
+        ["selectMarket", "fk2'x", "distance", "Doesn't go the distance", 1.9],
+        ["scorePick", "f9", 0, "a2"],
+        ["voteTake", 12, True], ["voteTake", 12, False],
+        ["renderLeagues"], ["renderLeagues"],
+    ]                                  # and an act the page doesn't know does nothing
+    assert got["activeLeague"] == "L'1" and got["leaguePeriod"] == "all"
+
+
+# ── leagues ─────────────────────────────────────────────────────────────────
+
+_LEAGUES = r"""
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const els = {};
+const document = { getElementById: id => (els[id] ??= {innerHTML: ''}) };
+const localStorage = { getItem(){ return null; } };
+let user = {id: 'u1'}, profile = {username: 'Me'}, myLeagues = [], activeLeague = null, leaguePeriod = 'week';
+async function rpc(name){ return name === 'my_leagues' ? input.leagues : input.table; }
+%s
+(async () => { await renderLeagues(); await new Promise(r => setTimeout(r, 0));
+  process.stdout.write(JSON.stringify({panel: els['leagues-panel'].innerHTML, table: els['lg-table'].innerHTML})); })();
+"""
+
+
+def test_league_names_typed_by_players_are_only_text():
+    leagues = [{"league_id": "L1'\"x", "name": EVIL + "'", "code": "ABC234", "members": 2},
+               {"league_id": "L2", "name": "</button>" + EVIL, "code": "\"><b>", "members": 1}]
+    table = [{"username": EVIL, "profit": 10, "won": 1, "settled": 2}]
+    got = guest_side.run_node(_LEAGUES % js("esc", "renderLeagues", "loadLeagueTable"),
+                              {"leagues": leagues, "table": table})
+    for part in (got["panel"], got["table"]):
+        for tag, attrs in Tags(part).tags:
+            assert tag in SAFE_TAGS | {"input"}, tag
+            assert not any(k.startswith("on") and "${" in v for k, v in attrs.items())
+    tags = Tags(got["panel"]).tags
+    assert [a["data-league"] for t, a in tags if a.get("data-act") == "league"] == ["L1'\"x", "L2"]
+    assert [a["data-code"] for t, a in tags if a.get("data-act") == "invite"] == ["ABC234"]
+    assert "&lt;img" in got["panel"] and "&lt;img" in got["table"]
+
+
+# ── a signed-in player's picks ──────────────────────────────────────────────
+
+_ACCOUNT = r"""
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+let user = {id: 'u1'}, profile = null, balance = 0, lastUBIClaim = null, bets = [], events = [];
+const asked = [];
+const rows = input.rows;   // what the database holds, oldest first
+const sb = { from(){ const q = { order(c, o){ asked.push(['order', c, o.ascending]); return q; },
+  select(){ return q; },
+  range(a, b){ asked.push(['range', a, b]); if (input.switchTo !== undefined) user = input.switchTo;
+    return Promise.resolve({data: rows.slice().reverse().slice(a, b + 1), error: null}); } }; return q; } };
+async function rpc(){ return [{username: 'Me', balance: 1234, last_topup: '2026-12-16'}]; }
+%s
+refreshAccount().then(() => process.stdout.write(JSON.stringify({n: bets.length, first: bets[0] && bets[0].time,
+  last: bets.length && bets[bets.length - 1].time, open: bets.filter(b => b.result === 'pending').length,
+  balance, lastUBIClaim, asked})));
+"""
+
+
+def picks(n, open_last=3):
+    return [{"id": i + 1, "fight_key": "f1", "market": "method", "selection": "Decision", "odds": 1.9, "stake": 5,
+             "status": "pending" if i >= n - open_last else "lost", "payout": 0,
+             "created_at": f"2026-01-01T00:00:00Z" if False else f"2026-{1 + i // 10000:02d}-01T00:{(i // 60) % 60:02d}:{i % 60:02d}Z"}
+            for i in range(n)]
+
+
+def account(rows, **extra):
+    page_size = re.search(r"^const PICK_PAGE=.*$", SOURCE, re.M).group(0)   # the page's own numbers
+    return guest_side.run_node(_ACCOUNT % (page_size + "\n" + js("payoutFor", "findFight", "serverBetToLocal", "refreshAccount")),
+                               {"rows": rows, **extra})
+
+
+def test_a_player_with_more_than_500_picks_sees_all_of_them_and_the_open_ones():
+    got = account(picks(1203))
+    assert got["n"] == 1203 and got["open"] == 3
+    assert got["first"] < got["last"]                               # oldest first, as the page always had them
+    assert [a for a in got["asked"] if a[0] == "range"] == [["range", 0, 499], ["range", 500, 999], ["range", 1000, 1499]]
+    assert ["order", "created_at", False] in got["asked"]           # newest first: the open ones come in the first page
+    assert got["balance"] == 1234
+
+
+def test_a_small_account_is_read_in_one_go():
+    got = account(picks(7))
+    assert got["n"] == 7 and [a for a in got["asked"] if a[0] == "range"] == [["range", 0, 499]]
+
+
+def test_picks_that_arrive_after_the_player_signed_out_are_not_drawn():
+    got = account(picks(5), switchTo=None)
+    assert got["n"] == 0 and got["balance"] == 0 and got["lastUBIClaim"] is None
+
+
+# ── placing a pick when signed in ───────────────────────────────────────────
+
+_PLACE = r"""
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+let user = {id: 'u1'}, balance = 1000, bets = [], events = [], placing = false, said = [], closed = 0, refreshed = 0;
+let selectedPick = {fightId: 'f1', type: 'method', pick: 'Decision', odds: 1.9, label: 'A &amp; B'};
+const btn = {disabled: false};
+const document = { getElementById: () => btn };
+function closeBetSlip(){ closed++; selectedPick = null; } function updateBal(){} function checkUBI(){} function updatePayout(){}
+function showToast(m){ said.push(m); }
+function findFight(){ return {a: {name: 'A'}, b: {name: 'B'}}; }
+async function rpc(name){ if (input.fail === 'place') throw new Error('Betting is closed for this fight');
+  return [{pick_id: 1, balance: 900, odds: 1.9}]; }
+async function refreshAccount(){ refreshed++; if (input.fail === 'refresh') throw new Error('network'); }
+%s
+(async () => { const first = placeBetServer(100); const second = placeBetServer(100); await first; await second;
+  process.stdout.write(JSON.stringify({said, closed, refreshed, balance, placing})); })();
+"""
+
+
+@pytest.mark.parametrize("fail,said,balance,closed", [
+    (None, ["Placed 100 Chang on Decision"], 900, 1),
+    ("refresh", ["Placed 100 Chang on Decision — reload to see it in My Picks"], 900, 1),
+    ("place", ["Betting is closed for this fight"], 1000, 0),
+])
+def test_a_placed_pick_is_reported_placed_and_a_double_tap_places_one(fail, said, balance, closed):
+    got = guest_side.run_node(_PLACE % js("unesc", "pickSide", "toServerPick", "placeBetServer"), {"fail": fail})
+    assert got["said"] == said and got["balance"] == balance and got["closed"] == closed and got["placing"] is False
+
+
+# ── the daily top-up banner ─────────────────────────────────────────────────
+
+_UBI = r"""
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const RealDate = Date;
+globalThis.Date = class extends RealDate { constructor(...a){ super(...(a.length ? a : [input.now])); } static now(){ return new RealDate(input.now).getTime(); } };
+const banner = {style: {}};
+const document = { getElementById: () => banner };
+let user = input.user, balance = 100, lastUBIClaim = input.last;
+%s
+checkUBI(); process.stdout.write(JSON.stringify(banner.style.display));
+"""
+
+
+@pytest.mark.parametrize("now,last,shown", [
+    # the server's day is the UTC day: claimed "today" in UTC is claimed,
+    # whatever the clock on the player's device says
+    ("2026-12-16T23:30:00Z", "2026-12-16", "none"),
+    ("2026-12-17T00:30:00Z", "2026-12-16", "block"),
+    ("2026-12-17T00:30:00Z", None, "block"),
+])
+def test_the_top_up_banner_of_a_signed_in_player_follows_the_servers_day(now, last, shown):
+    got = guest_side.run_node(_UBI % js("checkUBI"), {"now": now, "last": last, "user": {"id": "u1"}})
+    assert got == shown
+
+
+def test_a_guest_top_up_still_counts_days_on_the_device_as_before():
+    import subprocess
+    script = _UBI % js("checkUBI")
+    tz_env = {"TZ": "America/Los_Angeles", "PATH": __import__("os").environ.get("PATH", "")}
+    # 8pm in Los Angeles on the 16th is the 17th in UTC; a guest who claimed
+    # on the 16th (device day) is not offered another one yet
+    done = subprocess.run([guest_side.node(), "-e", script], capture_output=True, text=True, env=tz_env,
+                          input=json.dumps({"now": "2026-12-17T04:00:00Z", "last": "Wed Dec 16 2026", "user": None}))
+    assert json.loads(done.stdout) == "none", done.stderr
+
+
+# ── hot takes on a bout that is off its card ────────────────────────────────
+
+def test_no_new_hot_take_on_a_bout_that_is_off_its_card():
+    events = [{"name": "ONE Next", "date": "2099-01-01", "status": "upcoming", "promotion": "ONE", "fights": [
+        {"key": "foff", "label": "x", "fighter_a": {"name": "A"}, "fighter_b": {"name": "B"}, "result": None,
+         "missing": {"since": "2026-12-13T10:00:00Z", "reads": 1}},
+        {"key": "fon", "label": "x", "fighter_a": {"name": "C"}, "fighter_b": {"name": "D"}, "result": None}]}]
+    got = guest_side.run_node(_RENDER % js(*_RENDER_FUNCTIONS), {"events": events, "user": {"id": "u1"}, "takes": {},
+                                                                 "open": ["foff", "fon"]})
+    html = got["html"][0]
+    off, on = html.split('id="tk-fon"')
+    assert "Off the card for now — no new takes." in off and 'data-act="postTake"' not in off.split('id="tk-foff"')[1]
+    assert 'data-act="postTake" data-fight="fon"' in on
+    assert "const f=findFight(id); if(f && f.off){ showToast('This bout is off the card for now'); return; }" in \
+        js("postTake")
+
+
+# ── guests' saved picks ─────────────────────────────────────────────────────
+
+def test_guest_picks_saved_by_the_page_still_settle():
+    """The page saves a winner pick with the name as it showed it (escaped
+    once: "&" as "&amp;", an apostrophe as it is). esc() is unchanged, so
+    those saved picks still find their fighter."""
+    a, b = "Sean O'Malley & Co", "Petr <Yan>"
+    ev = {"name": "UFC 999", "promotion": "UFC", "date": "2020-01-01", "status": "completed", "fights": [
+        {"key": "fsaved", "label": "x", "fighter_a": {"name": a}, "fighter_b": {"name": b},
+         "result": {"winner": "a", "method": "Decision", "round": None}}]}
+    old_pick = {"type": "winner", "pick": "Sean O'Malley &amp; Co", "odds": 2.0}      # as saved, with no "side"
+    settled = guest_side.settle(ev, ev["fights"][0], [old_pick, {"type": "winner", "pick": "Petr &lt;Yan&gt;", "odds": 2.0}])
+    assert [x["result"] for x in settled["bets"]] == ["won", "lost"]
+    assert guest_side.js_function("esc", SOURCE) == (
+        "function esc(v){ return String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'); }")
+
+
+# ── the pages written by the scrapers' page builders ───────────────────────
+
+def test_preview_pages_and_the_homepage_list_show_hostile_names_only_as_text(tmp_path, monkeypatch):
+    ev = {"name": "ONE " + EVIL, "subtitle": "x\"y", "date": "2099-01-01", "venue": EVIL, "status": "upcoming<b>",
+          "promotion": "ONE", "fights": [
+              {"label": EVIL, "discipline": "mt", "odds": [1.8, 2.0], "result": None, "main_event": True,
+               "fighter_a": {"name": NAME_A, "record": EVIL, "country": EVIL, "flag": EVIL},
+               "fighter_b": {"name": NAME_B, "record": "1-0"}}]}
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "events.json").write_text(json.dumps({"events": [ev]}), encoding="utf-8")
+    (tmp_path / "data" / "ufc_events.json").write_text(json.dumps({"events": []}), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["generate_previews.py", "--data", str(tmp_path / "data" / "events.json"),
+                                     str(tmp_path / "data" / "ufc_events.json"), "--out", str(tmp_path / "previews")])
+    gp.main()
+    monkeypatch.setattr(build_pages, "ROOT", tmp_path)
+    pages = {p.name: p.read_text(encoding="utf-8") for p in (tmp_path / "previews").rglob("*.html")}
+    pages["homepage list"] = build_pages.static_fights_html()
+    assert len(pages) >= 4
+    for name, html in pages.items():
+        for tag, attrs in Tags(html).tags:
+            assert tag != "img" and not any(k.startswith("on") for k in attrs), (name, tag, attrs)
+        for script in re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S):
+            assert "__pwned" not in script or "\\u003c" in script, (name, script[:200])
+        for ld in re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, flags=re.S):
+            assert "<" not in ld and json.loads(ld)                   # data, and no way out of the script tag
+
+
+@pytest.mark.parametrize("title", ["ONE ルンピニー", "محمد ضد علي", "???"])
+def test_a_card_named_without_plain_letters_gets_its_own_page_name(title):
+    slug = gp.slugify(title)
+    assert slug and slug != ".html" and re.fullmatch(r"[a-z0-9-]+", slug)
+    assert gp.slugify(title + " 2") != slug
+
+
+@pytest.mark.parametrize("title,slug", [("ONE Friday Fights 183 & The Inner Circle 43", "one-friday-fights-183-the-inner-circle-43"),
+                                        ("UFC 335: Procházka vs. Ulberg", "ufc-335-prochazka-vs-ulberg")])
+def test_page_names_in_plain_letters_or_with_accents_do_not_change(title, slug):
+    assert gp.slugify(title) == slug
+
+
+def test_no_page_name_in_the_data_files_changes():
+    """Page addresses already out there (search engines, Discord posts) stay."""
+    import unicodedata
+    for name in ("events.json", "ufc_events.json"):
+        for ev in json.loads((ROOT / "data" / name).read_text(encoding="utf-8"))["events"]:
+            for text in [ev.get("name", "")] + [f["fighter_a"]["name"] + " vs " + f["fighter_b"]["name"] for f in ev.get("fights", [])]:
+                folded = unicodedata.normalize("NFKD", text)
+                if not any(ord(c) > 127 and c.isalnum() for c in folded):
+                    assert not re.search(r"-[0-9a-f]{8}$", gp.slugify(text)) or re.search(r"[0-9a-f]{8}$", text.lower())
+
+
+# ── tests/stress.py with no fight open anywhere ─────────────────────────────
+
+STRESS = ROOT / "tests" / "stress.py"
+
+
+def test_the_site_check_warns_instead_of_failing_when_no_fight_takes_picks():
+    tree = ast.parse(STRESS.read_text(encoding="utf-8"))
+    funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
+    # open_fight() itself: null -> NoOpenFight, anything else passed through
+    ns = {}
+    exec(compile(ast.Module([classes["NoOpenFight"], funcs["open_fight"]], []), "stress", "exec"), ns)
+    with pytest.raises(ns["NoOpenFight"]):
+        ns["open_fight"](None)
+    assert ns["open_fight"]({"ev": 0, "id": "f1"}) == {"ev": 0, "id": "f1"}
+    # every answer of the two "find an open fight" texts goes through open_fight()
+    text = STRESS.read_text(encoding="utf-8")
+    for m in re.finditer(r"(?:pg\.js|p\.evaluate)\((FIRST_OPEN_FIGHT_JS|TWO_OPEN_FIGHTS_JS)\)", text):
+        assert text[max(0, m.start() - 11):m.start()] == "open_fight(", text[m.start() - 40:m.end()]
+    # and main() files NoOpenFight as a WARN, before the catch-all FAIL
+    handlers = [h for n in ast.walk(funcs["main"]) if isinstance(n, ast.Try) for h in n.handlers]
+    names = [getattr(h.type, "id", None) for h in handlers]
+    assert names.index("NoOpenFight") < names.index("Exception")
+    warn = ast.unparse(handlers[names.index("NoOpenFight")])
+    assert "record('WARN'" in warn

@@ -58,7 +58,7 @@ function cards(){
     const card = {
       completed: /fight-completed/.test(chunk.slice(0, chunk.indexOf('"'))),
       id: (chunk.match(/^[^>]*id="([^"]*)"/) || [])[1],
-      open: [...chunk.matchAll(/<button class="odd-btn" onclick="[^"]*"([^>]*)>/g)].filter(m => !/disabled/.test(m[1])).length,
+      open: [...chunk.matchAll(/<button class="odd-btn"([^>]*)>/g)].filter(m => !/disabled/.test(m[1])).length,
     };
     card.closest = sel => { if (sel !== '.fight-card') throw new Error('stand-in page: unknown selector ' + sel); return card; };
     return card;
