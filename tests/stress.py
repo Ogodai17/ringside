@@ -164,8 +164,24 @@ TWO_OPEN_FIGHTS_JS = """() => { for(let i=0;i<events.length;i++){ if(eventLocked
       return null; }"""
 
 
+class NoOpenFight(Exception):
+    """No fight anywhere on the site takes a pick right now: between cards,
+    or every card coming up is off the schedule. That is a correct state of
+    the site, not a fault, so a check that needs an open fight is reported
+    as a WARN (skipped), never as a FAIL — a red site check turns the whole
+    daily run red."""
+
+
+def open_fight(found):
+    """What FIRST_OPEN_FIGHT_JS / TWO_OPEN_FIGHTS_JS answered, or NoOpenFight
+    when they answered null."""
+    if not found:
+        raise NoOpenFight()
+    return found
+
+
 def first_open_fight(pg):
-    return pg.js(FIRST_OPEN_FIGHT_JS)
+    return open_fight(pg.js(FIRST_OPEN_FIGHT_JS))
 
 
 def place_via_ui(pg, stake_text, side="A"):
@@ -575,7 +591,7 @@ def t_share_and_stats(browser):
     check("first" in toast.lower(), "Share with no picks explains what to do", toast)
     # Open the first fight still taking picks (the default tab can be a locked
     # fight-day card, or a card that is off the schedule and takes none)
-    fid = p.evaluate(FIRST_OPEN_FIGHT_JS)["id"]; p.wait_for_timeout(150)
+    fid = open_fight(p.evaluate(FIRST_OPEN_FIGHT_JS))["id"]; p.wait_for_timeout(150)
     p.evaluate(f"selectWinner('{fid}','A')"); p.fill("#stakeInput", "250"); p.evaluate("updatePayout()"); p.click("#placeBetBtn")
     with p.expect_download() as dl:
         p.click(".share-btn")
@@ -742,7 +758,10 @@ FAKE_SUPABASE = r"""
   };
   window.__PAF_SUPABASE__ = {
     rpc: async (name,args) => { st.calls.push([name,args]); return rpcs[name] ? rpcs[name](args||{}) : err('no such function'); },
-    from: (table) => { const q = { select(){return q;}, order(){return q;}, limit(){ return Promise.resolve({data: st.picks.filter(p=>p.user===me()), error:null}); } }; return q; },
+    // the site reads a player's picks newest first, a page at a time (.range)
+    from: (table) => { const mine = () => st.picks.filter(p=>p.user===me()).slice().reverse();
+      const q = { select(){return q;}, order(){return q;}, limit(){ return Promise.resolve({data: mine(), error:null}); },
+                  range(a,b){ return Promise.resolve({data: mine().slice(a, b+1), error:null}); } }; return q; },
     auth: {
       getSession: async () => ({ data:{ session: st.session } }),
       onAuthStateChange: (cb) => { st.cb = cb; return { data:{ subscription:{ unsubscribe(){} } } }; },
@@ -890,7 +909,7 @@ def t_accounts(browser):
     # Needs an open event with 2+ fights that take picks (a second pick is
     # placed below); real cards are sometimes announced with just one bout,
     # and a bout that is off its card or cancelled takes none.
-    fid, fid2 = p.evaluate(TWO_OPEN_FIGHTS_JS)
+    fid, fid2 = open_fight(p.evaluate(TWO_OPEN_FIGHTS_JS))
     p.evaluate(f"selectWinner('{fid}','A')"); p.fill("#stakeInput", "200"); p.evaluate("updatePayout()"); p.click("#placeBetBtn"); p.wait_for_timeout(100)
     check(p.evaluate("balance") == 4800 and p.evaluate("bets.length") == 1, "Guest pick works before signing in", "")
     # sign in
@@ -989,7 +1008,7 @@ def t_hot_takes(browser):
     srv, ctx, p, errs, url = _signed_in_page(browser, site, provider=None)
     # A fight that is still open: takes are closed on a bout with a result,
     # and a cancelled bout can be the first of an event that hasn't started
-    found = p.evaluate(FIRST_OPEN_FIGHT_JS)
+    found = open_fight(p.evaluate(FIRST_OPEN_FIGHT_JS))
     idx, fid = found["ev"], found["id"]
     p.evaluate(f"toggleTakes('{fid}')")
     check("Sign in" in p.inner_text(f"#tk-{fid}"), "Guests are invited to sign in to post a take", "")
@@ -1089,6 +1108,8 @@ def main():
             print(f"\n## {t.__name__}")
             try:
                 t(browser)
+            except NoOpenFight:
+                record("WARN", f"{t.__name__} skipped", "no fight on the site takes picks right now")
             except Exception as e:
                 record("FAIL", f"{t.__name__} crashed", repr(e)[:300])
         browser.close()
