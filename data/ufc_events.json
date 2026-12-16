@@ -1,5 +1,5 @@
 {
-  "scraped_at": "2026-12-16T04:36:37Z",
+  "scraped_at": "2026-12-16T19:43:42Z",
   "source": "espn.com",
   "promotion": "UFC",
   "event_count": 4,
@@ -35,10 +35,10 @@
           },
           "result": null,
           "main_event": true,
-          "p_a": 0.537,
+          "p_a": 0.489,
           "odds": [
-            1.77,
-            2.05
+            1.93,
+            1.85
           ],
           "odds_src": "market",
           "market_for": [
@@ -379,10 +379,10 @@
           },
           "result": null,
           "main_event": true,
-          "p_a": 0.58,
+          "p_a": 0.581,
           "odds": [
             1.62,
-            2.24
+            2.25
           ],
           "odds_src": "market",
           "market_for": [
@@ -673,10 +673,10 @@
           },
           "result": null,
           "main_event": true,
-          "p_a": 0.542,
+          "p_a": 0.544,
           "odds": [
             1.73,
-            2.05
+            2.06
           ],
           "odds_src": "market",
           "market_for": [
@@ -778,10 +778,10 @@
             "profile": ""
           },
           "result": null,
-          "p_a": 0.609,
+          "p_a": 0.611,
           "odds": [
             1.53,
-            2.38
+            2.4
           ],
           "odds_src": "market",
           "market_for": [
