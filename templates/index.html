@@ -975,7 +975,10 @@ async function refreshAccount(){
   balance = Number(row?.balance ?? 0);
   // The server's day is the UTC day (see checkUBI)
   lastUBIClaim = row?.last_topup ? String(row.last_topup).slice(0,10) : null;
-  bets = rows.reverse().map(serverBetToLocal);   // oldest first, as before
+  // A pick placed meanwhile (another tab or device) moves every row down one
+  // place, so a row can come back on the next page too: keep each pick once.
+  const seen = new Set();
+  bets = rows.filter(r => !seen.has(r.id) && seen.add(r.id)).reverse().map(serverBetToLocal);   // oldest first, as before
 }
 function toServerPick(p){
   const f=findFight(p.fightId); if(!f) return null;

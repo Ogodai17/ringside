@@ -269,6 +269,8 @@ const rows = input.rows;   // what the database holds, oldest first
 const sb = { from(){ const q = { order(c, o){ asked.push(['order', c, o.ascending]); return q; },
   select(){ return q; },
   range(a, b){ asked.push(['range', a, b]); if (input.switchTo !== undefined) user = input.switchTo;
+    if (input.insertAfterPage !== undefined && a === (input.insertAfterPage + 1) * 500)   // placed from another device
+      rows.push({...rows[rows.length - 1], id: rows.length + 1, created_at: '2099-01-01T00:00:00Z'});
     return Promise.resolve({data: rows.slice().reverse().slice(a, b + 1), error: null}); } }; return q; } };
 async function rpc(){ return [{username: 'Me', balance: 1234, last_topup: '2026-12-16'}]; }
 %s
@@ -298,6 +300,11 @@ def test_a_player_with_more_than_500_picks_sees_all_of_them_and_the_open_ones():
     assert [a for a in got["asked"] if a[0] == "range"] == [["range", 0, 499], ["range", 500, 999], ["range", 1000, 1499]]
     assert ["order", "created_at", False] in got["asked"]           # newest first: the open ones come in the first page
     assert got["balance"] == 1234
+
+
+def test_a_pick_placed_elsewhere_while_the_picks_are_read_is_not_counted_twice():
+    got = account(picks(1200, open_last=0), insertAfterPage=0)
+    assert got["n"] == 1200                     # the new one comes on the next refresh; none twice
 
 
 def test_a_small_account_is_read_in_one_go():
