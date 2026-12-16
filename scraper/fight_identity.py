@@ -429,6 +429,22 @@ def _carry(f: dict, s: dict, keep_main_event: bool) -> None:
         f["result"] = old_r
 
 
+def keep_first_id(fresh_ev: dict, saved_ev: dict) -> None:
+    """Remember the id a card was FIRST saved under, when the source has
+    since moved it to another one (a new onefc.com address, a new ESPN
+    number — see find_moved_event). The card itself goes on under its new
+    id ("source_id", which is how the next run finds it again); the first
+    one is kept as "first_source_id" and never changes after that, however
+    often the card moves. The Discord feed files the card under it
+    (discord_feed.event_source), so a card that moves is not announced a
+    second time. A card that never moved has no "first_source_id"."""
+    first = _text(saved_ev.get("first_source_id")) or event_id(saved_ev)
+    if first and first != event_id(fresh_ev):
+        fresh_ev["first_source_id"] = first
+    else:
+        fresh_ev.pop("first_source_id", None)
+
+
 def merge_card(fresh_ev: dict, saved_ev: dict, ids_follow_spelling: bool) -> dict:
     """Bring what the saved card knows into the freshly read card of the
     same event. Changes fresh_ev's bouts in place:
@@ -449,6 +465,7 @@ def merge_card(fresh_ev: dict, saved_ev: dict, ids_follow_spelling: bool) -> dic
        "new":    fresh fights that are no saved bout,
        "unseen": saved fights that are on no fresh bout,
        "renamed": [(old name, new name), …] fighters whose name changed}"""
+    keep_first_id(fresh_ev, saved_ev)
     fresh = [f for f in fresh_ev.get("fights") or [] if isinstance(f, dict)]
     saved = [s for s in saved_ev.get("fights") or [] if isinstance(s, dict)]
     # A saved bout that was cancelled is finished business: its picks were

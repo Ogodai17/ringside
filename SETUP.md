@@ -103,7 +103,8 @@ never need to edit this file, but you can read it:
   webhooks have it. If one server's webhook fails, only that server gets the
   post on the next run; the servers that already have it get nothing twice.
 - An event is filed under where it comes from (its onefc.com page or its ESPN
-  number), so it is not announced again when it is renamed. If the feed
+  number), so it is not announced again when it is renamed. When onefc.com or
+  ESPN moves a card to a new address, it stays filed under the first one. If the feed
   can't read that from the event's link (no link, or a link written in a
   new way), it files the event under its title and day instead. The worst
   that can do is announce a renamed event once more; it never hides one.
@@ -240,7 +241,10 @@ data files the key the database already has for it.
 - A yellow note "card found under a new address" means onefc.com (or ESPN)
   now has a card at a different address than the one it was saved from. The
   card was recognised by its day and its bouts instead, and every bout keeps
-  its key. Nothing to do, as long as it really is the same card.
+  its key. The card also keeps the address it was first saved under (as
+  "first_source_id" in the data file), so the Discord feed knows it is the
+  card it already announced and does not post it again. Nothing to do, as
+  long as it really is the same card.
 - A yellow note "fight key already in use" means a new bout would have got
   the key of another fight and was given a different one. **One or two of
   them** are as it should be (the same two fighters meeting again on a card

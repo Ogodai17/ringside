@@ -156,6 +156,8 @@ def event_source(ev: dict) -> str:
     or its headline bout changes.
 
     Looked for in this order:
+      0. The id the card was first saved under, when the source has since
+         moved it ("first_source_id"): a moved card stays the same event.
       1. ESPN's own number for a UFC event, when the scraper saved it with
          the event ("source_id"). Then the link does not matter at all.
       2. The number in an ESPN fight-centre link, .../mma/fightcenter/_/id/
@@ -170,6 +172,15 @@ def event_source(ev: dict) -> str:
     posted", and the feed would go quiet without any error. Title and day
     can at worst post a renamed event once more; they can never hide one."""
     promotion = str(ev.get("promotion") or "").upper()
+    # A card the source moved to a new address or number keeps the one it
+    # was first saved under (scraper/fight_identity.keep_first_id): it is
+    # still the same event, already announced under that name.
+    first = ev.get("first_source_id")
+    first = str(first).strip().lower() if isinstance(first, (str, int)) else ""
+    if promotion == "UFC" and first.isdigit():
+        return "espn:" + first
+    if promotion == "ONE" and re.fullmatch(r"[a-z0-9][a-z0-9-]*", first):
+        return "one:" + first
     saved = ev.get("source_id")
     if promotion == "UFC" and isinstance(saved, (str, int)) and str(saved).strip().isdigit():
         return "espn:" + str(saved).strip()
