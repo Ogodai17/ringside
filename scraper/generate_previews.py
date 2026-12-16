@@ -228,12 +228,17 @@ def slugify(text: str) -> str:
     s = re.sub(r"[^\w\s-]", "", s)
     s = re.sub(r"[\s_]+", "-", s)
     s = re.sub(r"-+", "-", s).strip("-")
-    # A name in letters that have no plain-English spelling here (Thai,
-    # Arabic, Japanese...) would lose them all: two such cards would get the
-    # same page, and a card named only in them a page called ".html". Such
-    # a name gets a short fixed code made from the whole name added on.
-    # Names in plain letters, or with accents, are not affected.
-    if not s or any(ord(c) > 127 and c.isalnum() for c in folded):
+    # A name mostly in letters that have no plain-English spelling here
+    # (Thai, Arabic, Japanese...) would lose most of them: two such cards
+    # would get the same page, and a card named only in them a page called
+    # ".html". Such a name gets a short fixed code made from the whole name
+    # added on. Every other name keeps the page address it always had: names
+    # in plain letters, with accents (Procházka), and names where only a few
+    # letters drop out (Błachowicz -> bachowicz, Søren -> sren, Weiß -> wei),
+    # because a changed address breaks links already shared.
+    lost = sum(1 for c in folded if ord(c) > 127 and c.isalnum())
+    kept = sum(1 for c in s if c.isalnum())
+    if not s or lost > kept:
         code = hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
         s = f"{s}-{code}" if s else f"card-{code}"
     return s

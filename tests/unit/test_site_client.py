@@ -522,7 +522,19 @@ def test_preview_pages_and_the_homepage_list_show_hostile_names_only_as_text(tmp
             assert "<" not in ld and json.loads(ld)                   # data, and no way out of the script tag
 
 
-@pytest.mark.parametrize("title", ["ONE ルンピニー", "محمد ضد علي", "???"])
+def old_slugify(text):
+    """The page-name rule as it was before names in other scripts got a code
+    (generate_previews.slugify up to claude/paf-4-vanished-bouts), kept here
+    to prove that no address already out there changes."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    s = s.lower().strip()
+    s = re.sub(r"[^\w\s-]", "", s)
+    s = re.sub(r"[\s_]+", "-", s)
+    return re.sub(r"-+", "-", s).strip("-")
+
+
+@pytest.mark.parametrize("title", ["ONE ルンピニー", "محمد ضد علي", "???", "ONE Lumpinee ルンピニー・スタジアム大会"])
 def test_a_card_named_without_plain_letters_gets_its_own_page_name(title):
     slug = gp.slugify(title)
     assert slug and slug != ".html" and re.fullmatch(r"[a-z0-9-]+", slug)
@@ -530,20 +542,37 @@ def test_a_card_named_without_plain_letters_gets_its_own_page_name(title):
 
 
 @pytest.mark.parametrize("title,slug", [("ONE Friday Fights 183 & The Inner Circle 43", "one-friday-fights-183-the-inner-circle-43"),
-                                        ("UFC 335: Procházka vs. Ulberg", "ufc-335-prochazka-vs-ulberg")])
-def test_page_names_in_plain_letters_or_with_accents_do_not_change(title, slug):
-    assert gp.slugify(title) == slug
+                                        ("UFC 335: Procházka vs. Ulberg", "ufc-335-prochazka-vs-ulberg"),
+                                        ("Jan Błachowicz vs Søren Bak prediction", "jan-bachowicz-vs-sren-bak-prediction"),
+                                        ("Weiß vs Đorđević prediction", "wei-vs-orevic-prediction"),
+                                        ("Ærøskøbing Fight Night", "rskbing-fight-night"),
+                                        ("Rodtang vs محمد prediction", "rodtang-vs-prediction")])
+def test_page_names_that_keep_most_of_their_letters_do_not_change(title, slug):
+    assert gp.slugify(title) == slug == old_slugify(title)
+
+
+def page_texts():
+    """Every text a page address is made from, in today's data files: each
+    card's title (preview page, homepage list, Discord feed memory) and each
+    bout's "A vs B prediction" (bout page)."""
+    for name in ("events.json", "ufc_events.json"):
+        for ev in json.loads((ROOT / "data" / name).read_text(encoding="utf-8"))["events"]:
+            yield f"{ev.get('name', 'Event')}: {ev['subtitle']}" if ev.get("subtitle") else ev.get("name", "Event")
+            for f in ev.get("fights", []):
+                yield f"{f['fighter_a']['name']} vs {f['fighter_b']['name']} prediction"
 
 
 def test_no_page_name_in_the_data_files_changes():
-    """Page addresses already out there (search engines, Discord posts) stay."""
-    import unicodedata
-    for name in ("events.json", "ufc_events.json"):
-        for ev in json.loads((ROOT / "data" / name).read_text(encoding="utf-8"))["events"]:
-            for text in [ev.get("name", "")] + [f["fighter_a"]["name"] + " vs " + f["fighter_b"]["name"] for f in ev.get("fights", [])]:
-                folded = unicodedata.normalize("NFKD", text)
-                if not any(ord(c) > 127 and c.isalnum() for c in folded):
-                    assert not re.search(r"-[0-9a-f]{8}$", gp.slugify(text)) or re.search(r"[0-9a-f]{8}$", text.lower())
+    """Page addresses already out there (search engines, Discord posts) stay:
+    every name in the data files gets the same address as under the old rule,
+    and every preview page already built is still the page of a name."""
+    texts = list(page_texts())
+    assert texts
+    changed = [(t, old_slugify(t), gp.slugify(t)) for t in texts if gp.slugify(t) != old_slugify(t)
+               and old_slugify(t)]                       # a name that used to make ".html" may change
+    assert not changed
+    built = {p.stem for p in (ROOT / "previews").rglob("*.html") if p.name != "index.html"}
+    assert built and built <= {gp.slugify(t) for t in texts}, built - {gp.slugify(t) for t in texts}
 
 
 # ── tests/stress.py when the page offers no open fight ──────────────────────
