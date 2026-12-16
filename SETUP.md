@@ -215,8 +215,10 @@ unknown filled in later. Picks used to be settled once, on the first result,
 and never again. From this version on they are settled again.
 
 *What you do, once:* paste the current [`supabase/setup.sql`](supabase/setup.sql)
-into Supabase → **SQL Editor → New query → Run**. Nothing else (no one-off
-script, no `select settle_all();` needed). Do it as soon as this version is on
+into Supabase → **SQL Editor → New query → Run**, and look at what the editor
+shows at the end. Usually "Success. No rows returned": then that's all (no
+`select settle_all();` needed). If it shows a list of picks, read "Picks
+settled before a correction" below. Do it as soon as this version is on
 `main`, ideally before its first daily run: the first runs fill in the method
 for ten UFC bouts of the last two weeks whose method was unknown (UFC Fight
 Night of 5 December and UFC 335), and only a change the database sees
@@ -266,9 +268,44 @@ as before.
 *To see why a balance is what it is:* every settlement, refund and
 correction is a row in the `settlement_log` table (Supabase → **Table
 Editor**, or SQL: `select * from settlement_log where fight_key = 'f2jpxib'
-order by at;`). `balance_change` is what the balance really moved by;
-`shortfall` is winnings a correction could not take back. Players can't see
-this table.
+order by at;` — FF180, once you have run the one-off below; for any other
+fight, put its key from `data/events.json` / `data/ufc_events.json`).
+`balance_change` is what the balance really moved by; `shortfall` is
+winnings a correction could not take back. Players can't see this table. The
+log starts with this version: a pick settled before it shows only what
+happened to it since.
+
+**Picks settled before a correction (once, if the paste lists any)**
+
+Before this version a pick was settled once and never again, so a result
+corrected *before* you paste this version left its picks settled the wrong
+way. The known case is ONE Friday Fights 180, Caliskan v Onodera (key
+`f2jpxib`, 27 November): first written as a win for Onodera, put right as a
+win for Caliskan on 30 November. The Onodera picks were paid, the Caliskan
+picks lost. The database will **not** settle these again by itself: it only
+acts on a change it sees itself, within 14 days of the fight, and this one
+is older. Nothing moves money until you decide to.
+
+So the paste of `setup.sql` ends by **listing** such picks: the fight, the
+result now, the pick, what it was settled as (`settled_as`, `payout`) and
+what it should be (`should_be`). Only certain cases are listed (a real
+result that says everything the pick needs); a cancelled bout or a result
+that has lost its method is left alone.
+
+If the list is not empty and you want those picks put right, run
+[`supabase/oneoff/2026-12-16-resettle-picks-settled-before-a-correction.sql`](supabase/oneoff/2026-12-16-resettle-picks-settled-before-a-correction.sql)
+(SQL Editor → New query → Run). It settles exactly the listed picks on the
+result as it is now, the way a correction does: a player who should have won
+is paid; a player paid by mistake has the winnings taken back, only as far
+as the balance goes (never below 0; the rest is written down as
+`shortfall`). Every change is a row in `settlement_log`, and the file shows
+one line per pick it changed. Hot Takes on those fights are graded again
+too. **Paying out and taking back can't be undone**, so read the list
+first. Running the file twice changes nothing more, and pasting `setup.sql`
+again afterwards shows an empty list.
+
+If you'd rather leave them, do nothing: the list just shows again each time
+you paste `setup.sql`.
 
 **Fights keep their key (nothing to do by hand)**
 

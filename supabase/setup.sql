@@ -14,8 +14,11 @@
 -- └─────────────────────────────────────────────────────────────────────────┘
 --
 -- This version also settles picks again when a result is corrected (see
--- "Results that change" and settle_all below). Pasting it is all that takes;
--- SETUP.md, "When a result is corrected", says what players see.
+-- "Results that change" and settle_all below); SETUP.md, "When a result is
+-- corrected", says what players see. The paste ends by showing a list:
+-- usually empty. If it lists picks (settled before this version on a result
+-- that was corrected since, like ONE Friday Fights 180), read SETUP.md,
+-- "Picks settled before a correction".
 --
 -- What lives here
 --   profiles    public usernames (one per account)
@@ -1016,11 +1019,40 @@ begin
 end $$;
 
 -- ───────────────────────── upgrading to corrections ─────────────────────────
+-- Does a settled pick disagree with its fight's result as it is now? Used
+-- once, for picks settled before this version: the version before settled a
+-- pick once and never again, so a result corrected before this version was
+-- pasted (ONE Friday Fights 180, Caliskan v Onodera) left its picks settled
+-- the wrong way. Only a disagreement that is certain counts: the result is
+-- a real one (not a cancelled bout), and for a method, round or distance
+-- pick it says everything those need (a result that is missing something
+-- may just be a hiccup in the source).
+create or replace function public.settled_on_another_result(p public.picks, f public.fights)
+returns boolean
+language sql stable set search_path = public as $$
+  select coalesce(
+    p.status in ('won', 'lost', 'void') and f.result_winner is not null and f.result_winner <> 'void'
+    and (p.market = 'winner' or f.result_winner = 'draw' or f.result_method = 'Draw'
+         or (f.result_method is not null and f.result_finish is not null
+             and (f.result_round is not null or f.result_finish is false)))
+    and pick_outcome(p.market, p.selection, f.result_winner, f.result_method, f.result_round, f.result_finish) is not null
+    and (pick_outcome(p.market, p.selection, f.result_winner, f.result_method, f.result_round, f.result_finish),
+         pick_payout(pick_outcome(p.market, p.selection, f.result_winner, f.result_method, f.result_round, f.result_finish),
+                     p.stake, p.odds))
+        is distinct from (p.status, p.payout::bigint),
+    false);
+$$;
+
 -- Picks and takes settled before this version don't say what they were
 -- settled on. Filled in once (only rows still empty are touched, so pasting
 -- this file again changes nothing):
---   * judged_* = the fight's result as it is now. Only a change from now on
---     is a correction; what happened before this version is left alone.
+--   * judged_* = the fight's result as it is now, so only a change from now
+--     on is a correction — when the pick agrees with that result. A pick
+--     that was settled on a result that has since changed
+--     (settled_on_another_result) keeps judged_* empty: this file does not
+--     settle it again by itself (that is money moving that nobody looked
+--     at), and the list at the very end of this file shows it. SETUP.md,
+--     "Picks settled before a correction", says what to do with that list.
 --   * settled_by: every won or lost pick was settled on the result. A
 --     refund ('void') counts as one only when that is certain — the result
 --     as it is now refunds the pick (a draw, a No Contest, a cancelled bout,
@@ -1029,6 +1061,9 @@ end $$;
 --     had not been missing for 3 days when it was refunded (nor its 3-day
 --     rule). Any other refund counts as a sweep refund: final.
 --   * credited = payout (what settlement added to the balance).
+with earlier as (
+  select p.id from picks p join fights f using (fight_key)
+   where p.status <> 'pending' and p.settled_by is null and settled_on_another_result(p, f))
 update picks p
    set settled_by = case
          when p.status in ('won', 'lost') then 'result'
@@ -1036,15 +1071,20 @@ update picks p
               and p.settled_at < coalesce(f.starts_at, f.event_date::timestamp at time zone 'UTC') + interval '10 days'
               and (f.last_seen_at is null or f.last_seen_at >= p.settled_at - interval '3 days') then 'result'
          else 'sweep' end,
-       judged_winner = f.result_winner, judged_method = f.result_method,
-       judged_round = f.result_round, judged_finish = f.result_finish,
+       judged_winner = case when p.id in (select id from earlier) then null else f.result_winner end,
+       judged_method = case when p.id in (select id from earlier) then null else f.result_method end,
+       judged_round  = case when p.id in (select id from earlier) then null else f.result_round end,
+       judged_finish = case when p.id in (select id from earlier) then null else f.result_finish end,
        credited = coalesce(p.credited, p.payout)
   from fights f
  where f.fight_key = p.fight_key and p.status <> 'pending' and p.settled_by is null;
+-- Takes the same way: a take graded on a winner that has since changed keeps
+-- graded_winner empty (the one-off in SETUP.md grades it again).
 update takes t set graded_winner = f.result_winner
   from fights f
  where f.fight_key = t.fight_key and t.graded_winner is null and f.result_winner is not null
-   and (t.status in ('aged_well', 'aged_badly') or (t.status = 'void' and f.result_winner in ('draw', 'void')));
+   and ((t.status in ('aged_well', 'aged_badly') and take_grade(t.side, f.result_winner) = t.status)
+        or (t.status = 'void' and f.result_winner in ('draw', 'void')));
 -- A listing that got its result from its flipped twin before this version:
 -- the copy follows the twin from now on. Only where the two agree now.
 update fights o set result_from = t.fight_key
@@ -1079,7 +1119,8 @@ revoke all on function public.create_league(text), public.join_league(text), pub
 revoke all on function public.fights_stamp(), public.correction_ready(public.fights),
   public.correction_window(public.fights),
   public.pick_outcome(text, text, text, text, smallint, boolean), public.pick_payout(text, integer, numeric),
-  public.move_balance(uuid, bigint), public.settlement_log_is_append_only(), public.take_grade(text, text)
+  public.move_balance(uuid, bigint), public.settlement_log_is_append_only(), public.take_grade(text, text),
+  public.settled_on_another_result(public.picks, public.fights)
   from public, anon, authenticated;
 grant execute on function public.fight_takes(text[]) to anon, authenticated;
 grant execute on function public.create_league(text), public.join_league(text), public.leave_league(uuid),
@@ -1094,3 +1135,19 @@ grant all on public.fights to service_role;
 -- Supabase normally does that by itself after a change; this makes sure, so
 -- the sync job's next run sees the new columns.
 notify pgrst, 'reload schema';
+
+-- ───────────────────────── what the SQL editor shows ─────────────────────────
+-- Picks settled before this version on a result that was corrected before
+-- this version was pasted: settled the wrong way, and nothing settles them
+-- again by itself. Usually this list is EMPTY ("Success. No rows returned"):
+-- then there is nothing to do. If it lists picks, SETUP.md, "Picks settled
+-- before a correction", says what to do. Pasting this file again shows the
+-- list again, until they are dealt with.
+select f.event_name, f.fighter_a, f.fighter_b, p.fight_key,
+       f.result_winner as result_now, p.market, p.selection, p.stake, p.status as settled_as, p.payout,
+       pick_outcome(p.market, p.selection, f.result_winner, f.result_method, f.result_round, f.result_finish)
+         as should_be,
+       p.id as pick_id
+  from public.picks p join public.fights f using (fight_key)
+ where p.settled_by = 'result' and p.judged_winner is null and settled_on_another_result(p, f)
+ order by f.starts_at, p.fight_key, p.id;

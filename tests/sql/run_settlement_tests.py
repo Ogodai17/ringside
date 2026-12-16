@@ -46,6 +46,7 @@ from sync_db import fight_key  # noqa: E402
 SETUP_SQL = ROOT / "supabase" / "setup.sql"
 COUNT_SQL = ROOT / "supabase" / "oneoff" / "2026-12-01-count-stranded-picks.sql"
 REMAP_SQL = ROOT / "supabase" / "oneoff" / "2026-12-02-remap-renamed-bouts.sql"
+RESETTLE_SQL = ROOT / "supabase" / "oneoff" / "2026-12-16-resettle-picks-settled-before-a-correction.sql"
 INT_MAX = 2147483647
 
 BOOTSTRAP = """
@@ -1647,8 +1648,12 @@ def test_every_pick_ends_up_exactly_as_if_the_corrected_result_had_come_first(w,
     assert w.everything() == before
 
 
-def test_the_real_case_ff180_caliskan_v_onodera(w):
-    """First written as a win for Onodera (b), corrected to Caliskan (a)."""
+def test_a_winner_swapped_like_ff180_is_settled_again(w):
+    """A winner swap like ONE Friday Fights 180 (Caliskan v Onodera, first
+    written as a win for Onodera (b), corrected to Caliskan (a)) on a
+    database that already has this version. The real FF180 was corrected
+    BEFORE this version was pasted: see
+    test_ff180_corrected_before_this_version_is_listed_then_fixed_by_the_one_off."""
     for n in (1, 2, 3):
         w.player(n, balance=900)
     w.fight("f2jpxib", starts="-3 days", a="Efe Caliskan", b="Fuga Onodera", odds=(2.40, 1.55),
@@ -2220,6 +2225,75 @@ def test_setup_upgrades_a_database_from_before_corrections(w):
         "won": LOST, "lost": won(200), "unknown finish": won(200), "nothing came": refunded(100),
         "winner only": refunded(100), "cancelled": refunded(100), "draw": won(200)}
     assert w.take_status(take) == "aged_badly"
+
+
+def ff180_before_this_version(w):
+    """The live database as it really is: FF180 settled on Onodera (b) by
+    the version before, then the sync job wrote the corrected result
+    (Caliskan, a) — which that version never acted on. Plus a bout whose
+    method went missing in the source after settling (a hiccup)."""
+    for n in (1, 2, 3):
+        w.player(n, balance=900)
+    w.fight("f2jpxib", starts="-19 days", seen="-17 days", event="ONE Friday Fights 180",
+            a="Efe Caliskan", b="Fuga Onodera", odds=(2.40, 1.55), winner="b", method="KO/TKO", rnd=2, finish=True)
+    w.fight("fhic9", starts="-19 days", seen="-17 days", event="ONE Friday Fights 180", winner="a",
+            method="KO/TKO", rnd=1, finish=True)
+    picks = {"caliskan": w.pick(1, "f2jpxib", "winner", "a", stake=100, odds=2.40, made="-20 days"),
+             "onodera": w.pick(2, "f2jpxib", "winner", "b", stake=100, odds=1.55, made="-20 days"),
+             "ko": w.pick(3, "f2jpxib", "method", "KO/TKO", stake=100, odds=2.80, made="-20 days"),
+             "hiccup": w.pick(3, "fhic9", "method", "KO/TKO", stake=100, odds=3.00, made="-20 days")}
+    takes = {"on onodera": w.take(1, "f2jpxib", "b", made="-20 days"),
+             "on caliskan": w.take(2, "f2jpxib", "a", made="-20 days")}
+    assert w.settle() == 4
+    assert (w.balance(1), w.balance(2), w.balance(3)) == (900, 1055, 900 + 280 + 300)
+    w.db.run(OLD_COLUMNS)
+    w.db.run("update public.fights set result_winner = 'a' where fight_key = 'f2jpxib';\n"
+             "update public.fights set result_method = null, result_finish = null, result_round = null"
+             " where fight_key = 'fhic9';")
+    return picks, takes
+
+
+def test_ff180_corrected_before_this_version_is_listed_then_fixed_by_the_one_off(w):
+    picks, takes = ff180_before_this_version(w)
+    w.db.file(SETUP_SQL)
+    listed = w.db.file(SETUP_SQL)                    # the paste shows the list, every time
+    assert sorted(int(r["pick_id"]) for r in listed) == sorted([picks["caliskan"], picks["onodera"]])
+    row = next(r for r in listed if int(r["pick_id"]) == picks["onodera"])
+    assert (row["fight_key"], row["result_now"], row["settled_as"], row["payout"], row["should_be"]) == (
+        "f2jpxib", "a", "won", "155", "lost")
+    # the audit columns never claim these were settled on Caliskan's win
+    judged = {k: w.db.value(f"select judged_winner from public.picks where id = {i}") for k, i in picks.items()}
+    assert judged == {"caliskan": None, "onodera": None, "ko": "a", "hiccup": "a"}
+    # the paste and the sync job leave them alone: nothing moves by itself
+    before = w.everything()
+    assert w.settle() == 0
+    assert w.everything() == before
+    assert w.db.value("select count(*) from public.settlement_log where fight_key = 'f2jpxib'") == 0
+
+    w.db.run(f"update public.accounts set balance = 50 where user_id = '{uid(2)}';")      # spent most of it
+    done = w.db.file(RESETTLE_SQL)
+    assert sorted((int(r["pick_id"]), r["new_status"], int(r["balance_change"]), int(r["shortfall"])) for r in done) == sorted([
+        (picks["caliskan"], "won", 240, 0), (picks["onodera"], "lost", -50, 105)])
+    assert (w.state(picks["caliskan"]), w.state(picks["onodera"]), w.state(picks["ko"])) == (won(240), LOST, won(280))
+    assert (w.balance(1), w.balance(2), w.balance(3)) == (1140, 0, 1480)
+    assert (w.take_status(takes["on onodera"]), w.take_status(takes["on caliskan"])) == ("aged_badly", "aged_well")
+    # (the log starts with this version: what it moved comes on top of the old payout)
+    assert (credited(w, picks["caliskan"]), credited(w, picks["onodera"])) == (0 + 240, 155 - 50)
+    # twice changes nothing; the paste's list is empty now; settle_all leaves it
+    before = w.everything()
+    assert len(w.db.file(RESETTLE_SQL)) == 2
+    assert w.everything() == before
+    assert w.db.file(SETUP_SQL) == []
+    assert w.settle() == 0
+    assert w.everything() == before
+
+
+def test_the_resettle_one_off_refuses_to_run_before_setup_is_pasted(w):
+    ff180_before_this_version(w)
+    before = w.everything()
+    with pytest.raises(SqlError, match="Paste the current supabase/setup.sql first"):
+        w.db.file(RESETTLE_SQL)
+    assert w.everything() == before
 
 
 def test_the_sync_jobs_upsert_works_on_a_database_from_before_corrections(w):
