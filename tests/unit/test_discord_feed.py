@@ -442,6 +442,21 @@ def test_results_ask_the_scorecard_database_once_per_run(run, discord):
     assert len(run.verdict_calls) == 1 and sorted(run.verdict_calls[0]) == ["ONE Friday Fights 182", "UFC 335"]
 
 
+
+def test_a_result_corrected_after_it_was_posted_is_not_posted_again(run, discord):
+    """Decided: no correction post. The scraper's run log has a notice naming
+    the bout and both results (fight_identity.say_what_changed); the feed's
+    memory has the card's results as sent, and a changed winner on one bout
+    doesn't change that."""
+    ev = finished("ONE Friday Fights 182", "2026-12-11", FF182)
+    run.data(one=[ev])
+    run("2026-12-12", now="2026-12-12T08:00:00+00:00")
+    assert summary(discord, HOOK_A) == [("results", ["ONE Friday Fights 182"])]
+    ev["fights"][0]["result"] = {**ev["fights"][0]["result"], "winner": "b" if ev["fights"][0]["result"]["winner"] == "a" else "a"}
+    run.data(one=[ev])
+    run("2026-12-13", now="2026-12-13T08:00:00+00:00")
+    assert summary(discord, HOOK_A) == [("results", ["ONE Friday Fights 182"])]
+
 # ====================================================================
 # 2. Nothing secret in the public memory file or in the log
 # ====================================================================
