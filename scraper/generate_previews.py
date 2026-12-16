@@ -220,12 +220,23 @@ def shown_fights(event: dict) -> list[dict]:
 
 
 def slugify(text: str) -> str:
+    import hashlib
     import unicodedata
-    s = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")  # Procházka -> Prochazka
+    folded = unicodedata.normalize("NFKD", text)
+    s = folded.encode("ascii", "ignore").decode("ascii")  # Procházka -> Prochazka
     s = s.lower().strip()
     s = re.sub(r"[^\w\s-]", "", s)
     s = re.sub(r"[\s_]+", "-", s)
-    return re.sub(r"-+", "-", s).strip("-")
+    s = re.sub(r"-+", "-", s).strip("-")
+    # A name in letters that have no plain-English spelling here (Thai,
+    # Arabic, Japanese...) would lose them all: two such cards would get the
+    # same page, and a card named only in them a page called ".html". Such
+    # a name gets a short fixed code made from the whole name added on.
+    # Names in plain letters, or with accents, are not affected.
+    if not s or any(ord(c) > 127 and c.isalnum() for c in folded):
+        code = hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
+        s = f"{s}-{code}" if s else f"card-{code}"
+    return s
 
 
 def hash_name(s: str) -> int:
@@ -557,7 +568,7 @@ def main():
     links_html = "\n".join(
         f'    <a href="{l["filename"]}" class="preview-link">'
         f'<span class="preview-title">{h(l["title"])}</span>'
-        f'<span class="preview-meta">{l["fights"]} bouts · {l["status"].title()}'
+        f'<span class="preview-meta">{int(l["fights"])} bouts · {h(str(l["status"]).title())}'
         f'{" · " + h(fmt_date(l["date"])) if l["date"] else ""}</span></a>'
         for l in index_links
     )
