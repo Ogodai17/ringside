@@ -1,5 +1,5 @@
 {
-  "scraped_at": "2026-12-15T07:11:23Z",
+  "scraped_at": "2026-12-16T04:36:37Z",
   "source": "espn.com",
   "promotion": "UFC",
   "event_count": 4,
@@ -35,10 +35,15 @@
           },
           "result": null,
           "main_event": true,
-          "p_a": 0.551,
+          "p_a": 0.537,
           "odds": [
-            1.71,
-            2.1
+            1.77,
+            2.05
+          ],
+          "odds_src": "market",
+          "market_for": [
+            "Yair Rodriguez",
+            "Steve Garcia"
           ]
         },
         {
@@ -359,30 +364,30 @@
           "label": "Welterweight (5 rds)",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Sean Brady",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "19-2-0",
-            "profile": ""
-          },
-          "fighter_b": {
             "name": "Gabriel Bonfim",
             "country": "Brazil",
             "flag": "🇧🇷",
             "record": "20-1-0",
             "profile": ""
           },
+          "fighter_b": {
+            "name": "Sean Brady",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "19-2-0",
+            "profile": ""
+          },
           "result": null,
           "main_event": true,
-          "p_a": 0.419,
+          "p_a": 0.58,
           "odds": [
-            2.25,
-            1.62
+            1.62,
+            2.24
           ],
           "odds_src": "market",
           "market_for": [
-            "Sean Brady",
-            "Gabriel Bonfim"
+            "Gabriel Bonfim",
+            "Sean Brady"
           ]
         },
         {
@@ -668,10 +673,10 @@
           },
           "result": null,
           "main_event": true,
-          "p_a": 0.544,
+          "p_a": 0.542,
           "odds": [
             1.73,
-            2.06
+            2.05
           ],
           "odds_src": "market",
           "market_for": [
@@ -917,10 +922,10 @@
           },
           "result": null,
           "main_event": true,
-          "p_a": 0.715,
+          "p_a": 0.713,
           "odds": [
             1.29,
-            3.23
+            3.2
           ],
           "odds_src": "market",
           "market_for": [
@@ -1047,9 +1052,9 @@
             "profile": ""
           },
           "result": null,
-          "p_a": 0.437,
+          "p_a": 0.438,
           "odds": [
-            2.15,
+            2.14,
             1.67
           ],
           "odds_src": "market",
