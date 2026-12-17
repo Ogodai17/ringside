@@ -370,25 +370,44 @@ def load_pages(path) -> dict:
         for part in ("events", "fights"):
             if not isinstance(data.get(part, {}), dict):
                 raise ValueError(f'"{part}" is not a JSON object')
+        for part in ("events", "fights"):
+            for key, entry in (data.get(part) or {}).items():
+                problem = _entry_problem(part, entry)
+                if problem:
+                    raise ValueError(f'the entry "{key}" under "{part}" {problem}')
     except (OSError, ValueError) as e:
         print(f"::warning title=Preview page memory unreadable::{path.name} could not be read ({e}). It is left "
               f"as it is, and so are the preview pages already published, the list of previews and the sitemap, "
               f"until it is fixed: restore it from the last commit where it was fine (see SETUP.md). Meanwhile "
               f"only cards and bouts with no page yet get one, under the address their title gives them.")
         return {**empty, "unreadable": True}
-    out = {}
-    for part in ("events", "fights"):
-        got = data.get(part) or {}
-        out[part] = {str(k): v for k, v in got.items()
-                     if isinstance(v, dict) and isinstance(v.get("page"), str) and _safe_page(v["page"])}
-    return out
+    return {part: {str(k): v for k, v in (data.get(part) or {}).items()} for part in ("events", "fights")}
+
+
+def _entry_problem(part: str, entry) -> str:
+    """What is wrong with one entry of the memory file ("" if nothing).
+
+    Every entry is checked, and one bad entry makes the whole file count as
+    unreadable. Quietly leaving the bad entry out would give its card a new
+    address from its title, and the next save would forget for good the one
+    it was published under."""
+    if not isinstance(entry, dict):
+        return "is not a JSON object"
+    page = entry.get("page")
+    if not isinstance(page, str) or not _safe_page(page):
+        # (this also keeps the script from ever writing outside previews/)
+        return f"has no page name this script could have written ({page!r})"
+    for field in ("title", "date", "left", "event"):
+        if field in entry and not isinstance(entry[field], str):
+            return f'has a "{field}" that is not text'
+    return ""
 
 
 def _safe_page(page: str) -> bool:
     """A page name this script could have written: letters, digits and
     dashes, ".html", in previews/ or previews/fights/. (Anything else in the
-    memory file is ignored, so it can never make the script write outside
-    previews/.)"""
+    memory file makes it count as unreadable, so it can never make the
+    script write outside previews/.)"""
     return bool(re.fullmatch(r"(fights/)?[a-z0-9][a-z0-9-]*\.html", page)) and page != "index.html"
 
 

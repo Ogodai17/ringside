@@ -80,3 +80,48 @@ def test_a_card_listed_twice_gets_no_homepage_link_to_a_page_that_is_never_writt
     links = preview_links(homepage)
     assert links and all(link in pages(site.root) + ["index.html"] for link in links), links
     assert "fights/tim-two-vs-sam-six-prediction.html" not in links
+
+
+MAIN = fight("John Smith", "Bob Jones", "kmain")
+CARD = ufc(111, "Smith vs Jones", "2026-12-20", MAIN, fight("Al Bee", "Cy Dee", "kco"))
+RENAMED = ufc(111, "Smith vs Brown", "2026-12-20", fight("John Smith", "Bob Brown", "knew"), MAIN,
+              fight("Al Bee", "Cy Dee", "kco"))
+CARD_PAGE = "ufc-fight-night-smith-vs-jones.html"
+
+
+def damage(site, change):
+    """Change the memory file the way a hand edit might, and return what
+    it then says."""
+    data = json.loads(site.memory.read_text(encoding="utf-8"))
+    change(data)
+    text = json.dumps(data, indent=1)
+    site.memory.write_text(text, encoding="utf-8")
+    return text
+
+
+@pytest.mark.parametrize("change", [
+    pytest.param(lambda d: d["events"]["espn:111"].update(page="UFC-fight-night-smith-vs-jones.html"), id="bad page"),
+    pytest.param(lambda d: d["events"].update({"espn:111": CARD_PAGE}), id="entry not an object"),
+    pytest.param(lambda d: d["events"]["espn:111"].pop("page"), id="page gone"),
+    pytest.param(lambda d: d["fights"]["kmain"].update(page=7), id="matchup page not text"),
+    pytest.param(lambda d: d["fights"]["kmain"].update(event=["espn:111"]), id="matchup card not text"),
+])
+def test_one_damaged_entry_makes_the_whole_memory_unreadable_and_it_is_not_written_over(site, capsys, change):
+    """Dropping just the damaged entry would give the card a new address
+    from its title and save that for good: the one it was published under
+    would be lost."""
+    site([CARD])
+    damaged = damage(site, change)
+    capsys.readouterr()
+    site([RENAMED])
+    out = capsys.readouterr().out
+    assert "Preview page memory unreadable" in out
+    assert site.memory.read_text(encoding="utf-8") == damaged
+
+
+def test_the_warning_names_the_damaged_entry(tmp_path, capsys):
+    path = tmp_path / gp.PAGES_FILE
+    path.write_text(json.dumps({"events": {"espn:111": {"page": "Bad Name.html"}}, "fights": {}}), encoding="utf-8")
+    assert gp.load_pages(path).get("unreadable")
+    assert "espn:111" in capsys.readouterr().out
+
