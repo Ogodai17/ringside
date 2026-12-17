@@ -570,7 +570,11 @@ this is what the site does and what the yellow notes mean.
   Friday Fights 181 & The Inner Circle 41") closes at the start of the
   earlier card. A page that gives no time closes at 00:00 UTC, as before.
 - **UFC cards** close at the earliest start ESPN gives for the card or any
-  of its bouts.
+  of its bouts. A bout listed more than 6 hours before the card is taken
+  for a mistake in ESPN's feed and its time is left out ("UFC start time
+  not used", yellow). The "card is over" rules (a bout with no winner after
+  12 hours, bouts missing from a finished card) still count from ESPN's
+  time for the card, not from an earlier first bout.
 - **Once a card has closed it stays closed**, whatever the page says later.
   Only a card moved to another day gets its new time.
 - The same moment is sent to the database, where it also decides when
@@ -582,7 +586,11 @@ this is what the site does and what the yellow notes mean.
   The new time is used. Check the event page: if the time there is later
   than the real first bout, people could pick a bout that has already begun.
 - **"ONE start time not used"**: the page's times don't fit its date, so
-  the card closes at 00:00 UTC on its day.
+  the card closes at 00:00 UTC on its day. The same note comes when a card
+  already on its day (or past it) is read again and its page now shows
+  another day: the card keeps its saved day and closes at 00:00 UTC on it
+  (or at its saved start, if that was earlier). Check the date on the
+  event page.
 - **"ONE page read the old way"**: the event page had no bout blocks, so
   its bouts were paired by the order of the fighter links. Compare the card
   on the site with onefc.com; the page layout has probably changed.
