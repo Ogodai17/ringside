@@ -171,6 +171,48 @@ def push_fights(url, key, rows, send=call):
     return len(with_result) + len(result_off)
 
 
+def get(url, key, path):
+    headers = {"apikey": key}
+    if key.startswith("eyJ"):
+        headers["Authorization"] = "Bearer " + key
+    req = urllib.request.Request(url + path, headers=headers)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode() or "null")
+
+
+def check_setup(url, key, fetch=get):
+    """Is the database on the current supabase/setup.sql? Asks for a column
+    the current version added (fights.result_changed_at, used to settle picks
+    again when a result is corrected). On an older version everything else
+    keeps working — the sync sends nothing that needs the new columns — but
+    corrected results are not settled again, so the run says so. Returns
+    True when the database is current, False when it is older, None when
+    the question itself failed (then nothing is said).
+
+    A database older still (without fights.last_seen_at, from before the
+    settlement safety net) gets no word from here: push_fights() has
+    already said what to do, and in which order — the one-off repair
+    files FIRST, then the paste. "Just paste setup.sql" here as well would
+    contradict that, and pasting first refunds picks the repair was meant
+    to move (a refund can't be undone)."""
+    for column in ("last_seen_at", "result_changed_at"):
+        try:
+            fetch(url, key, f"/rest/v1/fights?select={column}&limit=1")
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 404) and column in e.read().decode("utf-8", "replace"):
+                if column == "result_changed_at":
+                    print("::warning title=Database setup is out of date::The database does not have this "
+                          "version's supabase/setup.sql yet, so a result that is corrected later is NOT settled "
+                          "again (picks stay as they were first settled). Paste the current supabase/setup.sql "
+                          "into the Supabase SQL editor once (SETUP.md, \"Updating the database\"). Everything "
+                          "else synced normally.")
+                return False
+            return None
+        except (urllib.error.URLError, OSError, ValueError):
+            return None
+    return True
+
+
 def main():
     cfg = site_config.load()
     url = (cfg.get("database_url") or "").rstrip("/")
@@ -181,8 +223,10 @@ def main():
     rows = rows_from_data()
     with_result = push_fights(url, key, rows)
     # settle_all() also refunds picks stranded on bouts that never got a
-    # result; those are part of the number it returns.
+    # result, and settles picks again whose result was corrected; those
+    # are counted too.
     settled = call(url, key, "/rest/v1/rpc/settle_all", {})
+    check_setup(url, key)
     print(f"✓ Synced {len(rows)} fights ({with_result} with results); settled {settled} picks")
     print(f"::notice title=Database sync::{len(rows)} fights synced, {settled} picks settled")
 

@@ -9,6 +9,7 @@ the same branch. Local folders need no network, so this is offline.
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -101,11 +102,27 @@ def world(tmp_path):
     return w
 
 
+class _NotedWaits:
+    """Stands in for the `time` module inside git_save only: sleep() notes the
+    wait down instead of waiting, everything else is the real thing.
+
+    It must not replace the real time.sleep for everyone: Python itself calls
+    that for a thousandth of a second while it waits for a `git` command with
+    a time limit to exit, and on a slow machine that extra wait used to land
+    in the list and fail a test now and then."""
+
+    def __init__(self, waited):
+        self.sleep = waited.append
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
 @pytest.fixture
 def no_waiting(monkeypatch):
     """The retry waits 2, 5 and 10 seconds; a test only notes them down."""
     waited = []
-    monkeypatch.setattr(git_save.time, "sleep", waited.append)
+    monkeypatch.setattr(git_save, "time", _NotedWaits(waited))
     return waited
 
 

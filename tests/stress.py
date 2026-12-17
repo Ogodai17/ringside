@@ -164,8 +164,86 @@ TWO_OPEN_FIGHTS_JS = """() => { for(let i=0;i<events.length;i++){ if(eventLocked
       return null; }"""
 
 
+class NoOpenFight(Exception):
+    """The page offers no fight to pick. Between cards, or when every card
+    coming up is off the schedule, that is a correct state of the site, so
+    the check that needed an open fight is reported as a WARN (skipped).
+    But when the data files do hold fights that should take picks
+    (fights_that_should_take_picks), the page is broken and it is a FAIL.
+    `need` is how many open fights on one card the check wanted: a check
+    that needs two (t_accounts) and finds none only fails when some card in
+    the data really has two; a card announced with one bout is fine."""
+
+    def __init__(self, need=1):
+        super().__init__(need)
+        self.need = need
+
+
+def fights_that_should_take_picks(data_dir, now=None):
+    """Every fight in open_fights_by_card, in one list."""
+    return [f for card in open_fights_by_card(data_dir, now) for f in card]
+
+
+def open_fights_by_card(data_dir, now=None):
+    """The fights the data files say a visitor can pick right now, read
+    straight from the JSON (not through the page): a card not finished, not
+    off the schedule ("unlisted") and not yet started — with a quarter of an
+    hour to spare, so a card starting during the run is not counted — and on
+    it a bout with no result that is still on the card (not "missing").
+    One list per card that has any. The page should offer at least one of
+    these (two on one card, for a check that needs two); when it offers none
+    while the data has them, the page is broken, not merely between cards."""
+    from datetime import datetime, timezone
+    now = now or datetime.now(timezone.utc)
+    found = []      # one list per card
+    for name in ("events.json", "ufc_events.json"):
+        try:
+            evs = json.loads((Path(data_dir) / name).read_text(encoding="utf-8")).get("events") or []
+        except (OSError, ValueError):
+            continue
+        for ev in evs:
+            if not isinstance(ev, dict) or ev.get("status") == "completed" or _set_on_the_page(ev.get("unlisted")):
+                continue
+            date = str(ev.get("date") or "")
+            when = str(ev.get("start") or (date + "T00:00:00Z" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else ""))
+            try:
+                t = datetime.fromisoformat(when.replace("Z", "+00:00"))
+                t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+            except ValueError:
+                t = None        # no readable start: the page leaves it open too
+            if t is not None and (t - now).total_seconds() < 15 * 60:
+                continue
+            found.append([f for f in ev.get("fights") or [] if _drawn_on_the_page(f)
+                          and not _set_on_the_page(f.get("result")) and not _set_on_the_page(f.get("missing"))])
+    return [card for card in found if card]
+
+
+def _set_on_the_page(value):
+    """Whether the page's JavaScript treats a value as "there": an empty {}
+    or [] counts (unlike in Python); None, false, 0 and "" do not."""
+    if isinstance(value, (dict, list)):
+        return True
+    if isinstance(value, float) and value != value:     # NaN
+        return False
+    return bool(value)
+
+
+def _drawn_on_the_page(f):
+    """The page leaves out a bout without both fighters' names (mapEvent)."""
+    return (isinstance(f, dict) and all(isinstance(f.get(side), dict) and _set_on_the_page(f[side].get("name"))
+                                        for side in ("fighter_a", "fighter_b")))
+
+
+def open_fight(found, need=1):
+    """What FIRST_OPEN_FIGHT_JS / TWO_OPEN_FIGHTS_JS answered, or NoOpenFight
+    when they answered null. need=2 for TWO_OPEN_FIGHTS_JS."""
+    if not found:
+        raise NoOpenFight(need)
+    return found
+
+
 def first_open_fight(pg):
-    return pg.js(FIRST_OPEN_FIGHT_JS)
+    return open_fight(pg.js(FIRST_OPEN_FIGHT_JS))
 
 
 def place_via_ui(pg, stake_text, side="A"):
@@ -449,9 +527,14 @@ def t_pages_links(browser):
     site = make_site()
     srv, url = serve(site)
     ctx = browser.new_context(); p = ctx.new_page()
+    # (pages that only send visitors on — generate_previews.moved_html — are
+    # left out: the browser leaves them at once, before their links can be read)
+    def moves_on(f):
+        return 'http-equiv="refresh"' in f.read_text(encoding="utf-8")
     pages = ["index.html", "about.html", "contact.html", "privacy.html", "404.html", "previews/index.html"] + \
-            [f"previews/{f.name}" for f in sorted((site / "previews").glob("*.html")) if f.name != "index.html"] + \
-            [f"previews/fights/{f.name}" for f in sorted((site / "previews" / "fights").glob("*.html"))]
+            [f"previews/{f.name}" for f in sorted((site / "previews").glob("*.html"))
+             if f.name != "index.html" and not moves_on(f)] + \
+            [f"previews/fights/{f.name}" for f in sorted((site / "previews" / "fights").glob("*.html")) if not moves_on(f)]
     broken, ld_bad, errs = [], [], []
     for path in pages:
         p.on("pageerror", lambda e, path=path: errs.append(f"{path}: {e}"))
@@ -478,7 +561,11 @@ def t_pages_links(browser):
     base = locs[0]
     missing = [l for l in locs if ctx.request.get(url + l[len(base):]).status != 200]
     check(not missing, "Every sitemap URL exists", str(missing[:4]))
-    previews = {f.relative_to(site / "previews").as_posix() for f in (site / "previews").rglob("*.html") if f.name != "index.html"}
+    # (a page that only sends visitors on to the list of previews — the page
+    # of a card that is gone for good, see generate_previews.moved_html — is
+    # left out of the sitemap on purpose)
+    previews = {f.relative_to(site / "previews").as_posix() for f in (site / "previews").rglob("*.html")
+                if f.name != "index.html" and 'http-equiv="refresh"' not in f.read_text(encoding="utf-8")}
     in_map = {l.split("/previews/", 1)[1] for l in locs if "/previews/" in l}
     check(previews <= in_map, "Every preview page is in the sitemap", str(previews - in_map))
     ctx.close(); srv.shutdown()
@@ -575,7 +662,7 @@ def t_share_and_stats(browser):
     check("first" in toast.lower(), "Share with no picks explains what to do", toast)
     # Open the first fight still taking picks (the default tab can be a locked
     # fight-day card, or a card that is off the schedule and takes none)
-    fid = p.evaluate(FIRST_OPEN_FIGHT_JS)["id"]; p.wait_for_timeout(150)
+    fid = open_fight(p.evaluate(FIRST_OPEN_FIGHT_JS))["id"]; p.wait_for_timeout(150)
     p.evaluate(f"selectWinner('{fid}','A')"); p.fill("#stakeInput", "250"); p.evaluate("updatePayout()"); p.click("#placeBetBtn")
     with p.expect_download() as dl:
         p.click(".share-btn")
@@ -742,7 +829,10 @@ FAKE_SUPABASE = r"""
   };
   window.__PAF_SUPABASE__ = {
     rpc: async (name,args) => { st.calls.push([name,args]); return rpcs[name] ? rpcs[name](args||{}) : err('no such function'); },
-    from: (table) => { const q = { select(){return q;}, order(){return q;}, limit(){ return Promise.resolve({data: st.picks.filter(p=>p.user===me()), error:null}); } }; return q; },
+    // the site reads a player's picks newest first, a page at a time (.range)
+    from: (table) => { const mine = () => st.picks.filter(p=>p.user===me()).slice().reverse();
+      const q = { select(){return q;}, order(){return q;}, limit(){ return Promise.resolve({data: mine(), error:null}); },
+                  range(a,b){ return Promise.resolve({data: mine().slice(a, b+1), error:null}); } }; return q; },
     auth: {
       getSession: async () => ({ data:{ session: st.session } }),
       onAuthStateChange: (cb) => { st.cb = cb; return { data:{ subscription:{ unsubscribe(){} } } }; },
@@ -890,7 +980,7 @@ def t_accounts(browser):
     # Needs an open event with 2+ fights that take picks (a second pick is
     # placed below); real cards are sometimes announced with just one bout,
     # and a bout that is off its card or cancelled takes none.
-    fid, fid2 = p.evaluate(TWO_OPEN_FIGHTS_JS)
+    fid, fid2 = open_fight(p.evaluate(TWO_OPEN_FIGHTS_JS), need=2)
     p.evaluate(f"selectWinner('{fid}','A')"); p.fill("#stakeInput", "200"); p.evaluate("updatePayout()"); p.click("#placeBetBtn"); p.wait_for_timeout(100)
     check(p.evaluate("balance") == 4800 and p.evaluate("bets.length") == 1, "Guest pick works before signing in", "")
     # sign in
@@ -989,7 +1079,7 @@ def t_hot_takes(browser):
     srv, ctx, p, errs, url = _signed_in_page(browser, site, provider=None)
     # A fight that is still open: takes are closed on a bout with a result,
     # and a cancelled bout can be the first of an event that hasn't started
-    found = p.evaluate(FIRST_OPEN_FIGHT_JS)
+    found = open_fight(p.evaluate(FIRST_OPEN_FIGHT_JS))
     idx, fid = found["ev"], found["id"]
     p.evaluate(f"toggleTakes('{fid}')")
     check("Sign in" in p.inner_text(f"#tk-{fid}"), "Guests are invited to sign in to post a take", "")
@@ -1089,6 +1179,12 @@ def main():
             print(f"\n## {t.__name__}")
             try:
                 t(browser)
+            except NoOpenFight as none:
+                if any(len(card) >= none.need for card in open_fights_by_card(REPO / "data")):
+                    record("FAIL", f"{t.__name__}: the page offers no open fight",
+                           "the data has fights that should take picks, but the page lets nobody pick")
+                else:
+                    record("WARN", f"{t.__name__} skipped", "no fight on the site takes picks right now")
             except Exception as e:
                 record("FAIL", f"{t.__name__} crashed", repr(e)[:300])
         browser.close()
@@ -1099,6 +1195,8 @@ def main():
         print(f"  {s}: {n} — {d}")
         if s == "FAIL":
             print(f"::error title=Site test failed::{n} — {d[:300]}")
+        else:   # a WARN shows on the run's summary page too, not only in the log
+            print(f"::warning title=Site test warning::{n} — {d[:300]}")
     sys.exit(1 if fails else 0)
 
 

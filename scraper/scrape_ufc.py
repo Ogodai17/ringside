@@ -25,6 +25,7 @@ import requests
 
 import fight_identity
 import off_card
+import start_time
 
 SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Pick A Fight predictions; +https://github.com/Ogodai17/ringside)"}
@@ -196,16 +197,28 @@ def fetch_event(cal_entry: dict) -> dict | None:
     return look_up(cal_entry)[0]
 
 
-def card_phase(start: str, now: datetime) -> str:
+def card_phase(start: str, now: datetime, listed: str | None = None) -> str:
     """Where a card is in its life: not started (off_card.BEFORE), started
     less than 12 hours ago (DURING — betting is closed, bouts are being
     fought and the feed changes by the minute) or over (OVER). A card
-    without a readable start time counts as not started."""
+    without a readable start time counts as not started.
+
+    start  = when picks closed (it can be the first bout, up to
+             EARLY_BOUT_HOURS before ESPN's time for the event)
+    listed = ESPN's time for the event. The 12 hours before a card counts
+             as over run from the later of the two, never from an early
+             first bout: in OVER, bouts missing from the feed are cancelled
+             and refunded, and that cannot be undone."""
     try:
         since = (now - parse_iso(start)).total_seconds()
     except (AttributeError, TypeError, ValueError):
         return off_card.BEFORE
-    return off_card.BEFORE if since < 0 else off_card.OVER if since > 12 * 3600 else off_card.DURING
+    try:
+        since_listed = (now - parse_iso(listed)).total_seconds() if listed else since
+    except (AttributeError, TypeError, ValueError):
+        since_listed = since
+    over = min(since, since_listed) > 12 * 3600
+    return off_card.BEFORE if since < 0 else off_card.OVER if over else off_card.DURING
 
 
 def country_flag(athlete: dict) -> tuple[str, str]:
@@ -376,6 +389,11 @@ def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
         # just takes the bout off the card.)
         if event_over:
             result = dict(CANCELLED)
+    elif stype.get("completed") and all(c.get("winner") for c in competitors):
+        # Both fighters flagged as the winner: a mistake in the feed. No
+        # result until ESPN puts it right (picks wait; nothing is refunded).
+        print(f"::warning title=UFC bout has two winners::bout {comp.get('id')}, {fighters[0]['name']} v "
+              f"{fighters[1]['name']}: ESPN flags both fighters as the winner — no result written; picks wait.")
     elif stype.get("completed"):
         winner = next((("a", "b")[i] for i, c in enumerate(competitors) if c.get("winner")), None)
         # The play-by-play line is the one place ESPN names the method today;
@@ -452,22 +470,68 @@ def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
     return bout
 
 
+EARLY_BOUT_HOURS = 6
+
+
+def earliest_start(ev: dict, listed: datetime, comps: list[dict]) -> datetime:
+    """When picks on the card close: ESPN's start for the event, or the
+    start of its first bout if ESPN lists that earlier. (UFC Fight Night on
+    5 December 2026: the event at 15:00 UTC, its first prelims at 14:50.)
+    A bout more than EARLY_BOUT_HOURS before the event is taken for a
+    mistake in the feed: that one bout's time is not used (and reported),
+    the other bouts' times still are. So is a bout time without a time zone."""
+    first = listed
+    for c in comps:
+        try:
+            t = parse_iso(c.get("startDate") or c.get("date") or "")
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if t.tzinfo is None:
+            # A time without a time zone could be any hour of a 26-hour
+            # range: it can't tell when the card starts.
+            print(f"::warning title=UFC start time not used::{ev.get('name')}: a bout is listed at "
+                  f"{c.get('startDate') or c.get('date')} with no time zone; that time is not used for when "
+                  f"picks close.")
+            continue
+        if (listed - t).total_seconds() > EARLY_BOUT_HOURS * 3600:
+            print(f"::warning title=UFC start time not used::{ev.get('name')}: a bout is listed at "
+                  f"{t.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC, more than {EARLY_BOUT_HOURS} hours before the "
+                  f"card ({listed.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC); that time is not used for when "
+                  f"picks close.")
+            continue
+        first = min(first, t)
+    return first
+
+
 def parse_event(ev: dict) -> dict | None:
     comps = ev.get("competitions", [])
-    # ESPN lists the early prelims first; the frontend expects the main event first.
-    comps = sorted(comps, key=lambda c: c.get("startDate") or c.get("date") or "", reverse=True)
-    start = parse_iso(ev["date"])
+    # ESPN lists the card from the bottom up: early prelims first, and within
+    # each part of the card the bigger bouts later, the main event last. The
+    # site shows it top down (main event first, co-main second, …), so the
+    # list is turned round: latest start first, and on the same start the
+    # bout ESPN lists later comes first.
+    comps = [c for _i, c in sorted(enumerate(comps), reverse=True,
+                                   key=lambda p: (p[1].get("startDate") or p[1].get("date") or "", p[0]))]
+    listed = parse_iso(ev["date"])
+    start = earliest_start(ev, listed, comps)
     # "Long over" by the clock alone, not by ESPN's word: the event turns
     # "Final" the moment its last bout does, before that bout's winner is in.
-    long_over = (datetime.now(timezone.utc) - start).total_seconds() > 12 * 3600
+    # Counted from ESPN's time for the event, NOT from an earlier first bout
+    # (`start`): once a card is long over, a bout with no winner flag is
+    # settled as a draw and a cancelled one is refunded, and neither can be
+    # undone. Picks close early; "it's over" is only decided late.
+    long_over = (datetime.now(timezone.utc) - max(start, listed)).total_seconds() > 12 * 3600
     fights = [b for i, c in enumerate(comps) if (b := parse_bout(c, i + 1, event_over=long_over))]
     if not fights:
         return None
 
     full = ev.get("name", "UFC Event")
     name, _, subtitle = full.partition(":")
-    # Main event = the bout matching the headline names, else the last-starting bout
-    headline = [w.strip().lower() for w in subtitle.split(" vs. ")] if " vs. " in subtitle else []
+    # Main event = the bout matching the headline names, else the top bout.
+    # ESPN writes the headline both ways: "Oliveira vs. Lopes" and "Adesanya vs Kopylov".
+    headline = [w.strip().lower() for w in re.split(r"\s+vs\.?\s+", subtitle.strip(), flags=re.I)]
+    if len(headline) != 2 or not all(headline):
+        headline = []
     main_idx = 0
     for i, f in enumerate(fights):
         a, b = f["fighter_a"]["name"].lower(), f["fighter_b"]["name"].lower()
@@ -488,7 +552,7 @@ def parse_event(ev: dict) -> dict | None:
     return {
         "name": name.strip(),
         "subtitle": subtitle.strip(),
-        "date": start.astimezone(EASTERN).date().isoformat(),
+        "date": listed.astimezone(EASTERN).date().isoformat(),
         "start": start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # betting locks here
         "venue": place,
         "url": next((l.get("href") for l in ev.get("links", []) if l.get("href")), ""),
@@ -585,11 +649,13 @@ def main():
             # change, so two different numbers are two different people.
             report = fight_identity.merge_card(parsed, old, ids_follow_spelling=False)
             fight_identity.say_what_changed(report, "UFC", parsed["name"])
+            # A card whose start has passed stays closed whatever ESPN says now.
+            start_time.settle(parsed, old, now, "UFC")
             # Saved, but not in the feed this run: they stay on the card,
             # marked "off the card for now", and are only cancelled when
             # that is certain (scraper/off_card.py).
             off_card.keep_on_card(parsed, report["unseen"])
-            off_card.after_reading(parsed, report, now, card_phase(parsed.get("start"), now), "UFC",
+            off_card.after_reading(parsed, report, now, card_phase(parsed.get("start"), now, ev.get("date")), "UFC",
                                    page_total, page_with_result, ids_follow_spelling=False)
             parsed["fight_count"] = len(parsed["fights"])
         done = sum(1 for f in parsed["fights"] if f["result"])
@@ -620,8 +686,8 @@ def main():
     #   * a finished card stays for 14 days after its start, however many
     #     newer cards have finished since (with --max-completed 2 a card used
     #     to leave after two more — UFC 334 left with Medić v Holland still
-    #     without a result). It is read again for as long as one of its bouts
-    #     has no result;
+    #     without a result). It is read again on every run for those 14 days,
+    #     so a late result or a corrected one reaches the file;
     #   * a card that hasn't started and is gone from ESPN's calendar is kept
     #     and looked for on the scoreboard of its day. Found there: nothing
     #     happened. ESPN answers and it is not there: counted, and after
@@ -645,10 +711,13 @@ def main():
         if start <= now:
             if (now - start).total_seconds() > off_card.KEEP_DAYS * 86400:
                 continue    # more than 14 days old: leaves the file
-            if all(f.get("result") for f in old.get("fights") or []):
-                results.append(old)     # every bout has its result; kept as saved
-                continue
-            print(f"\n  [kept, a bout still has no result] {title} ({old.get('date')})")
+            # Read again on every run while it is in the file, also once every
+            # bout has its result: ESPN corrects results now and then, and the
+            # database settles picks again on a correction that comes within
+            # 14 days of the fight. Usually the last --max-completed cards
+            # above cover those 14 days; this costs one request more per run
+            # only when there were more cards in that time.
+            print(f"\n  [finished in the last 14 days, read again] {title} ({old.get('date')})")
             parsed, _found, _answered = read_card(entry)
             if parsed:
                 read += 1

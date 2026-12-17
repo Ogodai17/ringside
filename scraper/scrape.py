@@ -24,6 +24,7 @@ from bs4 import BeautifulSoup
 
 import fight_identity
 import off_card
+import start_time
 
 HEADERS = {
     "User-Agent": (
@@ -147,6 +148,41 @@ def event_start_from_page(soup: BeautifulSoup) -> str:
     return starts[0] if len({s[:10] for s in starts}) == 1 else ""
 
 
+def card_start_from_page(soup: BeautifulSoup, event_date: str, url: str = "") -> str:
+    """When the first bout of the page starts, as a UTC time
+    ("2026-12-04T11:30:00Z"), or "" when the page doesn't say.
+
+    Two places on an event page give a time:
+      * the structured-data block's "startDate" (see event_start_from_page),
+        in the arena's own time zone: "2026-12-04T18:30:00+07:00";
+      * the heading of each card on the page: a page like "ONE Friday Fights
+        181 & The Inner Circle 41" holds two cards, each under its own
+        heading with its own time (<div data-timestamp="1796391000">, seconds
+        since 1970, UTC): The Inner Circle at 18:30 and ONE Friday Fights at
+        20:30 Bangkok time.
+    The earliest of them is the card's start: picks on every bout of the
+    page close when the first one begins. A time that can't be on the
+    event's day anywhere in the world is not used, and the page then counts
+    as giving no time (picks close at 00:00 UTC on the day, as before)."""
+    found = []
+    stated = start_time.read(event_start_from_page(soup))
+    if stated:
+        found.append(stated)
+    for tag in soup.select(".block-header .title [data-timestamp]"):
+        try:
+            found.append(datetime.fromtimestamp(int(tag["data-timestamp"]), timezone.utc))
+        except (KeyError, ValueError, OverflowError, OSError):
+            continue
+    if not found or not event_date:
+        return ""
+    if not all(start_time.fits_the_day(t, event_date) for t in found):
+        print(f"::warning title=ONE start time not used::{url or 'an event page'}: the page's start times "
+              f"({', '.join(start_time.stamp(t) for t in found)}) don't all fall on its day {event_date}; "
+              f"picks close at 00:00 UTC on that day instead.")
+        return ""
+    return start_time.stamp(min(found))
+
+
 def detect_event_date(soup: BeautifulSoup, today: date | None = None) -> str:
     """Extract the event date as YYYY-MM-DD.
 
@@ -223,6 +259,11 @@ def event_is_past(event_date: str, today: date | None = None, results_shown: boo
 
 
 RESULT_MARK = re.compile(r"^\s*(WIN|WINNER|DRAW|NO\s*CONTEST|NC)(?![A-Za-z])")
+# What may follow a marker word in a result link: nothing, or the method
+# and round ("Knockout (R2)", "TKO (R2)", "Unanimous Decision (R3)").
+RESULT_REST = re.compile(
+    r"^\s*$|^\s*(?:\(\s*r(?:ound)?\s*\d|(?:knockout|technical|tko|ko|submission|unanimous|split|majority|"
+    r"decision|disqualification|dq|draw|no\s*contest|nc|ud|sd|md)\b)", re.I)
 # Same marker with the method glued on, as get_text(strip=True) shows it:
 # "WINKnockout (R2)KO (R2)", "DRAWMajority Draw (R3)"
 RESULT_MARK_JOINED = re.compile(
@@ -273,6 +314,16 @@ def result_from_marks(fa: dict, fb: dict, marks: dict) -> dict | None:
         return None
     m = ma or mb
     outcome = m["outcome"].replace(" ", "")
+    def kind(mark):
+        o = mark["outcome"].replace(" ", "")
+        return {"NC": "NOCONTEST", "WINNER": "WIN"}.get(o, o)
+    if ma and mb and kind(ma) != kind(mb):
+        # The two stickers disagree (a win on one side, a No Contest on the
+        # other, say): no result rather than a guess. A refund or a payout
+        # can't be taken back; the next run reads the page again.
+        print(f"::warning title=ONE result stickers disagree::{fa.get('name')} v {fb.get('name')}: "
+              f"\"{ma['text'][:40]}\" / \"{mb['text'][:40]}\" — no result written for this bout.")
+        return None
     txt = m["text"].lower()
     rm = re.search(r"\(\s*r(?:ound)?\s*([1-5])\s*\)|\bround\s*([1-5])\b", txt)
     rnd = int(rm.group(1) or rm.group(2)) if rm else None
@@ -482,7 +533,13 @@ def read_athlete_links(soup: BeautifulSoup) -> tuple[list[dict], dict]:
                     result_marks.setdefault(slug, mark)
                 continue
             name = a.get_text(strip=True)
-            mark = RESULT_MARK.match(a.get_text(" ", strip=True)) or RESULT_MARK_JOINED.match(name)
+            spaced = a.get_text(" ", strip=True)
+            mark = RESULT_MARK.match(spaced) or RESULT_MARK_JOINED.match(name)
+            # A marker word on its own, or followed by how the bout ended
+            # ("WIN TKO (R2)"), is a result. Followed by anything else it is
+            # the start of a fighter's name: "NC Fairtex".
+            if mark and mark.re is RESULT_MARK and not RESULT_REST.match(spaced[mark.end():]):
+                mark = None
             if mark:
                 result_marks.setdefault(slug, {"outcome": mark.group(1).upper(),
                                                "text": a.get_text(" ", strip=True)})
@@ -566,6 +623,14 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
         bouts, result_marks, problems = read_matchups(soup)
     else:
         (bouts, result_marks), problems = read_athlete_links(soup), []
+        # Every onefc.com event page has had bout blocks since at least
+        # November 2026 (all saved pages in tests/_fixtures do). A page with
+        # athlete links but no blocks means the layout has changed, and the
+        # pairing by link order is a guess: say so on every run.
+        if bouts:
+            print(f"::warning title=ONE page read the old way::{url} has no bout blocks (div.event-matchup); "
+                  f"its {len(bouts)} bouts were paired by the order of the fighter links. Check this card on "
+                  f"the site against onefc.com — the page layout may have changed (scraper/scrape.py read_matchups).")
 
     # (Country/flag enrichment happens in enrich_fighters via profile pages)
     fights = []
@@ -623,10 +688,13 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
     # last. From the next day on the date alone decides, as it always did.
     completed = past and (event_is_past(event_date) or all(f["result"] for f in fights))
 
-    return {
+    event = {
         "name": event_name,
         "subtitle": subtitle,
         "date": event_date,
+        # When picks close (start_time.py). Left out when the page gives no
+        # usable time: picks then close at 00:00 UTC on the day.
+        "start": card_start_from_page(soup, event_date, url),
         "venue": venue,
         "url": url,
         # The last part of the page's address ("one-friday-fights-181"): how
@@ -636,6 +704,9 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
         "fight_count": len(fights),
         "fights": fights,
     }
+    if not event["start"]:
+        del event["start"]
+    return event
 
 
 def flag_from_code(code: str) -> str:
@@ -726,8 +797,16 @@ def enrich_fighters(event: dict, delay: float = 0.5):
             time.sleep(delay)
 
 
-RECHECK_DAYS = 4         # re-read a finished event's page this long whatever it shows...
-KEEP_FINISHED_DAYS = off_card.KEEP_DAYS  # ...and for as long as a bout has no result, until it leaves the file (14 days)
+# A finished event stays in the file for 14 days after its day, and its page
+# is read again on every run for all of those days, even when every bout
+# already has its result: onefc.com corrects results now and then (ONE
+# Friday Fights 180), and the database settles picks again on a correction
+# that comes within 14 days of the fight (settle_all in supabase/setup.sql).
+# It used to be read for 4 days only, and a correction after that was lost.
+# Cost: one page more per run for each finished card older than 4 days —
+# usually one or two.
+KEEP_FINISHED_DAYS = off_card.KEEP_DAYS
+RECHECK_DAYS = KEEP_FINISHED_DAYS
 CANCELLED = off_card.CANCELLED
 
 
@@ -801,6 +880,8 @@ def merge_read_card(parsed: dict, old: dict, still_listed: bool, phase: str, now
     page_total = len(parsed["fights"])
     page_with_result = sum(1 for f in parsed["fights"] if f.get("result"))
     report = _merge(parsed, old, still_listed)
+    # A card whose start has passed stays closed whatever the page says now.
+    start_time.settle(parsed, old, now, "ONE")
     off_card.after_reading(parsed, report, now, phase, "ONE", page_total, page_with_result, ids_follow_spelling=True)
     parsed["fight_count"] = len(parsed["fights"])
     return parsed
@@ -872,6 +953,37 @@ def read_unlisted_card(old: dict, today: date, now: datetime, others_read: bool 
     return old
 
 
+def keep_start_on_the_saved_day(parsed: dict, old: dict, page_day: str | None = None) -> None:
+    """A re-read card keeps its saved day (recheck_recent_events), but the
+    page's start time was only checked against the page's OWN day. A page
+    that now gives another day (moved, or wrong) would bring a start that is
+    not on the card's day, and reopen picks on a card being fought.
+    page_day: the day the page itself gives now (before the saved day was put
+    back on the card). When it is not the saved day, the page's start is not
+    used at all, even if the hour could still be on the saved day somewhere
+    in the world (a page moved by just one day). The same when the start
+    can't be on the saved day anywhere. Then picks close at the saved start
+    or at 00:00 UTC on the saved day, whichever is earlier (closing early is
+    harmless, closing late is not), and a yellow note says so in the run log."""
+    stated = start_time.read(parsed.get("start"))
+    if stated is None:
+        return
+    saved_day = str(parsed.get("date") or "")[:10]
+    moved = bool(page_day) and bool(saved_day) and str(page_day)[:10] != saved_day
+    if not moved and start_time.fits_the_day(stated, parsed.get("date")):
+        return
+    parsed.pop("start", None)
+    saved = start_time.read(old.get("start"))
+    midnight = start_time.day_start(parsed.get("date"))
+    if saved is not None and (midnight is None or saved < midnight):
+        parsed["start"] = start_time.stamp(saved)
+    why = (f"the page now gives another day ({str(page_day)[:10]}) and a start ({start_time.stamp(stated)})"
+           if moved else f"the page now gives a start ({start_time.stamp(stated)}) that is not on the card's day")
+    print(f"::warning title=ONE start time not used::{parsed.get('name') or old.get('name')} "
+          f"({parsed.get('date')}): {why}; picks close at {parsed.get('start') or '00:00 UTC on that day'} "
+          f"instead. Check the date on {parsed.get('url') or old.get('url') or 'the event page'}.")
+
+
 def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None = None,
                           unread_urls: set | None = None, now: datetime | None = None,
                           others_read: bool = True) -> list[dict]:
@@ -880,8 +992,8 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
 
       * a finished event stays for KEEP_FINISHED_DAYS (14) after its day, so
         late results arrive and late visitors' picks still settle. Its page
-        is re-read for RECHECK_DAYS, and after that for as long as one of
-        its bouts still has no result;
+        is re-read on every run for those 14 days (RECHECK_DAYS), so a
+        result the page corrects reaches the file and the database;
       * an event that hasn't started and has left the upcoming list is kept
         and its own page is asked (read_unlisted_card).
 
@@ -928,9 +1040,6 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
             continue
         if age > KEEP_FINISHED_DAYS:
             continue  # too old
-        if age > RECHECK_DAYS and all(f.get("result") for f in old.get("fights", [])):
-            kept.append(old)  # every bout has its result; keep as saved
-            continue
 
         print(f"\n  [re-check finished] {old.get('name')} ({ev_date})")
         soup = fetch(url)
@@ -941,8 +1050,11 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
             # A saved bout the results page doesn't show is kept; from the
             # day after the event it is cancelled when the page clearly
             # shows the card's results (off_card.after_reading).
+            # A finished card keeps the day it was saved with (and so its start).
+            page_day = parsed.get("date")
+            parsed["date"] = ev_date or parsed.get("date")
+            keep_start_on_the_saved_day(parsed, old, page_day)
             ev = merge_read_card(parsed, old, False, off_card.OVER if age > 0 else off_card.DURING, now)
-            ev["date"] = ev_date or ev.get("date")
         else:
             # Page failed or looks totally different — keep what we had.
             print("  -> couldn't re-read the page, keeping saved card", file=sys.stderr)

@@ -581,3 +581,118 @@ def test_push_fights_does_not_hide_any_other_error(mixed_rows, error):
         sync_db.push_fights("https://db.example", "secret", mixed_rows, send=send)
     assert caught.value is error
     assert len(send.sent) == 1                                  # no second attempt
+
+
+# ── is the database on the current setup.sql? ──────────────────────────────
+
+def test_a_current_database_says_nothing(capsys):
+    asked = []
+    assert sync_db.check_setup("https://db.example", "secret", fetch=lambda u, k, p: asked.append(p) or []) is True
+    assert asked == ["/rest/v1/fights?select=last_seen_at&limit=1", "/rest/v1/fights?select=result_changed_at&limit=1"]
+    assert capsys.readouterr().out == ""
+
+
+def test_a_database_without_corrections_gets_a_warning_and_nothing_else_stops(capsys):
+    """The API's answer when a column doesn't exist (PostgREST, 400)."""
+    def old_database(url, key, path):
+        if "result_changed_at" in path:                           # last_seen_at is there
+            raise http_error(400, '{"code":"42703","message":"column fights.result_changed_at does not exist"}')
+    assert sync_db.check_setup("https://db.example", "secret", fetch=old_database) is False
+    out = capsys.readouterr().out
+    assert out.startswith("::warning title=Database setup is out of date::")
+    assert "NOT settled again" in out and "supabase/setup.sql" in out
+
+
+def test_a_database_from_before_the_safety_net_gets_only_the_note_with_the_order(mixed_rows, capsys):
+    """Without last_seen_at the database is older still: push_fights() has
+    said to run the one-off repair files FIRST and paste setup.sql after.
+    check_setup() must not add a second note saying "just paste" — pasting
+    first refunds picks the repair was meant to move."""
+    def refuse(body):
+        if any("last_seen_at" in r for r in body):
+            raise http_error(400, NO_COLUMN)
+
+    def oldest_database(url, key, path):
+        column = path.split("select=")[1].split("&")[0]
+        raise http_error(400, '{"code":"42703","message":"column fights.%s does not exist"}' % column)
+    sync_db.push_fights("https://db.example", "secret", mixed_rows, send=Recorder(refuse))
+    assert sync_db.check_setup("https://db.example", "secret", fetch=oldest_database) is False
+    out = capsys.readouterr().out
+    assert out.count("::warning") == 1
+    assert "FIRST run supabase/oneoff/2026-12-01-count-stranded-picks.sql" in out
+    assert "NOT settled again" not in out
+
+
+@pytest.mark.parametrize("trouble", [http_error(500, "boom"), http_error(401, "no"),
+                                     urllib.error.URLError("down"), TimeoutError()])
+def test_a_check_that_fails_for_another_reason_says_nothing(capsys, trouble):
+    def broken(url, key, path):
+        raise trouble
+    assert sync_db.check_setup("https://db.example", "secret", fetch=broken) is None
+    assert capsys.readouterr().out == ""
+
+
+# ── the whole sync run (main) against a fake database ──────────────────────
+
+def run_sync(monkeypatch, rows, *, has_last_seen_at, has_result_changed_at):
+    """sync_db.main() as the workflow runs it, with the database replaced:
+    a database that has (or lacks) the two columns newer setup.sql files add."""
+    missing = [c for c, has in (("last_seen_at", has_last_seen_at), ("result_changed_at", has_result_changed_at))
+               if not has]
+    monkeypatch.setattr(sync_db.site_config, "load", lambda: {"database_url": "https://db.example"})
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "secret")
+    monkeypatch.setattr(sync_db, "rows_from_data", lambda: rows)
+    settled = []
+
+    def call(url, key, path, body, prefer=None):
+        if path == "/rest/v1/rpc/settle_all":
+            settled.append(path)
+            return 3
+        if any(c in r for r in body for c in missing):
+            raise http_error(400, NO_COLUMN)
+        return None
+
+    def get(url, key, path):
+        for c in missing:
+            if c in path:
+                raise http_error(400, '{"code":"42703","message":"column fights.%s does not exist"}' % c)
+        return []
+    push_fights, check_setup = sync_db.push_fights, sync_db.check_setup
+    monkeypatch.setattr(sync_db, "call", call)
+    monkeypatch.setattr(sync_db, "push_fights", lambda u, k, r: push_fights(u, k, r, send=call))
+    monkeypatch.setattr(sync_db, "check_setup", lambda u, k: check_setup(u, k, fetch=get))
+    sync_db.main()
+    assert settled == ["/rest/v1/rpc/settle_all"]
+
+
+def test_the_sync_run_warns_when_the_database_cannot_settle_corrections(mixed_rows, monkeypatch, capsys):
+    """The owner's only reminder to paste setup.sql: it has to come from the
+    real run, not only from check_setup() called on its own."""
+    run_sync(monkeypatch, mixed_rows, has_last_seen_at=True, has_result_changed_at=False)
+    out = capsys.readouterr().out
+    assert out.count("::warning title=Database setup is out of date::") == 1
+    assert "NOT settled again" in out
+    assert "::notice title=Database sync::" in out
+
+
+def test_the_sync_run_on_a_current_database_has_no_warning(mixed_rows, monkeypatch, capsys):
+    run_sync(monkeypatch, mixed_rows, has_last_seen_at=True, has_result_changed_at=True)
+    out = capsys.readouterr().out
+    assert "::warning" not in out and "::notice title=Database sync::" in out
+
+
+def test_the_sync_run_on_a_database_from_before_the_safety_net_gives_only_the_ordered_note(
+        mixed_rows, monkeypatch, capsys):
+    run_sync(monkeypatch, mixed_rows, has_last_seen_at=False, has_result_changed_at=False)
+    out = capsys.readouterr().out
+    assert out.count("::warning") == 1
+    assert "FIRST run supabase/oneoff/2026-12-01-count-stranded-picks.sql" in out
+
+
+def test_the_sync_sends_no_column_an_older_database_lacks(mixed_rows):
+    """Corrections need nothing from the sync job: every column it writes
+    existed before this version (the trigger in setup.sql stamps the rest)."""
+    sent = {k for r in mixed_rows for k in r}
+    assert sent <= {"fight_key", "promotion", "event_name", "event_date", "starts_at", "fighter_a", "fighter_b",
+                    "discipline", "rounds", "odds_a", "odds_b", "result_winner", "result_method", "result_round",
+                    "result_finish", "last_seen_at"}
