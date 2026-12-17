@@ -16,6 +16,7 @@ import pytest
 
 import market_odds
 import odds
+import off_card
 import scrape_ufc as su
 import sync_db
 import truth_ufc as truth
@@ -1564,3 +1565,60 @@ def test_a_bout_with_both_fighters_flagged_as_winner_gets_no_result(over, capsys
     bout = su.parse_bout(comp, 1, event_over=over)
     assert bout["result"] is None
     assert "::warning title=UFC bout has two winners::bout 401933604" in capsys.readouterr().out
+
+
+def _early_first_bout_and_main_event_without_winner():
+    """UFC 335 with one early prelim listed at 17:00, five hours before the
+    event (22:00) and so inside the early-bout allowance, and the main event
+    just ended: "Final", but its winner flag not set yet."""
+    ev = load_espn("20261212")["events"][0]
+    ev["competitions"][0]["date"] = ev["competitions"][0]["startDate"] = "2026-12-12T17:00Z"
+    main = ev["competitions"][-1]
+    for c in main["competitors"]:
+        c["winner"] = False
+    main["details"] = []
+    return ev
+
+
+def test_card_is_long_over_only_twelve_hours_after_espns_time_not_the_first_bout(ufc_now):
+    """Picks close at the first bout (17:00), but "the card is long over" —
+    after which a bout with no winner is settled as a draw, which refunds
+    every pick and can't be undone — still counts from ESPN's 22:00. At 05:30
+    the next morning (a scheduled run) that is 7.5 hours: the main event waits."""
+    ufc_now("2026-12-13T05:30:00+00:00")
+    out = su.parse_event(_early_first_bout_and_main_event_without_winner())
+    assert out["start"] == "2026-12-12T17:00:00Z"
+    main = next(f for f in out["fights"] if f.get("main_event"))
+    assert {main["fighter_a"]["name"], main["fighter_b"]["name"]} == {"Charles Oliveira", "Diego Lopes"}
+    assert main["result"] is None
+    ufc_now("2026-12-13T10:30:00+00:00")        # 12.5 hours after 22:00: now it is long over
+    main = next(f for f in su.parse_event(_early_first_bout_and_main_event_without_winner())["fights"]
+                if f.get("main_event"))
+    assert main["result"] is not None
+
+
+def test_card_phase_turns_over_twelve_hours_after_espns_time_not_the_first_bout():
+    at = lambda iso: datetime.fromisoformat(iso)
+    start, listed = "2026-12-12T17:00:00Z", "2026-12-12T22:00Z"
+    assert su.card_phase(start, at("2026-12-12T16:00:00+00:00"), listed) == off_card.BEFORE
+    assert su.card_phase(start, at("2026-12-12T18:00:00+00:00"), listed) == off_card.DURING   # first bout is on
+    assert su.card_phase(start, at("2026-12-13T05:30:00+00:00"), listed) == off_card.DURING
+    assert su.card_phase(start, at("2026-12-13T10:30:00+00:00"), listed) == off_card.OVER
+    assert su.card_phase(start, at("2026-12-13T05:30:00+00:00")) == off_card.OVER             # no event time: as before
+
+
+def test_main_judges_the_phase_from_espns_time_for_the_event(tmp_path, monkeypatch, feed, ufc_now):
+    """The run hands off_card ESPN's time too, so bouts missing from the feed
+    are not cancelled as "over" 12 hours after an early first bout."""
+    board = load_espn("20261212")
+    board["events"][0] = _early_first_bout_and_main_event_without_winner()
+    feed({"20261212": board})
+    ufc_now("2026-12-12T10:00:00+00:00")
+    run_main(tmp_path, monkeypatch)
+    phases = []
+    real = off_card.after_reading
+    monkeypatch.setattr(off_card, "after_reading", lambda ev, report, now, phase, *a, **k:
+                        phases.append(phase) or real(ev, report, now, phase, *a, **k))
+    ufc_now("2026-12-13T05:30:00+00:00")
+    run_main(tmp_path, monkeypatch)
+    assert phases == [off_card.DURING]

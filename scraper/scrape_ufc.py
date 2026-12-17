@@ -197,16 +197,28 @@ def fetch_event(cal_entry: dict) -> dict | None:
     return look_up(cal_entry)[0]
 
 
-def card_phase(start: str, now: datetime) -> str:
+def card_phase(start: str, now: datetime, listed: str | None = None) -> str:
     """Where a card is in its life: not started (off_card.BEFORE), started
     less than 12 hours ago (DURING — betting is closed, bouts are being
     fought and the feed changes by the minute) or over (OVER). A card
-    without a readable start time counts as not started."""
+    without a readable start time counts as not started.
+
+    start  = when picks closed (it can be the first bout, up to
+             EARLY_BOUT_HOURS before ESPN's time for the event)
+    listed = ESPN's time for the event. The 12 hours before a card counts
+             as over run from the later of the two, never from an early
+             first bout: in OVER, bouts missing from the feed are cancelled
+             and refunded, and that cannot be undone."""
     try:
         since = (now - parse_iso(start)).total_seconds()
     except (AttributeError, TypeError, ValueError):
         return off_card.BEFORE
-    return off_card.BEFORE if since < 0 else off_card.OVER if since > 12 * 3600 else off_card.DURING
+    try:
+        since_listed = (now - parse_iso(listed)).total_seconds() if listed else since
+    except (AttributeError, TypeError, ValueError):
+        since_listed = since
+    over = min(since, since_listed) > 12 * 3600
+    return off_card.BEFORE if since < 0 else off_card.OVER if over else off_card.DURING
 
 
 def country_flag(athlete: dict) -> tuple[str, str]:
@@ -497,7 +509,11 @@ def parse_event(ev: dict) -> dict | None:
     start = earliest_start(ev, listed, comps)
     # "Long over" by the clock alone, not by ESPN's word: the event turns
     # "Final" the moment its last bout does, before that bout's winner is in.
-    long_over = (datetime.now(timezone.utc) - start).total_seconds() > 12 * 3600
+    # Counted from ESPN's time for the event, NOT from an earlier first bout
+    # (`start`): once a card is long over, a bout with no winner flag is
+    # settled as a draw and a cancelled one is refunded, and neither can be
+    # undone. Picks close early; "it's over" is only decided late.
+    long_over = (datetime.now(timezone.utc) - max(start, listed)).total_seconds() > 12 * 3600
     fights = [b for i, c in enumerate(comps) if (b := parse_bout(c, i + 1, event_over=long_over))]
     if not fights:
         return None
@@ -632,7 +648,7 @@ def main():
             # marked "off the card for now", and are only cancelled when
             # that is certain (scraper/off_card.py).
             off_card.keep_on_card(parsed, report["unseen"])
-            off_card.after_reading(parsed, report, now, card_phase(parsed.get("start"), now), "UFC",
+            off_card.after_reading(parsed, report, now, card_phase(parsed.get("start"), now, ev.get("date")), "UFC",
                                    page_total, page_with_result, ids_follow_spelling=False)
             parsed["fight_count"] = len(parsed["fights"])
         done = sum(1 for f in parsed["fights"] if f["result"])
