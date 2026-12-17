@@ -82,17 +82,28 @@ def saved_card(slug, **event_extra):
     return ev
 
 
+NO_SUCH_PAGE = 404      # what pages() serves for an address onefc.com says doesn't exist
+
+
 @pytest.fixture
 def pages(monkeypatch):
-    """pages({url: html or None}) — serve these instead of fetching; record what was asked for."""
+    """pages({url: html, None or NO_SUCH_PAGE}) — serve these instead of
+    fetching; record what was asked for. None (or no entry) is a page that
+    doesn't load; NO_SUCH_PAGE is onefc.com answering "404, no such page"."""
     asked = []
 
     def install(by_url):
+        gone = set()
+
         def fake_fetch(url, retries=2):
             asked.append(url)
             html = by_url.get(url)
+            if html == NO_SUCH_PAGE:
+                gone.add(url)
+                return None
             return BeautifulSoup(html, "html.parser") if html else None
         monkeypatch.setattr(scrape, "fetch", fake_fetch)
+        monkeypatch.setattr(scrape, "NO_SUCH_PAGE", gone)
         return asked
     return install
 
@@ -185,12 +196,20 @@ def test_merge_gives_a_bout_with_a_replaced_opponent_no_saved_key():
 
 
 def test_merge_never_un_cancels_a_bout():
+    """A cancelled bout stays cancelled, under its key: its picks were
+    refunded. If the page shows the same two fighters again, that is a new
+    bout (it gets its own key later) — the cancelled one is kept after it,
+    untouched, and is not given the page's result."""
     cancelled = dict(scrape.CANCELLED)
-    old = event([bout("Yonis Anane", "yonis-anane", "Abdessamie Rhenimi", "abdessamie-rhenimi", result=cancelled)])
+    old = stamped(event([bout("Yonis Anane", "yonis-anane", "Abdessamie Rhenimi", "abdessamie-rhenimi", result=cancelled)]))
     new = event([bout("Yonis Anane", "yonis-anane", "Abdessamie Rhenimi", "abdessamie-rhenimi",
                       result={"winner": "a", "method": "Decision", "round": 3})])
-    merged, _ = scrape.merge_previous(new, old)
-    assert merged["fights"][0]["result"] == {"winner": "void", "method": "Cancelled", "round": None}
+    merged, missing = scrape.merge_previous(new, old)
+    assert pairs(merged) == [("Yonis Anane", "Abdessamie Rhenimi")] * 2
+    assert keys(merged) == [None, keys(old)[0]]
+    assert merged["fights"][0]["result"] == {"winner": "a", "method": "Decision", "round": 3}
+    assert merged["fights"][1]["result"] == {"winner": "void", "method": "Cancelled", "round": None}
+    assert missing == [old["fights"][0]]
 
 
 def test_merge_keeps_saved_bouts_the_page_no_longer_shows():
@@ -249,6 +268,12 @@ def test_exactly_half_with_results_is_enough():
 
 
 # ── recheck_recent_events: finished events that left the upcoming list ──────
+
+def truth_result(slug, index):
+    """(winner, method, round) the saved page shows for the bout at this place on the card."""
+    _label, _a, _sa, _b, _sb, res = truth.BOUTS[slug][index]
+    return res
+
 
 def write_saved(tmp_path, *events):
     out = tmp_path / "events.json"
@@ -400,20 +425,72 @@ def test_recheck_keeps_the_saved_card_when_the_page_shows_other_fighters(tmp_pat
     assert pairs(ev) == pairs(saved)
 
 
+def with_results(ev):
+    """The same card with every bout decided."""
+    for f in ev["fights"]:
+        f["result"] = {"winner": "a", "method": "Decision", "round": 3}
+    return ev
+
+
 def test_recheck_windows(tmp_path, pages, one_today):
-    """Re-read for 4 days, keep as saved until 14 days, then drop; events the
+    """Every finished card is read again on every run for 14 days — also
+    once every bout has its result, so a result the page corrects still
+    reaches the file (it used to be 4 days); then it is dropped. Events the
     upcoming list already covered this run are skipped."""
     listed = saved_card("onefightnight50")
     fresh = saved_card("one-friday-fights-182", status="completed")   # 3 days old on the 14th
-    settled = saved_card("one-friday-fights-181", status="completed")  # 10 days old
+    settled = with_results(saved_card("one-friday-fights-181", status="completed"))  # 10 days old
     ancient = saved_card("one-samurai-6", status="completed", date="2026-11-29")  # 15 days old
-    asked = pages({fresh["url"]: load_one_html("one-friday-fights-182")})
+    asked = pages({fresh["url"]: load_one_html("one-friday-fights-182"),
+                   settled["url"]: load_one_html("one-friday-fights-181")})
     one_today("2026-12-14")
     out = write_saved(tmp_path, listed, fresh, settled, ancient)
     kept = scrape.recheck_recent_events(out, scraped_urls={listed["url"]})
     assert [e["name"] for e in kept] == [fresh["name"], settled["name"]]
-    assert asked == [fresh["url"]]                 # only the recent one is fetched
-    assert kept[1] == stamped(settled)             # older one is passed through, each bout with its key
+    assert asked == [fresh["url"], settled["url"]]  # both recent ones are read; the 15-day-old one is not
+    assert keys(kept[1]) == keys(stamped(settled))  # each bout keeps its key
+
+
+def test_recheck_keeps_reading_an_older_card_while_a_bout_has_no_result(tmp_path, pages, one_today):
+    """FF181 ten days on, one bout still without a result (a late result, or
+    one the page corrected): its page is read again and the result arrives.
+    The card is read again on the next run too (14 days in all)."""
+    slug = "one-friday-fights-181"
+    saved = with_results(saved_card(slug, status="completed"))
+    saved["fights"][4]["result"] = None
+    asked = pages({saved["url"]: load_one_html(slug)})
+    one_today("2026-12-14")
+    out = write_saved(tmp_path, saved)
+    ev = scrape.recheck_recent_events(out, scraped_urls=set())[0]
+    assert asked == [saved["url"]]
+    got = ev["fights"][4]["result"]
+    assert (got["winner"], got["method"], got["round"]) == truth_result(slug, 4)
+    assert keys(ev) == keys(stamped(saved))
+    out.write_text(json.dumps({"events": [ev]}), encoding="utf-8")
+    assert scrape.recheck_recent_events(out, scraped_urls=set()) == [ev]
+    assert asked == [saved["url"]] * 2
+
+
+def test_a_result_the_page_corrects_on_day_ten_reaches_the_file(tmp_path, pages, one_today, capsys):
+    """The FF180 case, on FF181: the saved file says one fighter won, the
+    page now says the other. The page's result replaces the saved one, and
+    the run's log names the bout and both results so the owner can tell
+    players (Discord does not post it again)."""
+    slug = "one-friday-fights-181"
+    pages({ONE_URL.format(slug=slug): load_one_html(slug)})
+    one_today("2026-12-14")
+    out = write_saved(tmp_path, saved_card(slug, status="completed"))
+    saved = scrape.recheck_recent_events(out, scraped_urls=set())[0]      # every result as the page has it
+    real = truth_result(slug, 4)
+    saved["fights"][4]["result"]["winner"] = "b" if real[0] == "a" else "a"
+    out.write_text(json.dumps({"events": [saved]}), encoding="utf-8")
+    capsys.readouterr()
+    ev = scrape.recheck_recent_events(out, scraped_urls=set())[0]
+    got = ev["fights"][4]["result"]
+    assert (got["winner"], got["method"], got["round"]) == real
+    out = capsys.readouterr().out
+    notice = [line for line in out.splitlines() if line.startswith("::notice title=ONE result corrected::")]
+    assert len(notice) == 1 and ev["fights"][4]["key"] in notice[0]
 
 
 def test_recheck_with_no_saved_file_returns_nothing(tmp_path):
@@ -445,7 +522,7 @@ def run_main(tmp_path, monkeypatch, pages, one_today, saved_events, today="2026-
 
 
 def test_main_writes_listed_events_then_recent_finished_ones(tmp_path, monkeypatch, pages, one_today):
-    saved = [saved_card("one-friday-fights-182"), saved_card("one-friday-fights-181", status="completed")]
+    saved = [saved_card("one-friday-fights-182"), with_results(saved_card("one-friday-fights-181", status="completed"))]
     out, asked = run_main(tmp_path, monkeypatch, pages, one_today, saved)
     assert out["source"] == "onefc.com" and out["event_count"] == 4
     assert [(e["name"], e["status"], e["fight_count"]) for e in out["events"]] == [
@@ -455,7 +532,7 @@ def test_main_writes_listed_events_then_recent_finished_ones(tmp_path, monkeypat
         ("ONE Friday Fights 181 & The Inner Circle 41", "completed", 13),
     ]
     assert sum(1 for f in out["events"][2]["fights"] if f["result"]) == 14
-    assert ONE_URL.format(slug="one-friday-fights-181") not in asked   # 10 days old: not re-read
+    assert ONE_URL.format(slug="one-friday-fights-181") in asked       # 10 days old, every result in: still read (14 days)
     # every bout in the file has a key, and no two share one (the database
     # takes the whole file in one go and refuses a key that comes twice)
     all_keys = [k for e in out["events"] for k in keys(e)]
@@ -507,34 +584,44 @@ def test_main_keeps_the_saved_upcoming_card_when_its_page_does_not_load(tmp_path
     assert out["events"][1] == stamped(saved183)
 
 
-def test_upcoming_card_that_is_no_longer_listed_is_still_dropped(tmp_path, pages, one_today):
-    """Only a card whose page was tried and failed THIS run is kept; one
-    that has left the upcoming list before its date (postponed, pulled) goes,
-    as before."""
+def test_upcoming_card_that_is_no_longer_listed_is_kept(tmp_path, pages, one_today):
+    """A card that has left the upcoming list before its date (postponed?
+    pulled?) used to go from the file at once, and its fight keys with it.
+    Now it stays: its own page is asked, and when onefc.com says there is no
+    such page either the card is marked "unlisted" — and counted, see
+    test_vanished_one.py. When its page just doesn't load, nothing at all is
+    held against it. A card whose page was tried and failed THIS run while
+    it is listed is kept exactly as saved, as before."""
     saved = saved_card("one-friday-fights-183")
-    pages({})
+    asked = pages({saved["url"]: NO_SUCH_PAGE})
     one_today("2026-12-14")
     out = write_saved(tmp_path, saved)
-    assert scrape.recheck_recent_events(out, scraped_urls=set()) == []
-    assert scrape.recheck_recent_events(out, scraped_urls=set(), unread_urls={"https://www.onefc.com/events/other/"}) == []
+    unlisted = {**stamped(saved), "unlisted": {"since": "2026-12-14T10:00:00Z", "reads": 1}}
+    assert scrape.recheck_recent_events(out, scraped_urls=set()) == [unlisted]
+    assert asked == [saved["url"]]
+    assert scrape.recheck_recent_events(out, scraped_urls=set(), unread_urls={"https://www.onefc.com/events/other/"}) == [unlisted]
     assert scrape.recheck_recent_events(out, scraped_urls=set(), unread_urls={saved["url"]}) == [stamped(saved)]
     assert scrape.recheck_recent_events(out, scraped_urls={saved["url"]}, unread_urls={saved["url"]}) == []
+    pages({})                                              # its page doesn't load
+    assert scrape.recheck_recent_events(out, scraped_urls=set()) == [stamped(saved)]
 
 
 @pytest.mark.parametrize("saved_date", ["", "soon", None])
 def test_unread_card_saved_without_a_date_is_kept_too(tmp_path, pages, one_today, capsys, saved_date):
     """A card whose page never gave a date has no age to judge it by. When
-    its page fails this run it is kept like any other unread card — and only
-    then: unlisted, it goes, as an undated card always did."""
+    its page fails this run it is kept like any other unread card. Unlisted,
+    it is treated as a card that hasn't started: kept, and its own page asked."""
     saved = saved_card("one-friday-fights-183", date=saved_date)
-    asked = pages({})
+    asked = pages({saved["url"]: NO_SUCH_PAGE})
     one_today("2026-12-14")
     out = write_saved(tmp_path, saved)
     assert scrape.recheck_recent_events(out, scraped_urls=set(), unread_urls={saved["url"]}) == [stamped(saved)]
     assert "::warning title=ONE card not updated::" in capsys.readouterr().out
-    assert scrape.recheck_recent_events(out, scraped_urls=set()) == []
-    assert scrape.recheck_recent_events(out, scraped_urls={saved["url"]}, unread_urls={saved["url"]}) == []
     assert asked == []
+    assert scrape.recheck_recent_events(out, scraped_urls=set()) == [
+        {**stamped(saved), "unlisted": {"since": "2026-12-14T10:00:00Z", "reads": 1}}]
+    assert scrape.recheck_recent_events(out, scraped_urls={saved["url"]}, unread_urls={saved["url"]}) == []
+    assert asked == [saved["url"]]
 
 
 def test_main_keeps_an_undated_saved_card_when_its_page_is_given_up(tmp_path, monkeypatch, pages, one_today):
@@ -603,20 +690,37 @@ def test_main_keeps_details_odds_and_a_saved_result_for_an_event_still_on_the_up
     saved["fights"][2]["result"] = dict(scrape.CANCELLED)          # called off earlier; picks refunded
     out, _ = run_main(tmp_path, monkeypatch, pages, one_today, [saved])
     card = out["events"][0]
-    assert card["fights"][2]["result"] == {"winner": "void", "method": "Cancelled", "round": None}
     assert card["fights"][0]["fighter_a"]["record"] == "3-1-0"      # no --enrich in this run: kept from the saved card
     assert card["fights"][3]["odds"] == [1.72, 2.09]
-    assert [bool(f.get("main_event")) for f in card["fights"]] == [True] + [False] * 13
+    # The cancelled bout stays cancelled under its key, after the page's
+    # bouts. The page shows its two fighters again: that is a new bout with
+    # a key of its own, open for picks, and the old one is marked so the
+    # site doesn't list both (the refunds on it stand).
+    old_key = keys(stamped(saved))[2]
+    assert len(card["fights"]) == 15 and pairs(card)[14] == pairs(card)[2] == pairs(saved)[2]
+    assert card["fights"][14]["result"] == {"winner": "void", "method": "Cancelled", "round": None}
+    assert card["fights"][14]["key"] == old_key and card["fights"][14]["relisted"] is True
+    assert card["fights"][2]["result"] is None and "relisted" not in card["fights"][2]
+    assert card["fights"][2]["key"] == sync_db.fight_key("ONE", card["name"], *pairs(card)[2], again=2) != old_key
+    assert [bool(f.get("main_event")) for f in card["fights"]] == [True] + [False] * 14
 
 
-def test_main_leaves_a_bout_off_a_listed_card_when_the_page_no_longer_shows_it(tmp_path, monkeypatch, pages, one_today, capsys):
-    """Unchanged by the stable keys: a bout that leaves a card that is still
-    on the upcoming list is not written any more (the run's log names it)."""
+def test_main_keeps_a_bout_on_a_listed_card_when_the_page_no_longer_shows_it(tmp_path, monkeypatch, pages, one_today, capsys):
+    """A bout that leaves a card that is still on the upcoming list used to
+    be left out of the file. Now it stays, after the page's bouts, under its
+    key, marked "missing" — off the card for now, not cancelled (what happens
+    next is in test_vanished_one.py). The run's log names it."""
     saved = saved_card("one-friday-fights-183")
     saved["fights"].append(bout("Jordan Wilson", "jordan-wilson", "Chalamkhao Sitkhunma", "chalamkhao-sitkhunma", id=15))
     out, _ = run_main(tmp_path, monkeypatch, pages, one_today, [saved])
-    assert pairs(out["events"][0]) == pairs(saved)[:14]
-    assert "[no longer on the page] Jordan Wilson v Chalamkhao Sitkhunma" in capsys.readouterr().out
+    card = out["events"][0]
+    assert pairs(card) == pairs(saved) and keys(card) == keys(stamped(saved))
+    assert card["fights"][14]["missing"] == {"since": "2026-12-14T10:00:00Z", "reads": 1}
+    assert card["fights"][14]["result"] is None and card["fight_count"] == 15
+    assert not any("missing" in f for f in card["fights"][:14])
+    said = capsys.readouterr().out
+    assert "[off the card for now] ONE Friday Fights 183 & The Inner Circle 43: Jordan Wilson v Chalamkhao Sitkhunma" in said
+    assert "::warning" not in said and "::notice title=ONE bout" not in said
 
 
 def test_main_gives_an_event_renamed_by_the_site_its_new_name_and_its_old_keys(tmp_path, monkeypatch, pages, one_today):
@@ -800,19 +904,23 @@ def test_a_card_we_do_not_have_yet_is_only_taken_from_the_top_of_the_list(tmp_pa
     assert pairs(fn50)[-1] == ("Jordan Wilson", "Chalamkhao Sitkhunma") and fn50["fight_count"] == 10
 
 
-def test_taking_off_a_card_that_is_no_longer_listed_is_said_in_the_log(tmp_path, monkeypatch, pages, one_today, capsys):
-    """Unchanged: a card that hasn't started and has left onefc.com's list
-    goes from the site. New: a yellow note, once, because the picks on it
-    wait for the refund and the card would come back as a new one."""
+def test_a_card_that_is_no_longer_listed_stays_and_the_log_says_so_once(tmp_path, monkeypatch, pages, one_today, capsys):
+    """A card that hasn't started and has left onefc.com's list — and whose
+    own page is gone too — used to go from the site. Now it stays
+    in the file with every key, marked "unlisted" (no new picks), and the
+    run says so with a yellow note: once, not on every run after."""
     listing_without_fn50 = LISTING.replace('<a href="https://www.onefc.com/events/onefightnight50/">ONE Fight Night 50</a>', "")
-    pages({scrape.EVENTS_URL: listing_without_fn50,
+    pages({scrape.EVENTS_URL: listing_without_fn50, ONE_URL.format(slug="onefightnight50"): NO_SUCH_PAGE,
            ONE_URL.format(slug="one-friday-fights-183"): load_one_html("one-friday-fights-183")})
     one_today("2026-12-14")
     write_saved(tmp_path, saved_card("one-friday-fights-183"), saved_card("onefightnight50"))
     monkeypatch.setattr("sys.argv", ["scrape.py", "--out", str(tmp_path), "--max", "4"])
     scrape.main()
     out = json.loads((tmp_path / "events.json").read_text(encoding="utf-8"))
-    assert [e["name"] for e in out["events"]] == ["ONE Friday Fights 183 & The Inner Circle 43"]
+    assert [e["name"] for e in out["events"]] == ["ONE Friday Fights 183 & The Inner Circle 43", "ONE Fight Night 50"]
+    fn50 = out["events"][1]
+    assert fn50["unlisted"] == {"since": "2026-12-14T10:00:00Z", "reads": 1}
+    assert keys(fn50) == keys(stamped(saved_card("onefightnight50"))) and all(f["result"] is None for f in fn50["fights"])
     assert capsys.readouterr().out.count("::warning title=ONE card no longer listed::ONE Fight Night 50 (2026-12-19)") == 1
     scrape.main()
     assert "::warning" not in capsys.readouterr().out             # said once, not on every run after

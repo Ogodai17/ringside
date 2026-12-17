@@ -79,6 +79,17 @@ def test_nothing_is_marked_when_no_card_is_still_open_for_picks(tmp_path, put_ma
     assert market_fights(folder) == []
 
 
+def test_a_fight_that_is_off_its_card_is_not_the_one_marked(tmp_path, put_market_line):
+    """A bout the page has stopped showing, or any bout of a card the source
+    no longer lists, takes no picks and shows no tag: the next card's first
+    fight is taken instead."""
+    off_card_bout = {**NEXT_UFC, "fights": [fight("A", "B", missing={"since": "2026-12-13T10:00:00Z", "reads": 1}), fight("C", "D")]}
+    off_schedule = {**NEXT_ONE, "name": "ONE Gone Night", "unlisted": {"since": "2026-12-13T10:00:00Z", "reads": 1}}
+    folder = site(tmp_path, [DONE, off_card_bout], [off_schedule, NEXT_ONE])
+    assert put_market_line(folder, today="2026-12-14") == "events.json"
+    assert market_fights(folder) == [("events.json", "E", [1.75, 2.1], ["E", "F"])]
+
+
 def test_it_works_on_the_data_files_in_the_repository(tmp_path, put_market_line):
     (tmp_path / "data").mkdir()
     for name in ("events.json", "ufc_events.json"):

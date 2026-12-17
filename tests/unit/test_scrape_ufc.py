@@ -16,6 +16,7 @@ import pytest
 
 import market_odds
 import odds
+import off_card
 import scrape_ufc as su
 import sync_db
 import truth_ufc as truth
@@ -59,8 +60,12 @@ def as_scheduled(ev):
 def test_event_header(parse_ufc, key):
     ev = parse_ufc(key)
     want = truth.EVENTS[key]
-    for field in ("name", "subtitle", "date", "start", "venue", "url"):
+    for field in ("name", "subtitle", "date", "venue", "url"):
         assert ev[field] == want[field], field
+    # Picks close at ESPN's time for the event, or at its first bout if ESPN
+    # lists that earlier (the Fight Night of 5 December: 15:00 and 14:50).
+    first_bout = min(b[1] for b in truth.BOUTS[key]).replace("Z", ":00Z")
+    assert ev["start"] == min(want["start"], first_bout)
     assert ev["source_id"] == want["id"]            # ESPN's event number: how the card is found again
     assert ev["status"] == "completed"
     assert ev["promotion"] == "UFC"
@@ -70,6 +75,8 @@ def test_event_header(parse_ufc, key):
 def test_event_date_is_the_us_eastern_day():
     ev = as_scheduled(load_espn("20261212")["events"][0])
     ev["date"] = "2026-12-13T02:00Z"        # 9pm Saturday in New York
+    for c in ev["competitions"]:
+        c["date"] = c["startDate"] = "2026-12-13T02:00Z"
     parsed = su.parse_event(ev)
     assert (parsed["date"], parsed["start"]) == ("2026-12-12", "2026-12-13T02:00:00Z")
 
@@ -120,12 +127,48 @@ def test_main_event_is_the_headline_bout(parse_ufc, key):
     assert (first["fighter_a"]["name"], first["fighter_b"]["name"]) == truth.EVENTS[key]["main_event"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="U1 (found while building the harness, not in the original bug list): "
-                   "the headline is split on ' vs. ' only; ESPN titled this card 'Adesanya vs Kopylov' (no dot), "
-                   "so the first main-card bout (Tuchalov v Cutelaba) is flagged as the main event")
 def test_main_event_when_the_headline_has_no_dot_after_vs(parse_ufc):
+    """U1: ESPN titled this card 'Adesanya vs Kopylov' (no dot). The headline
+    bout is still the main event, not the first main-card bout."""
     first = parse_ufc("20261205")["fights"][0]
     assert (first["fighter_a"]["name"], first["fighter_b"]["name"]) == ("Israel Adesanya", "Roman Kopylov")
+
+
+@pytest.mark.parametrize("headline", ["Pavlovich vs Pereira", "Pavlovich vs. Pereira", "Pavlovich VS Pereira"])
+def test_the_headline_names_the_main_event_with_or_without_the_dot(headline):
+    """A headline bout that is not ESPN's last-listed one (a card whose main
+    event changed late, say) is still found when there is no dot after vs."""
+    ev = load_espn("20261212")["events"][0]
+    ev["name"] = "UFC 335: " + headline
+    first = su.parse_event(ev)["fights"][0]
+    assert {first["fighter_a"]["name"], first["fighter_b"]["name"]} == {"Sergei Pavlovich", "Alex Pereira"}
+    assert first["main_event"] is True
+
+
+@pytest.mark.parametrize("headline", ["", "Oliveira vs. Lopes vs. Someone", "Vegas Night", "vs. Lopes"])
+def test_a_headline_without_two_names_leaves_the_top_bout_as_the_main_event(headline):
+    ev = load_espn("20261212")["events"][0]
+    ev["name"] = "UFC 335: " + headline if headline else "UFC 335"
+    first = su.parse_event(ev)["fights"][0]
+    assert (first["fighter_a"]["name"], first["fighter_b"]["name"]) == ("Charles Oliveira", "Diego Lopes")
+
+
+@pytest.mark.parametrize("key", CARDS)
+def test_the_card_reads_top_down(parse_ufc, key):
+    """ESPN lists a card from the bottom up (early prelims first, main event
+    last, the bigger bouts later within each part). The site shows it top
+    down: main event, then the co-main, … down to the first prelim."""
+    got = [(f["fighter_a"]["name"], f["fighter_b"]["name"]) for f in parse_ufc(key)["fights"]]
+    assert got == [(b[4], b[5]) for b in reversed(truth.BOUTS[key])]
+
+
+@pytest.mark.parametrize("key,co_main", [("20261114", ("Amanda Nunes", "Kayla Harrison")),
+                                         ("20261205", ("Yaroslav Amosov", "Ian Machado Garry")),
+                                         ("20261212", ("Sergei Pavlovich", "Alex Pereira"))])
+def test_the_second_bout_is_the_co_main_event(parse_ufc, key, co_main):
+    second = parse_ufc(key)["fights"][1]
+    assert {second["fighter_a"]["name"], second["fighter_b"]["name"]} == set(co_main)
+    assert second["label"].endswith("(5 rds)")
 
 
 @pytest.mark.parametrize("key", CARDS)
@@ -1070,13 +1113,18 @@ def test_a_replaced_opponent_is_a_new_bout_with_a_new_key_and_no_market_line(tmp
     data = run_main(tmp_path, monkeypatch)
     odds.add_odds(data)
     fights = by_names(data["events"][0])
-    assert ("Charles Oliveira", "Diego Lopes") not in fights          # left off the card, as before
     f = fights[("Charles Oliveira", "Diego Lopez")]
     assert f["key"] == sync_db.fight_key("UFC", "UFC 335", "Charles Oliveira", "Diego Lopez") != "f20dw5b"
     assert "odds_src" not in f and "market_for" not in f and "was" not in f["fighter_b"]
+    # The bout that was booked before stays in the file under its key, off
+    # the card for now (it is cancelled once that is certain: test_vanished_ufc.py)
+    old = fights[("Charles Oliveira", "Diego Lopes")]
+    assert old["key"] == "f20dw5b" and old["result"] is None
+    assert old["missing"] == {"since": "2026-12-12T05:30:00Z", "reads": 1}
+    assert data["events"][0]["fights"][-1] is old and "main_event" not in old
     said = capsys.readouterr().out
     assert '[opponent changed] UFC 335: "Charles Oliveira v Diego Lopes" is gone and "Charles Oliveira v Diego Lopez" is new' in said
-    assert "[no longer in the feed] Charles Oliveira v Diego Lopes (key f20dw5b)" in said
+    assert "[off the card for now] UFC 335: Charles Oliveira v Diego Lopes (key f20dw5b)" in said
 
 
 def without_ids(path):
@@ -1230,9 +1278,12 @@ def test_two_unannounced_bouts_on_one_card_are_never_taken_for_each_other(tmp_pa
         c["id"], c["athlete"] = cid, {"displayName": name}
     filled["events"][0]["competitions"].insert(0, extra)
     feed({"20261212": filled})
-    last = by_names(run_main(tmp_path, monkeypatch)["events"][0])
-    assert last[("TBA", "Opponent TBA")]["key"] == tba["401999002"]
-    assert last[("New Fighter", "Other Newcomer")]["key"] == sync_db.fight_key("UFC", "UFC 335", "New Fighter", "Other Newcomer")
+    last = run_main(tmp_path, monkeypatch)["events"][0]
+    still = {f["source_id"]: f for f in last["fights"] if f["fighter_a"]["name"] == "TBA"}
+    assert still["401999002"]["key"] == tba["401999002"] and "missing" not in still["401999002"]
+    assert by_names(last)[("New Fighter", "Other Newcomer")]["key"] == sync_db.fight_key("UFC", "UFC 335", "New Fighter", "Other Newcomer")
+    # the slot that was filled is kept under its own key, off the card for now
+    assert still["401999001"]["key"] == tba["401999001"] and still["401999001"]["missing"]["reads"] == 1
 
 
 def test_a_bout_waiting_for_an_opponent_keeps_its_key_when_espn_renumbers_it(tmp_path, monkeypatch, feed, ufc_now, capsys):
@@ -1405,18 +1456,22 @@ def test_a_run_in_which_espn_gives_no_card_at_all_still_ends_red_and_leaves_the_
     assert (tmp_path / "ufc_events.json").read_text(encoding="utf-8") == before
 
 
-def test_a_card_espn_no_longer_lists_at_all_is_taken_off_and_the_run_says_so(tmp_path, monkeypatch, feed, ufc_now, capsys):
-    """Unchanged: a card that is gone from ESPN's calendar (called off) goes
-    from the site. New: a yellow note, once, because the picks on it wait for
-    the refund and the card would come back as a new one."""
+def test_a_card_espn_no_longer_lists_at_all_stays_and_the_run_says_so(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    """A card that is gone from ESPN's calendar used to go from the site at
+    once, and its fight keys with it. Now it stays in the file and the
+    scoreboard of its day is asked. Not there either: marked "unlisted" (no
+    new picks) with a yellow note, once. (How it ends: test_vanished_ufc.py.)"""
     monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT, UFC_335])
     feed({"20261212": scheduled_ufc335(), "20261205": load_espn("20261205")})
     ufc_now("2026-12-07T10:00:00+00:00")
-    run_main(tmp_path, monkeypatch)
+    first = run_main(tmp_path, monkeypatch)["events"]
     capsys.readouterr()
     monkeypatch.setattr(su, "get_calendar", lambda: [FIGHT_NIGHT])
+    asked = feed({"20261212": load_espn("20261219"), "20261205": load_espn("20261205")})   # that day: no card any more
     out = run_main(tmp_path, monkeypatch)["events"]
-    assert [e["source_id"] for e in out] == ["600062700"]
+    assert [e["source_id"] for e in out] == ["600062700", "600061401"]
+    assert "20261212" in asked
+    assert out[1] == {**first[0], "unlisted": {"since": "2026-12-07T10:00:00Z", "reads": 1}}
     assert capsys.readouterr().out.count("::warning title=UFC card no longer listed::UFC 335 (2026-12-12)") == 1
     run_main(tmp_path, monkeypatch)
     assert "::warning" not in capsys.readouterr().out             # said once, not on every run after
@@ -1434,3 +1489,155 @@ def test_a_card_read_from_a_calendar_entry_without_a_number_is_not_reported_gone
     again = run_main(tmp_path, monkeypatch)["events"]
     assert again == first and [e["source_id"] for e in again] == ["600061401"]
     assert "::warning" not in capsys.readouterr().out
+
+
+# ── when picks close ────────────────────────────────────────────────────────
+
+def test_picks_close_at_the_first_bout_when_espn_lists_it_before_the_event(parse_ufc):
+    ev = parse_ufc("20261205")
+    assert ev["start"] == "2026-12-05T14:50:00Z"         # ESPN: event 15:00, first prelims 14:50
+    assert ev["date"] == "2026-12-05"
+    assert parse_ufc("20261212")["start"] == "2026-12-12T22:00:00Z"
+    assert parse_ufc("20261114")["start"] == "2026-11-14T22:00:00Z"
+
+
+def test_a_bout_listed_far_before_the_card_is_not_used(capsys):
+    ev = as_scheduled(load_espn("20261212")["events"][0])
+    ev["competitions"][0]["date"] = ev["competitions"][0]["startDate"] = "2026-12-12T10:00Z"
+    assert su.parse_event(ev)["start"] == "2026-12-12T22:00:00Z"
+    assert "::warning title=UFC start time not used::" in capsys.readouterr().out
+
+
+def test_a_bout_time_without_a_time_zone_is_not_used(capsys):
+    """A bout time with no time zone could be any hour of a 26-hour range.
+    It is not used for when picks close (and must not stop the UFC run)."""
+    ev = as_scheduled(load_espn("20261212")["events"][0])
+    ev["competitions"][0]["date"] = ev["competitions"][0]["startDate"] = "2026-12-12T20:00"
+    assert su.parse_event(ev)["start"] == "2026-12-12T22:00:00Z"
+    assert "::warning title=UFC start time not used::" in capsys.readouterr().out
+
+
+def test_the_day_stays_espns_day_for_the_event():
+    """A first bout just before midnight in New York doesn't move the card's day."""
+    ev = as_scheduled(load_espn("20261212")["events"][0])
+    ev["date"] = "2026-12-13T05:00Z"        # midnight in New York
+    for c in ev["competitions"]:
+        c["date"] = c["startDate"] = "2026-12-13T05:00Z"
+    ev["competitions"][0]["date"] = ev["competitions"][0]["startDate"] = "2026-12-13T04:30Z"
+    parsed = su.parse_event(ev)
+    assert (parsed["date"], parsed["start"]) == ("2026-12-13", "2026-12-13T04:30:00Z")
+
+
+def test_a_saved_card_that_has_started_keeps_its_start(tmp_path, monkeypatch, feed, ufc_now):
+    """A card already under way is not opened again by a later start in the
+    feed, and a card saved before the first-bout rule keeps the start the
+    database already has."""
+    feed({"20261205": load_espn("20261205")})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)
+    assert first["events"][0]["start"] == "2026-12-05T14:50:00Z"
+    path = tmp_path / "ufc_events.json"
+    first["events"][0]["start"] = "2026-12-05T15:00:00Z"          # as main's data file has it
+    path.write_text(json.dumps(first), encoding="utf-8")
+    later = load_espn("20261205")
+    later["events"][0]["date"] = "2026-12-05T19:00Z"
+    for c in later["events"][0]["competitions"]:
+        c["date"] = c["startDate"] = "2026-12-05T19:00Z"
+    feed({"20261205": later})
+    again = run_main(tmp_path, monkeypatch)
+    assert again["events"][0]["start"] == "2026-12-05T15:00:00Z"
+    assert keys(again["events"][0]) == keys(first["events"][0])
+
+
+def test_a_saved_card_still_to_come_takes_the_new_start_and_says_so(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    feed({"20261212": scheduled_ufc335()})
+    ufc_now("2026-12-01T10:00:00+00:00")
+    assert run_main(tmp_path, monkeypatch)["events"][0]["start"] == "2026-12-12T22:00:00Z"
+    capsys.readouterr()
+    later = scheduled_ufc335()
+    later["events"][0]["date"] = "2026-12-13T02:00Z"
+    for c in later["events"][0]["competitions"]:
+        c["date"] = c["startDate"] = "2026-12-13T02:00Z"
+    feed({"20261212": later})
+    ufc_now("2026-12-02T10:00:00+00:00")
+    assert run_main(tmp_path, monkeypatch)["events"][0]["start"] == "2026-12-13T02:00:00Z"
+    assert capsys.readouterr().out.count("::warning title=UFC start time moved::UFC 335") == 1
+
+
+@pytest.mark.parametrize("over", [False, True])
+def test_a_bout_with_both_fighters_flagged_as_winner_gets_no_result(over, capsys):
+    """A feed mistake: no winner is guessed (fighter A, as it used to be), and
+    nothing is refunded either. Picks wait for ESPN to put it right."""
+    comp = competition("20261205", "401933604")
+    for c in comp["competitors"]:
+        c["winner"] = True
+    bout = su.parse_bout(comp, 1, event_over=over)
+    assert bout["result"] is None
+    assert "::warning title=UFC bout has two winners::bout 401933604" in capsys.readouterr().out
+
+
+def _early_first_bout_and_main_event_without_winner():
+    """UFC 335 with one early prelim listed at 17:00, five hours before the
+    event (22:00) and so inside the early-bout allowance, and the main event
+    just ended: "Final", but its winner flag not set yet."""
+    ev = load_espn("20261212")["events"][0]
+    ev["competitions"][0]["date"] = ev["competitions"][0]["startDate"] = "2026-12-12T17:00Z"
+    main = ev["competitions"][-1]
+    for c in main["competitors"]:
+        c["winner"] = False
+    main["details"] = []
+    return ev
+
+
+def test_card_is_long_over_only_twelve_hours_after_espns_time_not_the_first_bout(ufc_now):
+    """Picks close at the first bout (17:00), but "the card is long over" —
+    after which a bout with no winner is settled as a draw, which refunds
+    every pick and can't be undone — still counts from ESPN's 22:00. At 05:30
+    the next morning (a scheduled run) that is 7.5 hours: the main event waits."""
+    ufc_now("2026-12-13T05:30:00+00:00")
+    out = su.parse_event(_early_first_bout_and_main_event_without_winner())
+    assert out["start"] == "2026-12-12T17:00:00Z"
+    main = next(f for f in out["fights"] if f.get("main_event"))
+    assert {main["fighter_a"]["name"], main["fighter_b"]["name"]} == {"Charles Oliveira", "Diego Lopes"}
+    assert main["result"] is None
+    ufc_now("2026-12-13T10:30:00+00:00")        # 12.5 hours after 22:00: now it is long over
+    main = next(f for f in su.parse_event(_early_first_bout_and_main_event_without_winner())["fights"]
+                if f.get("main_event"))
+    assert main["result"] is not None
+
+
+def test_card_phase_turns_over_twelve_hours_after_espns_time_not_the_first_bout():
+    at = lambda iso: datetime.fromisoformat(iso)
+    start, listed = "2026-12-12T17:00:00Z", "2026-12-12T22:00Z"
+    assert su.card_phase(start, at("2026-12-12T16:00:00+00:00"), listed) == off_card.BEFORE
+    assert su.card_phase(start, at("2026-12-12T18:00:00+00:00"), listed) == off_card.DURING   # first bout is on
+    assert su.card_phase(start, at("2026-12-13T05:30:00+00:00"), listed) == off_card.DURING
+    assert su.card_phase(start, at("2026-12-13T10:30:00+00:00"), listed) == off_card.OVER
+    assert su.card_phase(start, at("2026-12-13T05:30:00+00:00")) == off_card.OVER             # no event time: as before
+
+
+def test_main_judges_the_phase_from_espns_time_for_the_event(tmp_path, monkeypatch, feed, ufc_now):
+    """The run hands off_card ESPN's time too, so bouts missing from the feed
+    are not cancelled as "over" 12 hours after an early first bout."""
+    board = load_espn("20261212")
+    board["events"][0] = _early_first_bout_and_main_event_without_winner()
+    feed({"20261212": board})
+    ufc_now("2026-12-12T10:00:00+00:00")
+    run_main(tmp_path, monkeypatch)
+    phases = []
+    real = off_card.after_reading
+    monkeypatch.setattr(off_card, "after_reading", lambda ev, report, now, phase, *a, **k:
+                        phases.append(phase) or real(ev, report, now, phase, *a, **k))
+    ufc_now("2026-12-13T05:30:00+00:00")
+    run_main(tmp_path, monkeypatch)
+    assert phases == [off_card.DURING]
+
+
+def test_one_bout_listed_far_too_early_does_not_hide_the_other_early_bouts(capsys):
+    """Fight Night of 5 December: first prelims at 14:50, event at 15:00.
+    One bout with a wrong time (07:00, 8 hours early) is left out; picks
+    still close at 14:50, not at 15:00."""
+    ev = load_espn("20261205")["events"][0]
+    ev["competitions"][0]["date"] = ev["competitions"][0]["startDate"] = "2026-12-05T07:00Z"
+    assert su.parse_event(ev)["start"] == "2026-12-05T14:50:00Z"
+    assert capsys.readouterr().out.count("::warning title=UFC start time not used::") == 1

@@ -49,19 +49,35 @@ def run(today, state, hooks, extra=()):
                           capture_output=True, text=True, env=env)
 
 
+def day_to_test(events):
+    """A "today" taken from the data, so the test doesn't rot: the day after
+    the latest finished card that has a result to report.
+
+    Not simply the latest finished card: a card that was called off (every
+    bout cancelled — scraper/off_card.py) also ends up "completed", and the
+    feed rightly posts no results for it. Taking its day made the check
+    "results post was made" fail, and a failed self-test stops the run from
+    posting to Discord at all. Only if no finished card has a real result
+    is the latest finished card taken, as before."""
+    completed = [e for e in events if e.get("status") == "completed" and feed.event_day(e)]
+    fought = [e for e in completed
+              if any(isinstance(f.get("result"), dict) and f["result"].get("winner") != "void" for f in e.get("fights", []))]
+    latest = max(feed.event_day(e) for e in fought or completed)
+    return latest.fromordinal(latest.toordinal() + 1)
+
+
 def main():
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hook)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     port = srv.server_address[1]
     hook_http = f"http://127.0.0.1:{port}/hookA"  # the feed accepts plain http only for 127.0.0.1
 
-    # Pick a "today" from the data so the test doesn't rot: the day after the first completed event.
+    # Pick a "today" from the data so the test doesn't rot (see day_to_test).
     events = feed.load_events()
     completed = [e for e in events if e.get("status") == "completed" and feed.event_day(e)]
     upcoming = [e for e in events if e.get("status") != "completed" and feed.event_day(e)]
     check(bool(completed) and bool(upcoming), "data has both completed and upcoming events")
-    today = max(feed.event_day(e) for e in completed)
-    today = today.fromordinal(today.toordinal() + 1).isoformat()
+    today = day_to_test(events).isoformat()
 
     with tempfile.TemporaryDirectory() as td:
         state = Path(td) / "state.json"
@@ -86,7 +102,7 @@ def main():
         check("Results are in" in kinds, "results post was made (day after an event)", str(kinds))
 
         saved = json.loads(state.read_text())
-        check(any(k.startswith("results:") for k in saved["posted"]), "results remembered in state")
+        check(any(k.startswith("results:") for k in saved["sent"]), "results remembered in state")
 
         # 3. second run on the same day posts nothing
         before = len(Hook.received)
@@ -98,8 +114,8 @@ def main():
         state2 = Path(td) / "state2.json"
         r = run(today, state2, hook_http)
         Hook.status = 204
-        saved2 = json.loads(state2.read_text()) if state2.exists() else {"posted": {}}
-        check(r.returncode == 1 and not saved2["posted"], "failed delivery is not marked as posted", r.stdout[-200:])
+        saved2 = json.loads(state2.read_text()) if state2.exists() else {"sent": {}}
+        check(r.returncode == 1 and not saved2["sent"], "failed delivery is not marked as posted", r.stdout[-200:])
 
         # 5. no webhooks configured → skip cleanly, state untouched
         r = run(today, Path(td) / "state3.json", "")
