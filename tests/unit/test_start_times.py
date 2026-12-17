@@ -219,6 +219,20 @@ def test_a_rechecked_card_does_not_take_a_start_from_the_next_day(run, capsys):
         assert said.count("::warning title=ONE start time not used::" + FF183_NAME) == 1
 
 
+def test_a_listed_card_moved_to_another_day_takes_the_new_day_and_time(run, capsys):
+    """SETUP.md says the "keep the saved day" rule is only for a card that
+    has left onefc.com's events list. A card still on the list whose page
+    moves to another day is taken as postponed: it gets the new day and the
+    new start, with no note, even on its old day."""
+    run("2026-12-08T10:00", {FF183: page(FF183), FN50: page(FN50)})
+    run("2026-12-18T05:00", {FF183: page(FF183), FN50: page(FN50)})
+    capsys.readouterr()
+    out = run("2026-12-18T18:30", {FF183: days_later(page(FF183), 1), FN50: page(FN50)})
+    assert out[FF183_NAME]["date"] == "2026-12-19"
+    assert out[FF183_NAME]["start"] == "2026-12-19T11:30:00Z"
+    assert "ONE start time not used" not in capsys.readouterr().out
+
+
 def test_a_rechecked_card_keeps_a_saved_start_from_before_midnight(run, tmp_path):
     """The same, for a card whose saved start is before 00:00 UTC on its day
     (an evening card far east of London): the earlier of the two is kept."""
