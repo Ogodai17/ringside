@@ -454,8 +454,13 @@ def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
 
 def parse_event(ev: dict) -> dict | None:
     comps = ev.get("competitions", [])
-    # ESPN lists the early prelims first; the frontend expects the main event first.
-    comps = sorted(comps, key=lambda c: c.get("startDate") or c.get("date") or "", reverse=True)
+    # ESPN lists the card from the bottom up: early prelims first, and within
+    # each part of the card the bigger bouts later, the main event last. The
+    # site shows it top down (main event first, co-main second, …), so the
+    # list is turned round: latest start first, and on the same start the
+    # bout ESPN lists later comes first.
+    comps = [c for _i, c in sorted(enumerate(comps), reverse=True,
+                                   key=lambda p: (p[1].get("startDate") or p[1].get("date") or "", p[0]))]
     start = parse_iso(ev["date"])
     # "Long over" by the clock alone, not by ESPN's word: the event turns
     # "Final" the moment its last bout does, before that bout's winner is in.

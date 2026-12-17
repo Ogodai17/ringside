@@ -120,12 +120,29 @@ def test_main_event_is_the_headline_bout(parse_ufc, key):
     assert (first["fighter_a"]["name"], first["fighter_b"]["name"]) == truth.EVENTS[key]["main_event"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="U1 (found while building the harness, not in the original bug list): "
-                   "the headline is split on ' vs. ' only; ESPN titled this card 'Adesanya vs Kopylov' (no dot), "
-                   "so the first main-card bout (Tuchalov v Cutelaba) is flagged as the main event")
 def test_main_event_when_the_headline_has_no_dot_after_vs(parse_ufc):
+    """U1: ESPN titled this card 'Adesanya vs Kopylov' (no dot). The headline
+    bout is still the main event, not the first main-card bout."""
     first = parse_ufc("20261205")["fights"][0]
     assert (first["fighter_a"]["name"], first["fighter_b"]["name"]) == ("Israel Adesanya", "Roman Kopylov")
+
+
+@pytest.mark.parametrize("key", CARDS)
+def test_the_card_reads_top_down(parse_ufc, key):
+    """ESPN lists a card from the bottom up (early prelims first, main event
+    last, the bigger bouts later within each part). The site shows it top
+    down: main event, then the co-main, … down to the first prelim."""
+    got = [(f["fighter_a"]["name"], f["fighter_b"]["name"]) for f in parse_ufc(key)["fights"]]
+    assert got == [(b[4], b[5]) for b in reversed(truth.BOUTS[key])]
+
+
+@pytest.mark.parametrize("key,co_main", [("20261114", ("Amanda Nunes", "Kayla Harrison")),
+                                         ("20261205", ("Yaroslav Amosov", "Ian Machado Garry")),
+                                         ("20261212", ("Sergei Pavlovich", "Alex Pereira"))])
+def test_the_second_bout_is_the_co_main_event(parse_ufc, key, co_main):
+    second = parse_ufc(key)["fights"][1]
+    assert {second["fighter_a"]["name"], second["fighter_b"]["name"]} == set(co_main)
+    assert second["label"].endswith("(5 rds)")
 
 
 @pytest.mark.parametrize("key", CARDS)
