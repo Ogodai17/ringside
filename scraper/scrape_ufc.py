@@ -486,7 +486,7 @@ def earliest_start(ev: dict, listed: datetime, comps: list[dict]) -> datetime:
             t = parse_iso(c.get("startDate") or c.get("date") or "")
         except (AttributeError, TypeError, ValueError):
             continue
-        if t.tzinfo is None or listed.tzinfo is None:
+        if t.tzinfo is None:
             # A time without a time zone could be any hour of a 26-hour
             # range: it can't tell when the card starts.
             print(f"::warning title=UFC start time not used::{ev.get('name')}: a bout is listed at "
