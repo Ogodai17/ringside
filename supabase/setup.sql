@@ -569,6 +569,24 @@ language sql stable as $$
   select correction_window(f) and coalesce(f.result_changed_at <= now() - interval '12 hours', false);
 $$;
 
+-- Was this pick settled on THIS fight, the one the row describes now? A
+-- pick is settled after its fight has started, so it was — unless the row's
+-- start has since moved more than a day past the moment the pick was
+-- settled. That happens when the same two fighters meet again on a later
+-- card with the same name (every UFC Fight Night is called "UFC Fight
+-- Night") after the first card has left the data files: the rematch can
+-- then be given the old bout's key, the sync job moves the row to the new
+-- date, and the row keeps the first fight's result (so place_pick says
+-- "Betting is closed" — no pick can be made on the rematch). When the
+-- rematch's result is written, that is NOT a correction of the first
+-- fight: the picks settled on the first fight stay as they are.
+create or replace function public.settled_on_this_fight(p public.picks, f public.fights)
+returns boolean
+language sql stable as $$
+  select coalesce(p.settled_at >= coalesce(f.starts_at, f.event_date::timestamp at time zone 'UTC') - interval '1 day',
+                  false);
+$$;
+
 -- What a pick is worth on a result: 'won', 'lost', 'void' (refund) or null
 -- (the result doesn't say enough yet). The ONE place these rules live: the
 -- first settlement and every correction both use it.
@@ -708,6 +726,9 @@ create trigger settlement_log_append_only before update on public.settlement_log
 --     that later becomes 'void', leaves the picks as they are and writes a
 --     'not_corrected' row (and a notice) once — the scrapers refuse to turn
 --     a cancelled bout into a live one, so this is not expected to happen.
+--   * only picks settled on the fight the row describes now
+--     (settled_on_this_fight): a rematch that was given the same key is a
+--     different fight, and its result never touches the first fight's picks.
 --   * the fight's result now differs from the one the pick was settled on
 --     and changed within 14 days of the start (correction_window). If the
 --     correction pays the player out (more than was really added for this
@@ -793,6 +814,7 @@ begin
       and (f.result_winner, f.result_method, f.result_round, f.result_finish)
           is distinct from (p.judged_winner, p.judged_method, p.judged_round, p.judged_finish)
       and correction_window(f)
+      and settled_on_this_fight(p, f)
     for update of p
   loop
     if k.w = 'void' or k.jw = 'void' then
@@ -982,6 +1004,10 @@ create table if not exists public.takes (
 -- corrected result can grade it again. Empty on open takes and on takes
 -- voided because no result ever came.
 alter table public.takes add column if not exists graded_winner text;
+-- When a take was FIRST graded (a later re-grade doesn't move it), the same
+-- way picks keep settled_at: a re-grade only reaches takes graded on the
+-- fight the row describes now (see grade_takes).
+alter table public.takes add column if not exists graded_at timestamptz;
 create table if not exists public.take_votes (
   take_id bigint not null references public.takes (id) on delete cascade,
   user_id uuid not null references auth.users (id) on delete cascade,
@@ -1093,12 +1119,16 @@ $$;
 -- if it came within 14 days of the start (correction_ready); a cancelled
 -- bout ('void') on either side changes nothing. Takes carry no Chang, so
 -- there is nothing to take back and nothing gained by waiting either way.
+-- Like picks (settled_on_this_fight), only a take graded on the fight the
+-- row describes now is graded again: a rematch that was given the same key
+-- (the row's start moved to a later card) is a different fight.
 create or replace function public.grade_takes()
 returns integer
 language plpgsql security definer set search_path = public as $$
 declare first_time integer; again integer;
 begin
-  update takes t set status = take_grade(t.side, f.result_winner), graded_winner = f.result_winner
+  update takes t set status = take_grade(t.side, f.result_winner), graded_winner = f.result_winner,
+                     graded_at = now()
   from fights f
   where f.fight_key = t.fight_key and t.status = 'open' and f.result_winner is not null;
   get diagnostics first_time = row_count;
@@ -1107,7 +1137,9 @@ begin
   where f.fight_key = t.fight_key and t.status <> 'open' and t.graded_winner is not null
     and f.result_winner is not null and f.result_winner is distinct from t.graded_winner
     and 'void' not in (f.result_winner, t.graded_winner)
-    and correction_ready(f);
+    and correction_ready(f)
+    and coalesce(t.graded_at >= coalesce(f.starts_at, f.event_date::timestamp at time zone 'UTC') - interval '1 day',
+                 false);
   get diagnostics again = row_count;
   return first_time + again;
 end $$;
@@ -1126,6 +1158,7 @@ returns boolean
 language sql stable set search_path = public as $$
   select coalesce(
     p.status in ('won', 'lost', 'void') and f.result_winner is not null and f.result_winner <> 'void'
+    and settled_on_this_fight(p, f)
     and (p.market = 'winner' or f.result_winner = 'draw' or f.result_method = 'Draw'
          or (f.result_method is not null and f.result_finish is not null
              and (f.result_round is not null or f.result_finish is false)))
@@ -1179,6 +1212,12 @@ update takes t set graded_winner = f.result_winner
  where f.fight_key = t.fight_key and t.graded_winner is null and f.result_winner is not null
    and ((t.status in ('aged_well', 'aged_badly') and take_grade(t.side, f.result_winner) = t.status)
         or (t.status = 'void' and f.result_winner in ('draw', 'void')));
+-- Takes graded before graded_at existed: graded "now" (when this file is
+-- pasted). Their fights have all started, so a later correction still
+-- grades them again; a rematch that moves the row's start past today
+-- does not.
+update takes set graded_at = now()
+ where graded_at is null and graded_winner is not null and status <> 'open';
 -- A listing that got its result from its flipped twin before this version:
 -- the copy follows the twin from now on. Only where the two agree now.
 update fights o set result_from = t.fight_key
@@ -1215,7 +1254,8 @@ revoke all on function public.fights_stamp(), public.correction_ready(public.fig
   public.pick_outcome(text, text, text, text, smallint, boolean), public.pick_payout(text, integer, numeric),
   public.move_balance(uuid, bigint), public.settlement_log_is_append_only(), public.take_grade(text, text),
   public.settled_on_another_result(public.picks, public.fights),
-  public.fight_closed(public.fights), public.fan_score_counts(public.fights, integer)
+  public.fight_closed(public.fights), public.fan_score_counts(public.fights, integer),
+  public.settled_on_this_fight(public.picks, public.fights)
   from public, anon, authenticated;
 grant execute on function public.fight_takes(text[]) to anon, authenticated;
 grant execute on function public.create_league(text), public.join_league(text), public.leave_league(uuid),

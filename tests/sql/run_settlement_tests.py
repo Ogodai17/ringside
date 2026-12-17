@@ -315,7 +315,8 @@ def test_setup_adds_the_column_to_a_database_from_before_it_existed(w):
                                   "public.take_grade('a', 'a')",
                                   f"public.move_balance('{uid(1)}', 1000000)",
                                   "public.fight_closed(f) from public.fights f",
-                                  "public.fan_score_counts(f, 1) from public.fights f"])
+                                  "public.fan_score_counts(f, 1) from public.fights f",
+                                  "public.settled_on_this_fight(null::public.picks, f) from public.fights f"])
 def test_players_cannot_run_settlement(w, role, call):
     w.fight("fgrant1")
     assert "permission denied for function" in w.db.error(f"set role {role};\nselect {call};")
@@ -2207,7 +2208,7 @@ OLD_COLUMNS = ("drop trigger if exists fights_stamp on public.fights;\n"
                "alter table public.fights drop column result_changed_at, drop column result_from;\n"
                "alter table public.picks drop column settled_by, drop column judged_winner, drop column judged_method,"
                " drop column judged_round, drop column judged_finish, drop column credited, drop column corrected_at;\n"
-               "alter table public.takes drop column graded_winner;\n")
+               "alter table public.takes drop column graded_winner, drop column graded_at;\n")
 
 
 def test_setup_upgrades_a_database_from_before_corrections(w):
@@ -2642,5 +2643,99 @@ def test_no_picks_on_a_bout_the_sync_job_has_never_stamped(w):
     sent_by_sync(w, "fnever1", last_seen_at=w.at("now"))                 # back on its card: open again
     w.db.run(place(w, 1, "fnever1"))
     assert w.balance(1) == 900
+
+
+# ── a key that comes back on a later card (a rematch) ──────────────────────
+
+def test_a_key_that_comes_back_on_a_later_card_is_only_closed_never_settled_again(w):
+    """The same two fighters on a later "UFC Fight Night", after the first
+    card left the data files, can get the first bout's key again. The sync
+    job then moves the row to the new date and keeps the first result. That
+    must only close betting (no pick can be made on the rematch) — the
+    rematch's result must never settle the first fight's picks again, nor
+    the paste's list call them settled on another result."""
+    for n in (1, 2):
+        w.player(n, balance=900)
+    w.fight("frem1", promotion="UFC", event="UFC Fight Night", starts="-40 days", seen="-26 days",
+            winner="a", method="Decision", rnd=3, finish=False)
+    on_a = w.pick(1, "frem1", "winner", "a", stake=100, odds=2.00, made="-41 days")
+    on_b = w.pick(2, "frem1", "winner", "b", stake=100, odds=2.00, made="-41 days")
+    w.db.run("update public.picks set status = 'won', payout = 200, settled_at = now() - interval '39 days',"
+             f" settled_by = 'result', credited = 200, judged_winner = 'a', judged_method = 'Decision',"
+             f" judged_round = 3, judged_finish = false where id = {on_a};\n"
+             "update public.picks set status = 'lost', payout = 0, settled_at = now() - interval '39 days',"
+             f" settled_by = 'result', credited = 0, judged_winner = 'a', judged_method = 'Decision',"
+             f" judged_round = 3, judged_finish = false where id = {on_b};\n"
+             f"update public.accounts set balance = 1100 where user_id = '{uid(1)}';")
+    w.fight("fother", promotion="UFC", event="UFC Fight Night", starts="+5 days")
+    # the rematch is listed under the old key: new date, stamped, result kept
+    sent_by_sync(w, "frem1", starts_at=w.at("+5 days"), last_seen_at=w.at("now"))
+    w.db.run("update public.fights set event_date = (starts_at at time zone 'UTC')::date where fight_key = 'frem1';")
+    assert "Betting is closed for this fight" in w.db.error(place(w, 2, "frem1"))
+    before = w.everything()
+    assert w.settle() == 0
+    assert w.everything() == before
+    # the rematch happens, and this time b wins: written onto the same row
+    sent_by_sync(w, "frem1", starts_at=w.at("-1 day"))
+    correct(w, "frem1", ago="-13 hours", winner="b", method="KO/TKO", rnd=1, finish=True)
+    assert w.settle() == 0
+    assert (w.state(on_a), w.state(on_b), w.balance(1), w.balance(2)) == (won(200), LOST, 1100, 900)
+    assert log(w) == []
+    assert w.db.rows("select p.id from public.picks p join public.fights f using (fight_key)"
+                     " where public.settled_on_another_result(p, f)") == []
+
+
+def test_a_take_from_the_first_fight_is_not_graded_again_by_the_rematch(w):
+    """The same rematch for Hot Takes: graded on the first fight (a won),
+    the rematch under the same key (b wins) must not turn it around."""
+    w.player(1, username="taker")
+    w.player(2, username="other")
+    w.fight("frem2", promotion="UFC", event="UFC Fight Night", starts="-40 days", seen="-26 days")
+    on_a, on_b = w.take(1, "frem2", "a", made="-42 days"), w.take(2, "frem2", "b", made="-42 days")
+    correct(w, "frem2", ago=None, winner="a", method="Decision", rnd=3, finish=False)
+    w.settle()
+    w.db.run("update public.takes set graded_at = now() - interval '39 days';")      # graded the day after
+    assert [w.take_status(t) for t in (on_a, on_b)] == ["aged_well", "aged_badly"]
+    w.fight("fother2", promotion="UFC", event="UFC Fight Night", starts="-1 day")
+    sent_by_sync(w, "frem2", starts_at=w.at("-1 day"), last_seen_at=w.at("now"))
+    correct(w, "frem2", ago="-13 hours", winner="b", method="KO/TKO", rnd=1, finish=True)
+    w.settle()
+    assert [w.take_status(t) for t in (on_a, on_b)] == ["aged_well", "aged_badly"]
+    assert w.db.value("select count(*) from public.takes where graded_winner = 'a'") == 2
+
+
+def test_takes_graded_before_this_version_are_still_graded_again_on_a_correction(w):
+    """A database from before graded_at: the paste dates the takes already
+    graded to the paste itself, so an ordinary correction still reaches
+    them, and pasting again changes nothing."""
+    w.player(1)
+    w.fight("ftg1", starts="-2 days", winner="b", method="Decision", rnd=3, finish=False)
+    t = w.take(1, "ftg1", "a")
+    w.settle()
+    assert w.take_status(t) == "aged_badly"
+    w.db.run("alter table public.takes drop column graded_at;")
+    w.db.file(SETUP_SQL)
+    stamped = w.db.value(f"select graded_at from public.takes where id = {t}")
+    assert stamped is not None
+    w.db.file(SETUP_SQL)
+    assert w.db.value(f"select graded_at from public.takes where id = {t}") == stamped
+    correct(w, "ftg1", winner="a", method="Decision", rnd=3, finish=False)
+    w.settle()
+    assert w.take_status(t) == "aged_well"
+    assert w.db.value(f"select graded_at from public.takes where id = {t}") == stamped   # the first grade's time
+
+
+def test_a_correction_still_reaches_a_pick_settled_on_the_same_fight(w):
+    """settled_on_this_fight() only leaves out a row whose start moved past
+    the settlement: an ordinary correction is untouched by it."""
+    w.player(1, balance=900)
+    w.fight("fsame", starts="-2 days", winner="b", method="Decision", rnd=3, finish=False)
+    p = w.pick(1, "fsame", "winner", "a", stake=100, odds=2.00)
+    w.settle()
+    correct(w, "fsame", winner="a", method="Decision", rnd=3, finish=False)
+    assert w.settle() == 1
+    assert (w.state(p), w.balance(1)) == (won(200), 1100)
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q", *sys.argv[1:]]))

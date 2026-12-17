@@ -599,6 +599,10 @@ function correctBet(bet, fight, r){
   if(bet.judged===sig) return false;
   const DAYS = 14;
   if(!(Number.isFinite(fight.startsAt) && Date.now() - fight.startsAt <= DAYS*86400000)) return false;
+  // Settled more than a day before this fight's start? Then it was settled on
+  // an earlier fight that had the same key (the same two fighters again on a
+  // later card with the same name): this result is not a correction of it.
+  if(Number.isFinite(bet.settled) && bet.settled < fight.startsAt - 86400000) return false;
   const market = bet.type || bet.market;
   let was = null;
   if(typeof bet.judged==='string'){ try{ was = JSON.parse(bet.judged); }catch(e){ return false; } }
@@ -650,6 +654,7 @@ function resolveResults(){
     bet.payout = j.payout;
     bet.paid = j.payout;            // what this pick has really added to the balance
     bet.judged = resultSig(fight.result);
+    bet.settled = Date.now();       // when it was first settled (see correctBet)
     balance += j.payout;
     changed = true;
   });

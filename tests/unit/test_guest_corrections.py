@@ -179,3 +179,22 @@ def test_an_old_pick_on_a_bout_now_cancelled_is_left_alone():
     settled = first_visit(RESULTS["KO in round 2"])
     after = again(legacy(settled), {"winner": "void", "method": "Cancelled"})
     assert view(after) == view(settled) and after["balance"] == settled["balance"]
+
+
+def test_a_rematch_under_the_same_key_is_not_a_correction():
+    """The same two fighters again on a later card with the same name: the
+    site gives the rematch the same key. Its result must not settle the
+    pick from the first fight again (the database does the same:
+    settled_on_this_fight in supabase/setup.sql)."""
+    settled = first_visit(RESULTS["KO in round 2"])                         # a wins
+    rematch = guest.visit([event(RESULTS["submission in round 1"], day="2027-01-20")], settled["bets"],
+                          settled["balance"], "2027-01-21T10:00:00Z")      # b wins the rematch
+    assert view(rematch) == view(settled) and rematch["balance"] == settled["balance"]
+
+
+def test_a_pick_remembers_when_it_was_first_settled():
+    settled = first_visit(RESULTS["KO in round 2"])
+    assert {b["settled"] for b in settled["bets"]} == {1797069600000}       # SOON
+    corrected = again(settled, RESULTS["submission in round 1"], now="2026-12-13T10:00:00Z")
+    assert {b["settled"] for b in corrected["bets"]} == {1797069600000}
+    assert view(corrected) == view(first_visit(RESULTS["submission in round 1"]))
