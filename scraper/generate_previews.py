@@ -2,11 +2,19 @@
 """
 Generate static fight preview pages from events.json.
 Each event gets its own SEO-friendly HTML page with fight analysis,
-odds breakdowns, and prediction context.
+odds breakdowns, and prediction context; the main and co-main of each
+upcoming card get a matchup page of their own. Also writes the list of
+previews (previews/index.html) and sitemap.xml.
 
-Run: python scraper/generate_previews.py --data data/events.json --out previews
+A page keeps the address it was first published under, and is never
+deleted: the addresses, and a copy of each finished card, are remembered in
+data/preview_pages.json (see "page addresses that never change" below and
+main()). No network: everything comes from the data files.
+
+Run: python scraper/generate_previews.py --data data/events.json data/ufc_events.json --out previews
 """
 
+import hashlib
 import html as html_mod
 import json
 import re
@@ -376,7 +384,7 @@ def _safe_page(page: str) -> bool:
 def _free_page(base: str, day: str, ident: str, taken: dict, folder: str = "") -> str:
     """The first of base.html, base-<day>.html, base-<code>.html that no
     other card or bout has."""
-    code = __import__("hashlib").sha1(ident.encode("utf-8")).hexdigest()[:8]
+    code = hashlib.sha1(ident.encode("utf-8")).hexdigest()[:8]
     day = re.sub(r"[^0-9-]", "", str(day or ""))[:10]
     for name in (base, f"{base}-{day}" if day else None, f"{base}-{code}"):
         if not name:
