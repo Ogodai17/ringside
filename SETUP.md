@@ -558,6 +558,37 @@ affected, and you can ask that player to rename.
 
 ---
 
+# When picks on a card close
+
+Picks on a card close when its first bout starts. Nothing to do by hand;
+this is what the site does and what the yellow notes mean.
+
+- **ONE cards** now close at the start time printed on the event's own
+  page on onefc.com, not at 00:00 UTC on the day as before. A Friday Fights
+  card in Bangkok closes at 11:30 UTC (18:30 there) instead of 00:00 UTC, so
+  picks stay open most of fight day. A page with two cards on it ("ONE
+  Friday Fights 181 & The Inner Circle 41") closes at the start of the
+  earlier card. A page that gives no time closes at 00:00 UTC, as before.
+- **UFC cards** close at the earliest start ESPN gives for the card or any
+  of its bouts.
+- **Once a card has closed it stays closed**, whatever the page says later.
+  Only a card moved to another day gets its new time.
+- The same moment is sent to the database, where it also decides when
+  scorecards open and starts the 14 days for corrected results and the
+  10-day refund rule. A card that had already started when this came in
+  keeps the moment it closed at, so nothing changes for cards already fought.
+- **"ONE start time moved"** or **"UFC start time moved"** (yellow, in the
+  daily run): the source has changed a card's start by more than 3 hours.
+  The new time is used. Check the event page: if the time there is later
+  than the real first bout, people could pick a bout that has already begun.
+- **"ONE start time not used"**: the page's times don't fit its date, so
+  the card closes at 00:00 UTC on its day.
+- **"ONE page read the old way"**: the event page had no bout blocks, so
+  its bouts were paired by the order of the fighter links. Compare the card
+  on the site with onefc.com; the page layout has probably changed.
+
+---
+
 # When the daily run says "Not saved"
 
 Each run saves its work to the repository twice: first the fight data and

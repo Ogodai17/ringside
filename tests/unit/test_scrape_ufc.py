@@ -59,8 +59,12 @@ def as_scheduled(ev):
 def test_event_header(parse_ufc, key):
     ev = parse_ufc(key)
     want = truth.EVENTS[key]
-    for field in ("name", "subtitle", "date", "start", "venue", "url"):
+    for field in ("name", "subtitle", "date", "venue", "url"):
         assert ev[field] == want[field], field
+    # Picks close at ESPN's time for the event, or at its first bout if ESPN
+    # lists that earlier (the Fight Night of 5 December: 15:00 and 14:50).
+    first_bout = min(b[1] for b in truth.BOUTS[key]).replace("Z", ":00Z")
+    assert ev["start"] == min(want["start"], first_bout)
     assert ev["source_id"] == want["id"]            # ESPN's event number: how the card is found again
     assert ev["status"] == "completed"
     assert ev["promotion"] == "UFC"
@@ -70,6 +74,8 @@ def test_event_header(parse_ufc, key):
 def test_event_date_is_the_us_eastern_day():
     ev = as_scheduled(load_espn("20261212")["events"][0])
     ev["date"] = "2026-12-13T02:00Z"        # 9pm Saturday in New York
+    for c in ev["competitions"]:
+        c["date"] = c["startDate"] = "2026-12-13T02:00Z"
     parsed = su.parse_event(ev)
     assert (parsed["date"], parsed["start"]) == ("2026-12-12", "2026-12-13T02:00:00Z")
 
@@ -1482,3 +1488,67 @@ def test_a_card_read_from_a_calendar_entry_without_a_number_is_not_reported_gone
     again = run_main(tmp_path, monkeypatch)["events"]
     assert again == first and [e["source_id"] for e in again] == ["600061401"]
     assert "::warning" not in capsys.readouterr().out
+
+
+# ── when picks close ────────────────────────────────────────────────────────
+
+def test_picks_close_at_the_first_bout_when_espn_lists_it_before_the_event(parse_ufc):
+    ev = parse_ufc("20261205")
+    assert ev["start"] == "2026-12-05T14:50:00Z"         # ESPN: event 15:00, first prelims 14:50
+    assert ev["date"] == "2026-12-05"
+    assert parse_ufc("20261212")["start"] == "2026-12-12T22:00:00Z"
+    assert parse_ufc("20261114")["start"] == "2026-11-14T22:00:00Z"
+
+
+def test_a_bout_listed_far_before_the_card_is_not_used(capsys):
+    ev = as_scheduled(load_espn("20261212")["events"][0])
+    ev["competitions"][0]["date"] = ev["competitions"][0]["startDate"] = "2026-12-12T10:00Z"
+    assert su.parse_event(ev)["start"] == "2026-12-12T22:00:00Z"
+    assert "::warning title=UFC start time not used::" in capsys.readouterr().out
+
+
+def test_the_day_stays_espns_day_for_the_event():
+    """A first bout just before midnight in New York doesn't move the card's day."""
+    ev = as_scheduled(load_espn("20261212")["events"][0])
+    ev["date"] = "2026-12-13T05:00Z"        # midnight in New York
+    for c in ev["competitions"]:
+        c["date"] = c["startDate"] = "2026-12-13T05:00Z"
+    ev["competitions"][0]["date"] = ev["competitions"][0]["startDate"] = "2026-12-13T04:30Z"
+    parsed = su.parse_event(ev)
+    assert (parsed["date"], parsed["start"]) == ("2026-12-13", "2026-12-13T04:30:00Z")
+
+
+def test_a_saved_card_that_has_started_keeps_its_start(tmp_path, monkeypatch, feed, ufc_now):
+    """A card already under way is not opened again by a later start in the
+    feed, and a card saved before the first-bout rule keeps the start the
+    database already has."""
+    feed({"20261205": load_espn("20261205")})
+    ufc_now("2026-12-07T10:00:00+00:00")
+    first = run_main(tmp_path, monkeypatch)
+    assert first["events"][0]["start"] == "2026-12-05T14:50:00Z"
+    path = tmp_path / "ufc_events.json"
+    first["events"][0]["start"] = "2026-12-05T15:00:00Z"          # as main's data file has it
+    path.write_text(json.dumps(first), encoding="utf-8")
+    later = load_espn("20261205")
+    later["events"][0]["date"] = "2026-12-05T19:00Z"
+    for c in later["events"][0]["competitions"]:
+        c["date"] = c["startDate"] = "2026-12-05T19:00Z"
+    feed({"20261205": later})
+    again = run_main(tmp_path, monkeypatch)
+    assert again["events"][0]["start"] == "2026-12-05T15:00:00Z"
+    assert keys(again["events"][0]) == keys(first["events"][0])
+
+
+def test_a_saved_card_still_to_come_takes_the_new_start_and_says_so(tmp_path, monkeypatch, feed, ufc_now, capsys):
+    feed({"20261212": scheduled_ufc335()})
+    ufc_now("2026-12-01T10:00:00+00:00")
+    assert run_main(tmp_path, monkeypatch)["events"][0]["start"] == "2026-12-12T22:00:00Z"
+    capsys.readouterr()
+    later = scheduled_ufc335()
+    later["events"][0]["date"] = "2026-12-13T02:00Z"
+    for c in later["events"][0]["competitions"]:
+        c["date"] = c["startDate"] = "2026-12-13T02:00Z"
+    feed({"20261212": later})
+    ufc_now("2026-12-02T10:00:00+00:00")
+    assert run_main(tmp_path, monkeypatch)["events"][0]["start"] == "2026-12-13T02:00:00Z"
+    assert capsys.readouterr().out.count("::warning title=UFC start time moved::UFC 335") == 1

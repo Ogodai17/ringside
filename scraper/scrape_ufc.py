@@ -25,6 +25,7 @@ import requests
 
 import fight_identity
 import off_card
+import start_time
 
 SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Pick A Fight predictions; +https://github.com/Ogodai17/ringside)"}
@@ -452,6 +453,32 @@ def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
     return bout
 
 
+EARLY_BOUT_HOURS = 6
+
+
+def earliest_start(ev: dict, listed: datetime, comps: list[dict]) -> datetime:
+    """When picks on the card close: ESPN's start for the event, or the
+    start of its first bout if ESPN lists that earlier. (UFC Fight Night on
+    5 December 2026: the event at 15:00 UTC, its first prelims at 14:50.)
+    A bout more than EARLY_BOUT_HOURS before the event is taken for a
+    mistake in the feed, not used, and reported."""
+    times = []
+    for c in comps:
+        try:
+            times.append(parse_iso(c.get("startDate") or c.get("date") or ""))
+        except (AttributeError, TypeError, ValueError):
+            continue
+    first = min(times, default=listed)
+    if first >= listed:
+        return listed
+    if (listed - first).total_seconds() > EARLY_BOUT_HOURS * 3600:
+        print(f"::warning title=UFC start time not used::{ev.get('name')}: a bout is listed at "
+              f"{first.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC, more than {EARLY_BOUT_HOURS} hours before the "
+              f"card ({listed.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC); picks close at the card's time.")
+        return listed
+    return first
+
+
 def parse_event(ev: dict) -> dict | None:
     comps = ev.get("competitions", [])
     # ESPN lists the card from the bottom up: early prelims first, and within
@@ -461,7 +488,8 @@ def parse_event(ev: dict) -> dict | None:
     # bout ESPN lists later comes first.
     comps = [c for _i, c in sorted(enumerate(comps), reverse=True,
                                    key=lambda p: (p[1].get("startDate") or p[1].get("date") or "", p[0]))]
-    start = parse_iso(ev["date"])
+    listed = parse_iso(ev["date"])
+    start = earliest_start(ev, listed, comps)
     # "Long over" by the clock alone, not by ESPN's word: the event turns
     # "Final" the moment its last bout does, before that bout's winner is in.
     long_over = (datetime.now(timezone.utc) - start).total_seconds() > 12 * 3600
@@ -496,7 +524,7 @@ def parse_event(ev: dict) -> dict | None:
     return {
         "name": name.strip(),
         "subtitle": subtitle.strip(),
-        "date": start.astimezone(EASTERN).date().isoformat(),
+        "date": listed.astimezone(EASTERN).date().isoformat(),
         "start": start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # betting locks here
         "venue": place,
         "url": next((l.get("href") for l in ev.get("links", []) if l.get("href")), ""),
@@ -593,6 +621,8 @@ def main():
             # change, so two different numbers are two different people.
             report = fight_identity.merge_card(parsed, old, ids_follow_spelling=False)
             fight_identity.say_what_changed(report, "UFC", parsed["name"])
+            # A card whose start has passed stays closed whatever ESPN says now.
+            start_time.settle(parsed, old, now, "UFC")
             # Saved, but not in the feed this run: they stay on the card,
             # marked "off the card for now", and are only cancelled when
             # that is certain (scraper/off_card.py).
