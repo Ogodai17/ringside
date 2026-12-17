@@ -19,9 +19,9 @@ import shutil
 import subprocess
 from contextlib import redirect_stdout
 from datetime import date
+from xml.etree import ElementTree as etree
 
 import pytest
-from lxml import etree
 
 import generate_previews as gp
 from saved import ROOT
@@ -67,8 +67,8 @@ def test_no_published_preview_address_is_ever_lost(commits, tmp_path, monkeypatc
         now = {p.relative_to(out).as_posix() for p in out.rglob("*.html")}
         assert ever <= now, f"{commit[:7]} ({day}) lost {sorted(ever - now)}"
         ever |= now
-        locs = etree.parse(str(tmp_path / "sitemap.xml")).xpath(
-            "//s:loc/text()", namespaces={"s": "http://www.sitemaps.org/schemas/sitemap/0.9"})
+        locs = [e.text for e in etree.parse(str(tmp_path / "sitemap.xml")).iter(
+            "{http://www.sitemaps.org/schemas/sitemap/0.9}loc")]
         assert len(locs) == len(set(locs)), commit
         for loc in locs:
             rel = loc[len(gp.BASE):]

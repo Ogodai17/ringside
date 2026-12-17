@@ -16,9 +16,9 @@ in-process on a made-up data folder.
 """
 import json
 from datetime import date
+from xml.etree import ElementTree as etree
 
 import pytest
-from lxml import etree
 
 import generate_previews as gp
 
@@ -69,8 +69,8 @@ def site(tmp_path, monkeypatch):
 
 
 def sitemap(root):
-    locs = etree.parse(str(root / "sitemap.xml")).xpath(
-        "//s:loc/text()", namespaces={"s": "http://www.sitemaps.org/schemas/sitemap/0.9"})
+    locs = [e.text for e in etree.parse(str(root / "sitemap.xml")).iter(
+        "{http://www.sitemaps.org/schemas/sitemap/0.9}loc")]
     assert len(locs) == len(set(locs)), "the sitemap names a page twice"
     return [loc[len(gp.BASE):] for loc in locs]
 

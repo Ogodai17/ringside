@@ -17,17 +17,15 @@ only pages that exist.
 import json
 import shutil
 from urllib.robotparser import RobotFileParser
+from xml.etree import ElementTree as etree
 
 import pytest
 from bs4 import BeautifulSoup
-from lxml import etree
+from xml.etree import ElementTree as etree
 
 import build_pages
 import generate_previews as gp
 from saved import ROOT
-
-SM = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
-
 
 @pytest.fixture(scope="module")
 def site(tmp_path_factory):
@@ -82,7 +80,7 @@ def test_every_page_has_a_complete_head(site):
 def test_the_sitemap_lists_each_indexable_page_once_under_its_canonical_address(site):
     tree = etree.parse(str(site / "sitemap.xml"))
     assert tree.getroot().tag == "{http://www.sitemaps.org/schemas/sitemap/0.9}urlset"
-    locs = tree.xpath("//s:loc/text()", namespaces=SM)
+    locs = [e.text for e in tree.iter("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")]
     assert len(locs) == len(set(locs))
     canonicals = {}
     for rel in pages(site):
