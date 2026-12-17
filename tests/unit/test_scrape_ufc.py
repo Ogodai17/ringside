@@ -1622,3 +1622,13 @@ def test_main_judges_the_phase_from_espns_time_for_the_event(tmp_path, monkeypat
     ufc_now("2026-12-13T05:30:00+00:00")
     run_main(tmp_path, monkeypatch)
     assert phases == [off_card.DURING]
+
+
+def test_one_bout_listed_far_too_early_does_not_hide_the_other_early_bouts(capsys):
+    """Fight Night of 5 December: first prelims at 14:50, event at 15:00.
+    One bout with a wrong time (07:00, 8 hours early) is left out; picks
+    still close at 14:50, not at 15:00."""
+    ev = load_espn("20261205")["events"][0]
+    ev["competitions"][0]["date"] = ev["competitions"][0]["startDate"] = "2026-12-05T07:00Z"
+    assert su.parse_event(ev)["start"] == "2026-12-05T14:50:00Z"
+    assert capsys.readouterr().out.count("::warning title=UFC start time not used::") == 1

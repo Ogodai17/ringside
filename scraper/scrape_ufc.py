@@ -478,21 +478,21 @@ def earliest_start(ev: dict, listed: datetime, comps: list[dict]) -> datetime:
     start of its first bout if ESPN lists that earlier. (UFC Fight Night on
     5 December 2026: the event at 15:00 UTC, its first prelims at 14:50.)
     A bout more than EARLY_BOUT_HOURS before the event is taken for a
-    mistake in the feed, not used, and reported."""
-    times = []
+    mistake in the feed: that one bout's time is not used (and reported),
+    the other bouts' times still are."""
+    first = listed
     for c in comps:
         try:
-            times.append(parse_iso(c.get("startDate") or c.get("date") or ""))
+            t = parse_iso(c.get("startDate") or c.get("date") or "")
         except (AttributeError, TypeError, ValueError):
             continue
-    first = min(times, default=listed)
-    if first >= listed:
-        return listed
-    if (listed - first).total_seconds() > EARLY_BOUT_HOURS * 3600:
-        print(f"::warning title=UFC start time not used::{ev.get('name')}: a bout is listed at "
-              f"{first.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC, more than {EARLY_BOUT_HOURS} hours before the "
-              f"card ({listed.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC); picks close at the card's time.")
-        return listed
+        if (listed - t).total_seconds() > EARLY_BOUT_HOURS * 3600:
+            print(f"::warning title=UFC start time not used::{ev.get('name')}: a bout is listed at "
+                  f"{t.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC, more than {EARLY_BOUT_HOURS} hours before the "
+                  f"card ({listed.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC); that time is not used for when "
+                  f"picks close.")
+            continue
+        first = min(first, t)
     return first
 
 
