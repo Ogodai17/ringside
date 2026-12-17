@@ -166,10 +166,12 @@ def test_a_page_this_script_did_not_write_is_left_alone(site):
     (site.root / "previews" / "fights" / "old-prediction.html").write_text("<p>old</p>", encoding="utf-8")
     site([UP])
     assert site.page("hand-made.html") == "<p>mine</p>" and site.page("fights/old-prediction.html") == "<p>old</p>"
+    assert in_sitemap(site.root, "hand-made.html") and in_sitemap(site.root, "fights/old-prediction.html")
 
 
 def test_every_page_in_the_sitemap_exists_through_a_cards_whole_life(site):
-    days = [([UP], date(2026, 12, 1)),
+    never_over = card(600003, "2026-12-03", fight("Qq Rr", "Ss Tt", "fq"), fight("Uu Vv", "Ww Xx", "fu"))
+    days = [([UP, never_over], date(2026, 12, 1)),
             ([{**UP, "fights": [{**UP["fights"][0], "result": dict(VOID)}] + UP["fights"][1:]}], date(2026, 12, 5)),
             ([finished(UP)], date(2026, 12, 13)),
             ([], date(2026, 12, 27))]
@@ -181,3 +183,9 @@ def test_every_page_in_the_sitemap_exists_through_a_cards_whole_life(site):
         for loc in sitemap(site.root):
             path = site.root / (loc + "index.html" if loc.endswith("/") or loc == "" else loc)
             assert path.is_file() or loc in ("", "about.html", "privacy.html", "contact.html"), loc
+        # and the other way round, as the daily site test (tests/stress.py) checks it: every
+        # preview page is in the sitemap, except the small pages that send visitors on
+        for f in (site.root / "previews").rglob("*.html"):
+            rel = f.relative_to(site.root / "previews").as_posix()
+            if rel != "index.html" and 'http-equiv="refresh"' not in f.read_text(encoding="utf-8"):
+                assert in_sitemap(site.root, rel), rel

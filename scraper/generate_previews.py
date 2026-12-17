@@ -1073,13 +1073,17 @@ h1 {{ font-size:28px; margin:0 0 8px; }}
 
     # Pages are never deleted: an address that was published keeps working
     # (see plan_pages). A page this script does not know (one written before
-    # the memory was kept, or by hand) is left alone too.
-    unknown = sorted(p.relative_to(out_dir).as_posix() for p in list(out_dir.glob("*.html")) + list((out_dir / "fights").glob("*.html"))
-                     if p.relative_to(out_dir).as_posix() not in written and p.name != "index.html"
-                     and p.relative_to(out_dir).as_posix() not in {e["page"] for e in remembered["events"].values()}
-                     and p.relative_to(out_dir).as_posix() not in {f["page"] for f in remembered["fights"].values()})
+    # the memory was kept, or by hand) is left alone too, and stays in the
+    # sitemap like every other page that is there — unless it only sends
+    # visitors on elsewhere.
+    known = written | {e["page"] for e in remembered["events"].values()} | {f["page"] for f in remembered["fights"].values()}
+    unknown = sorted(rel for rel in (p.relative_to(out_dir).as_posix()
+                                     for p in list(out_dir.glob("*.html")) + list((out_dir / "fights").glob("*.html")))
+                     if rel not in known and rel != "index.html")
     if unknown:
         print(f"  left alone (not written by this script): {', '.join(unknown)}")
+        matchup_pages += [rel for rel in unknown
+                          if 'http-equiv="refresh"' not in (out_dir / rel).read_text(encoding="utf-8", errors="replace")]
 
     # Regenerate sitemap.xml with all preview URLs
     sitemap_path = out_dir.parent / "sitemap.xml"

@@ -556,7 +556,11 @@ def t_pages_links(browser):
     base = locs[0]
     missing = [l for l in locs if ctx.request.get(url + l[len(base):]).status != 200]
     check(not missing, "Every sitemap URL exists", str(missing[:4]))
-    previews = {f.relative_to(site / "previews").as_posix() for f in (site / "previews").rglob("*.html") if f.name != "index.html"}
+    # (a page that only sends visitors on to the list of previews — the page
+    # of a card that is gone for good, see generate_previews.moved_html — is
+    # left out of the sitemap on purpose)
+    previews = {f.relative_to(site / "previews").as_posix() for f in (site / "previews").rglob("*.html")
+                if f.name != "index.html" and 'http-equiv="refresh"' not in f.read_text(encoding="utf-8")}
     in_map = {l.split("/previews/", 1)[1] for l in locs if "/previews/" in l}
     check(previews <= in_map, "Every preview page is in the sitemap", str(previews - in_map))
     ctx.close(); srv.shutdown()
