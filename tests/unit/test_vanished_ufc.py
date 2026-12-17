@@ -283,8 +283,10 @@ def test_a_finished_card_stays_14_days_however_many_newer_cards_have_finished(ru
     out = run("2026-12-14T10:00", {**over, **FN_DONE}, cal, only_one)
     assert list(out) == [UFC335, FIGHT_NIGHT] and out[FIGHT_NIGHT] == first[FIGHT_NIGHT]
     assert "20261205" in run.asked                              # read again although every bout has its result (14 days)
-    assert list(run("2026-12-19T14:59", {**over, **FN_DONE}, cal, only_one)) == [UFC335, FIGHT_NIGHT]   # 14 days less a minute
-    assert list(run("2026-12-19T15:01", {**over, **FN_DONE}, cal, only_one)) == [UFC335]
+    # The card's start is its first prelims, 14:50 UTC (ESPN lists the event at 15:00)
+    assert first[FIGHT_NIGHT]["start"] == "2026-12-05T14:50:00Z"
+    assert list(run("2026-12-19T14:49", {**over, **FN_DONE}, cal, only_one)) == [UFC335, FIGHT_NIGHT]   # 14 days less a minute
+    assert list(run("2026-12-19T14:51", {**over, **FN_DONE}, cal, only_one)) == [UFC335]
 
 
 def test_a_finished_card_is_read_again_while_a_bout_has_no_result(run):

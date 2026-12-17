@@ -576,10 +576,12 @@ def test_a_postponed_card_keeps_its_bouts_and_just_changes_its_date(run):
     later = page(FN50).replace("2026-12-19T09:00:00+07:00", "2027-01-09T09:00:00+07:00")
     out = run("2026-12-09T10:00", {FF183: page(FF183), FN50: later})
     assert out[FN50_NAME]["date"] == "2027-01-09"
-    assert out[FN50_NAME] == {**first[FN50_NAME], "date": "2027-01-09"}
+    # (the start, 09:00 in Bangkok, moves with the day)
+    moved = {**first[FN50_NAME], "date": "2027-01-09", "start": "2027-01-09T02:00:00Z"}
+    assert out[FN50_NAME] == moved
     # also when the events page has dropped it meanwhile and only its own page says so
     out = run("2026-12-10T10:00", {FF183: page(FF183), FN50: later}, listed=(FF183,))
-    assert out[FN50_NAME] == {**first[FN50_NAME], "date": "2027-01-09"}
+    assert out[FN50_NAME] == moved
 
 
 # ── the key of a cancelled bout, once its card has left the file ────────────

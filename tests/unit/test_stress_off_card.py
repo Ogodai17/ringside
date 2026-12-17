@@ -58,7 +58,7 @@ function cards(){
     const card = {
       completed: /fight-completed/.test(chunk.slice(0, chunk.indexOf('"'))),
       id: (chunk.match(/^[^>]*id="([^"]*)"/) || [])[1],
-      open: [...chunk.matchAll(/<button class="odd-btn" onclick="[^"]*"([^>]*)>/g)].filter(m => !/disabled/.test(m[1])).length,
+      open: [...chunk.matchAll(/<button class="odd-btn"([^>]*)>/g)].filter(m => !/disabled/.test(m[1])).length,
     };
     card.closest = sel => { if (sel !== '.fight-card') throw new Error('stand-in page: unknown selector ' + sel); return card; };
     return card;
@@ -185,3 +185,6 @@ def test_the_site_checks_use_the_shared_texts_and_not_the_first_card_or_the_firs
         assert "findIndex(e=>!eventLocked(e))" not in body and ".fights[0].id" not in body, check
         assert "document.querySelector('.fight-card .odd-btn:not([disabled])')" not in body, check
     assert "events[i].fights.length" not in STRESS.read_text(encoding="utf-8")
+    # t_accounts needs two open fights on one card, and says so, so that a card
+    # with a single open bout is a skipped check (WARN), not a FAIL
+    assert "open_fight(p.evaluate(TWO_OPEN_FIGHTS_JS), need=2)" in stress_function("t_accounts")
