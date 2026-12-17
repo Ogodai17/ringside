@@ -661,7 +661,10 @@ spelled differently. The addresses are remembered in
 `data/preview_pages.json`, which the daily run saves with the data. Do not
 edit or delete that file. If it is ever lost, the cards that are in the data
 files get the address their title gives them again (the same one, unless
-they were renamed), and nothing is deleted.
+they were renamed). No page is deleted, but a page can be written over: an
+older card's page whose title a new card has too (a rematch, say) then
+shows the new card. So if it is lost, restore it from its history the same
+way as a damaged one (below) rather than letting the run start afresh.
 
 Two cards with the same title get one page each: the second one's address
 has its date added (`ufc-fight-night-2027-01-16.html`).
