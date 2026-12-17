@@ -679,7 +679,7 @@ def build_matchup_html(event: dict, fight: dict, event_file: str, page: str | No
       {fighter_block(fa, oa)}
       <span class="vs">VS</span>
       {fighter_block(fb, ob)}
-    </div>{result_line(fight)}
+    </div>{result_line(fight, event)}
     {prob_bar(fight)}
     <table class="stat-table"><thead><tr><th></th><th>{h(fa['name'])}</th><th>{h(fb['name'])}</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
     <div class="analysis">
@@ -696,6 +696,83 @@ def build_matchup_html(event: dict, fight: dict, event_file: str, page: str | No
   <h2 style="font-size:18px;margin:28px 0 8px;">More from {h(ev_title)}</h2>
   <div class="related">{related}</div>
 """ + page_footer("../../")
+
+
+def bouts_text(n) -> str:
+    return "" if n is None else f"{int(n)} bouts · "
+
+
+def _today():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).date()
+
+
+def is_final(event: dict) -> bool:
+    """Is there nothing more to come for this card: it is over, or every
+    bout on it has a result (a cancelled bout counts)?"""
+    fights = [f for f in event.get("fights", []) if isinstance(f, dict)]
+    return event.get("status") == "completed" or (bool(fights) and all(f.get("result") for f in fights))
+
+
+_EVENT_FIELDS = ("name", "subtitle", "date", "start", "venue", "status", "promotion", "url", "source_id",
+                 "first_source_id", "unlisted")
+_FIGHT_FIELDS = ("label", "discipline", "main_event", "odds", "p_a", "result", "missing", "relisted")
+_FIGHTER_FIELDS = ("name", "record", "country", "flag", "finish_rate")
+
+
+def snapshot(event: dict) -> dict:
+    """What the pages of a finished card need, to build them again after
+    the card has left the data file — and nothing else (the copy is kept in
+    data/preview_pages.json for good)."""
+    out = {k: event[k] for k in _EVENT_FIELDS if k in event}
+    out["fights"] = []
+    for f in event.get("fights", []):
+        if not isinstance(f, dict):
+            continue
+        g = {k: f[k] for k in _FIGHT_FIELDS if k in f}
+        g["key"] = bout_key(event, f)
+        for side in ("fighter_a", "fighter_b"):
+            g[side] = {k: v for k, v in (f.get(side) or {}).items() if k in _FIGHTER_FIELDS}
+        out["fights"].append(g)
+    return out
+
+
+def left_for_good(entry: dict, today) -> bool:
+    """A card that is no longer in the data files, and either its date is
+    more than off_card.KEEP_DAYS days ago (the scrapers drop a card then on
+    purpose), or it has been gone that long ("left": the day this script
+    first missed it)."""
+    from datetime import date, timedelta
+    for field in ("date", "left"):
+        try:
+            day = date.fromisoformat(str(entry.get(field) or "")[:10])
+        except ValueError:
+            continue
+        if today > day + timedelta(days=off_card.KEEP_DAYS):
+            return True
+    return False
+
+
+def moved_html(title: str, target: str) -> str:
+    """A tiny page that sends the visitor on to the list of all previews
+    (`target`: its path from this page). Search engines treat it as a
+    permanent move."""
+    t = h(title)
+    href = h(target)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{t} | Pick A Fight</title>
+<meta http-equiv="refresh" content="0; url={href}">
+<link rel="canonical" href="{h(BASE)}previews/">
+</head>
+<body>
+<p>{t} is no longer on the schedule. <a href="{href}">See all fight previews on Pick A Fight</a>.</p>
+</body>
+</html>
+"""
 
 
 def main():
@@ -743,31 +820,60 @@ def main():
     # Also build an index page linking all previews
     index_links = []
     matchup_links = []
+    matchup_pages = []          # every matchup page written this run, for the sitemap
+    written = set()
+    (out_dir / "fights").mkdir(exist_ok=True)
 
-    for i, event in enumerate(events):
+    def write(page: str, text: str) -> None:
+        written.add(page)
+        path = out_dir / page
+        if not path.exists() or path.read_text(encoding="utf-8") != text:
+            path.write_text(text, encoding="utf-8")
+
+    def render(event: dict, src: str, filename: str) -> None:
+        """The card's page and the matchup page of every bout that has one:
+        the main and co-main of an upcoming card, and every bout that ever
+        had one — it stays, and shows the result, or that the bout was
+        cancelled, once there is one."""
+        fight_pages = {}
+        for fight in event.get("fights", []):
+            key = bout_key(event, fight)
+            if key in plan["fights"] and key not in fight_pages:
+                fight_pages[key] = plan["fights"][key]
+        write(filename, build_preview_html(event, 0, page=filename, fight_pages=fight_pages))
+        for fight in event.get("fights", []):
+            key = bout_key(event, fight)
+            mpage = fight_pages.get(key)
+            if not mpage or mpage in written:
+                continue
+            remembered["fights"][key] = {"page": mpage, "event": src,
+                                         "title": f"{fight['fighter_a']['name']} vs {fight['fighter_b']['name']}"}
+            write(mpage, build_matchup_html(event, fight, filename, page=mpage))
+            matchup_pages.append(mpage)
+
+    present = set()
+    for event in events:
         title_full = event_title(event)
         src = event_source(event)
+        if src in present:
+            print(f"::warning title=Card listed twice::{title_full} ({event.get('date') or 'no date'}) is in the data "
+                  f"files twice under the same source ({src}); its preview page shows the first one.")
+            continue
+        present.add(src)
         filename = plan["events"][src]
-        remembered["events"][src] = {"page": filename, "title": title_full, "date": str(event.get("date") or "")}
-        fight_pages = {bout_key(event, f): plan["fights"][bout_key(event, f)] for f in featured_fights(event)}
-
-        html = build_preview_html(event, i, page=filename, fight_pages=fight_pages)
-        out_file = out_dir / filename
-        with open(out_file, "w", encoding="utf-8") as f:
-            f.write(html)
+        entry = {"page": filename, "title": title_full, "date": str(event.get("date") or "")}
+        if is_final(event):
+            # Kept so the page can still be built after the card leaves the
+            # data file (14 days after its date).
+            entry["last"] = snapshot(event)
+        remembered["events"][src] = entry
+        render(event, src, filename)
 
         fight_count = len(shown_fights(event))
         status = event.get("status", "upcoming")
-        # Main / co-main matchup pages for upcoming events
-        fights_dir = out_dir / "fights"
-        fights_dir.mkdir(exist_ok=True)
+        # The main and co-main of upcoming cards are featured on the index
         for fight in featured_fights(event):
-            key = bout_key(event, fight)
-            mpage = plan["fights"][key]
-            remembered["fights"][key] = {"page": mpage, "event": src,
-                                         "title": f"{fight['fighter_a']['name']} vs {fight['fighter_b']['name']}"}
-            (out_dir / mpage).write_text(build_matchup_html(event, fight, filename, page=mpage), encoding="utf-8")
-            matchup_links.append({"filename": mpage,
+            matchup_links.append({"filename": plan["fights"][bout_key(event, fight)],
                                   "title": f"{fight['fighter_a']['name']} vs {fight['fighter_b']['name']}",
                                   "event": title_full, "date": event.get("date", "")})
         index_links.append({
@@ -779,11 +885,57 @@ def main():
         })
         print(f"  -> {filename} ({fight_count} fights)")
 
+    # Cards that have left the data files (14 days after their date). Their
+    # pages were published, so they stay: built from the copy kept when the
+    # card was over. A card that left before it was over has no such copy.
+    today = _today()
+    for src, entry in sorted(memory["events"].items()):
+        if src in present:
+            continue
+        last = entry.get("last")
+        if isinstance(last, dict) and isinstance(last.get("fights"), list):
+            event = dict(last)
+            render(event, src, entry["page"])
+            index_links.append({"title": event_title(event), "filename": entry["page"],
+                                "fights": len(shown_fights(event)), "status": event.get("status", "upcoming"),
+                                "date": event.get("date", "")})
+            continue
+        if left_for_good(entry, today):
+            # Not over, and gone from the data for good: there is nothing true
+            # left to show, so the page sends visitors to the list of previews.
+            write(entry["page"], moved_html(entry.get("title") or "Fight card", "index.html"))
+            for key, fe in sorted(memory["fights"].items()):
+                if fe.get("event") == src and fe["page"] not in written:
+                    write(fe["page"], moved_html(fe.get("title") or "Fight preview", "../index.html"))
+            continue
+        # Left early: probably a passing hiccup at the source. The page is
+        # left exactly as it is until the card is back or its time is over.
+        if not entry.get("left"):
+            remembered["events"][src] = {**entry, "left": today.isoformat()}
+            print(f"::warning title=Preview page left as it was::{entry.get('title') or src} is no longer in the data "
+                  f"files before it was over. Its preview page is left unchanged; if the card is not back "
+                  f"{off_card.KEEP_DAYS} days after its date (or, without a date, {off_card.KEEP_DAYS} days from now), "
+                  f"the page sends visitors on to the list of all previews.")
+        if (out_dir / entry["page"]).is_file():
+            index_links.append({"title": entry.get("title") or "Fight card", "filename": entry["page"], "fights": None,
+                                "status": "upcoming", "date": entry.get("date", "")})
+
+    # Matchup pages of bouts that are no longer in their card's data (rare):
+    # left exactly as they are, and still listed in the sitemap.
+    for key, fe in sorted(memory["fights"].items()):
+        if fe["page"] not in written and (out_dir / fe["page"]).is_file():
+            matchup_pages.append(fe["page"])
+
+    # Upcoming first (soonest first), then completed (most recent first)
+    index_links = (sorted([l for l in index_links if l["status"] != "completed"], key=lambda l: l["date"] or "9999")
+                   + sorted([l for l in index_links if l["status"] == "completed"], key=lambda l: l["date"] or "",
+                            reverse=True))
+
     # Generate preview index
     links_html = "\n".join(
         f'    <a href="{l["filename"]}" class="preview-link">'
         f'<span class="preview-title">{h(l["title"])}</span>'
-        f'<span class="preview-meta">{int(l["fights"])} bouts · {h(str(l["status"]).title())}'
+        f'<span class="preview-meta">{bouts_text(l["fights"])}{h(str(l["status"]).title())}'
         f'{" · " + h(fmt_date(l["date"])) if l["date"] else ""}</span></a>'
         for l in index_links
     )
@@ -854,13 +1006,15 @@ h1 {{ font-size:28px; margin:0 0 8px; }}
     with open(out_dir / "index.html", "w", encoding="utf-8") as f:
         f.write(index_html)
 
-    # Remove preview pages for events/matchups no longer in the data
-    keep = {l["filename"] for l in index_links} | {"index.html"} | {m["filename"] for m in matchup_links}
-    for old in list(out_dir.glob("*.html")) + list((out_dir / "fights").glob("*.html")):
-        rel = old.relative_to(out_dir).as_posix()
-        if rel not in keep:
-            old.unlink()
-            print(f"  removed stale {rel}")
+    # Pages are never deleted: an address that was published keeps working
+    # (see plan_pages). A page this script does not know (one written before
+    # the memory was kept, or by hand) is left alone too.
+    unknown = sorted(p.relative_to(out_dir).as_posix() for p in list(out_dir.glob("*.html")) + list((out_dir / "fights").glob("*.html"))
+                     if p.relative_to(out_dir).as_posix() not in written and p.name != "index.html"
+                     and p.relative_to(out_dir).as_posix() not in {e["page"] for e in remembered["events"].values()}
+                     and p.relative_to(out_dir).as_posix() not in {f["page"] for f in remembered["fights"].values()})
+    if unknown:
+        print(f"  left alone (not written by this script): {', '.join(unknown)}")
 
     # Regenerate sitemap.xml with all preview URLs
     sitemap_path = out_dir.parent / "sitemap.xml"
@@ -885,9 +1039,9 @@ h1 {{ font-size:28px; margin:0 0 8px; }}
             f"    <changefreq>weekly</changefreq>\n"
             f"    <priority>0.7</priority>\n  </url>"
         )
-    for m in matchup_links:
+    for m in matchup_pages:
         sitemap_urls.append(
-            f"  <url>\n    <loc>{base}previews/{m['filename']}</loc>\n"
+            f"  <url>\n    <loc>{base}previews/{m}</loc>\n"
             f"    <changefreq>daily</changefreq>\n"
             f"    <priority>0.8</priority>\n  </url>"
         )
