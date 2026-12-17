@@ -1010,6 +1010,11 @@ def main():
 <title>Fight Previews — Pick A Fight</title>
 <meta name="description" content="Fight predictions and analysis for upcoming UFC and ONE Championship events. Free picks and breakdowns for every bout.">
 <link rel="canonical" href="{BASE}previews/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Fight Previews — Pick A Fight">
+<meta property="og:description" content="Fight predictions and analysis for upcoming UFC and ONE Championship events. Free picks and breakdowns for every bout.">
+<meta property="og:url" content="{BASE}previews/">
+<meta property="og:site_name" content="Pick A Fight">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 :root {{
@@ -1078,7 +1083,8 @@ h1 {{ font-size:28px; margin:0 0 8px; }}
         ("about.html", "monthly", "0.6"),
         ("privacy.html", "monthly", "0.4"),
         ("contact.html", "monthly", "0.5"),
-        ("previews/index.html", "weekly", "0.8"),
+        # the address the list of previews names as its own (its canonical)
+        ("previews/", "weekly", "0.8"),
     ]
     sitemap_urls = []
     base = BASE
