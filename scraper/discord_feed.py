@@ -144,8 +144,10 @@ def preview_page(ev: dict) -> str:
     """The file name of the event's preview page in previews/. A page keeps
     the address it was first written under, also when the event is renamed
     (generate_previews.py remembers it in data/preview_pages.json, written
-    earlier in the same run) — so a link posted here keeps working."""
-    return generate_previews.page_of(ev, generate_previews.load_pages(ROOT / "data" / generate_previews.PAGES_FILE))
+    earlier in the same run) — so a link posted here keeps working. While
+    that file is damaged, the list of all previews: a page worked out from
+    the title could be another card's, and a post keeps its link for good."""
+    return generate_previews.link_page(ev, generate_previews.load_pages(ROOT / "data" / generate_previews.PAGES_FILE))
 
 
 def item_key(kind: str, ev: dict) -> str:

@@ -117,6 +117,7 @@ def test_one_damaged_entry_makes_the_whole_memory_unreadable_and_it_is_not_writt
     out = capsys.readouterr().out
     assert "Preview page memory unreadable" in out
     assert site.memory.read_text(encoding="utf-8") == damaged
+    assert "ufc-fight-night-smith-vs-brown.html" not in pages(site.root)
 
 
 def test_the_warning_names_the_damaged_entry(tmp_path, capsys):
@@ -173,3 +174,44 @@ def test_a_finished_card_whose_page_cannot_be_built_is_left_as_it_is(site, capsy
     assert json.loads(site.memory.read_text(encoding="utf-8"))["events"]["espn:999"]["last"]["fights"]
     sitemap = (site.root / "sitemap.xml").read_text(encoding="utf-8")
     assert f"previews/{gone_page}<" in sitemap
+
+
+def test_while_the_memory_is_unreadable_a_rematch_is_never_linked_to_the_old_cards_page(site, capsys):
+    """C1 finishes and leaves the data; its rematch C2 has the same title
+    and gets the address with its date. With the memory damaged, the title
+    address would be C1's finished page: the homepage and Discord must link
+    the list of all previews instead, and no page is written or changed."""
+    c1 = ufc(111, "Smith vs Jones", "2026-11-20", MAIN)
+    c2 = ufc(333, "Smith vs Jones", "2027-02-14", fight("John Smith", "Bob Jones", "krematch"))
+    site([finished(c1)], today=date(2026, 11, 21))
+    site([c2], today=date(2026, 12, 17))                 # C1 has left the data
+    assert "ufc-fight-night-smith-vs-jones-2027-02-14.html" in pages(site.root)
+    site.memory.write_text(site.memory.read_text(encoding="utf-8") + "x", encoding="utf-8")
+    before = {p: site.page(p) for p in pages(site.root)}
+    capsys.readouterr()
+
+    homepage = site([c2], today=date(2026, 12, 18))
+    assert "Preview page memory unreadable" in capsys.readouterr().out
+    assert set(preview_links(homepage)) == {"index.html"}
+    assert {p: site.page(p) for p in pages(site.root)} == before
+    events = feed.load_events()
+    cards = feed.cards_embed(events, gp.BASE)["description"]
+    assert f"({gp.BASE}previews/index.html)" in cards and "smith-vs-jones" not in cards
+    done = [finished(events[0])]
+    assert f"({gp.BASE}previews/index.html)" in feed.results_embed(done, {}, gp.BASE)["description"]
+
+
+def test_a_card_renamed_while_the_memory_is_unreadable_gets_no_second_page(site, capsys):
+    """Before, the frozen run wrote a page under the new title, which after
+    the restore was never updated again and stayed in the sitemap."""
+    site([CARD])
+    good = site.memory.read_text(encoding="utf-8")
+    site.memory.write_text(good + "x", encoding="utf-8")
+    before = pages(site.root)
+    homepage = site([RENAMED])
+    assert pages(site.root) == before
+    assert set(preview_links(homepage)) == {"index.html"}
+    site.memory.write_text(good, encoding="utf-8")       # restored
+    homepage = site([RENAMED])
+    assert "ufc-fight-night-smith-vs-brown.html" not in pages(site.root)
+    assert f'href="previews/{CARD_PAGE}"' in homepage and "Smith vs Brown" in site.page(CARD_PAGE)

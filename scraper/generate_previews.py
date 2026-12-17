@@ -354,11 +354,13 @@ def load_pages(path) -> dict:
     never written over: it holds addresses and copies of finished cards that
     exist nowhere else. This returns an empty memory marked "unreadable",
     and every run says so with a yellow warning until the file is fixed.
-    While it is marked, main() leaves every page that is already there, the
-    list of previews, the sitemap and the file itself exactly as they are;
-    only a card or bout with no page at all yet gets one, under the address
-    its title gives it (so a new link on the homepage or on Discord leads
-    somewhere)."""
+    While it is marked, main() writes no page at all and leaves the pages
+    that are there, the list of previews, the sitemap and the file itself
+    exactly as they are; the homepage and the Discord feed link every card
+    to the list of all previews (see link_page). No address is worked out
+    from a title meanwhile: without the memory that address can be another
+    card's page (an older card with the same title), and a page written
+    under it would be wrong for good."""
     empty = {"events": {}, "fights": {}}
     path = Path(path)
     if not path.exists():
@@ -379,7 +381,7 @@ def load_pages(path) -> dict:
         print(f"::warning title=Preview page memory unreadable::{path.name} could not be read ({e}). It is left "
               f"as it is, and so are the preview pages already published, the list of previews and the sitemap, "
               f"until it is fixed: restore it from the last commit where it was fine (see SETUP.md). Meanwhile "
-              f"only cards and bouts with no page yet get one, under the address their title gives them.")
+              f"no preview page is written, and the homepage and Discord link the list of all previews.")
         return {**empty, "unreadable": True}
     return {part: {str(k): v for k, v in (data.get(part) or {}).items()} for part in ("events", "fights")}
 
@@ -495,6 +497,13 @@ def save_pages(path, memory: dict) -> None:
     if not path.exists() or path.read_text(encoding="utf-8") != text:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+
+
+def link_page(ev: dict, memory: dict) -> str:
+    """The page a link to this card should go to (inside previews/): its
+    own page, or — while the memory is unreadable — the list of all
+    previews, which is always there (see load_pages)."""
+    return "index.html" if memory.get("unreadable") else page_of(ev, memory)
 
 
 def page_of(ev: dict, memory: dict | None = None) -> str:
@@ -957,8 +966,8 @@ def main():
 
     pages_path = Path(args.pages) if args.pages else out_dir.resolve().parent / "data" / PAGES_FILE
     memory = load_pages(pages_path)
-    # The memory file is damaged: leave everything that is there alone (see
-    # load_pages) and only write pages that do not exist yet.
+    # The memory file is damaged: write no page and leave everything that
+    # is there alone (see load_pages).
     frozen = bool(memory.get("unreadable"))
     plan = plan_pages(events, memory)
     remembered = {"events": dict(memory["events"]), "fights": dict(memory["fights"])}
@@ -973,7 +982,7 @@ def main():
     def write(page: str, text: str) -> None:
         written.add(page)
         path = out_dir / page
-        if frozen and path.exists():
+        if frozen:
             return
         if not path.exists() or path.read_text(encoding="utf-8") != text:
             path.write_text(text, encoding="utf-8")
@@ -1086,6 +1095,12 @@ def main():
         if fe["page"] not in written and (out_dir / fe["page"]).is_file():
             matchup_pages.append(fe["page"])
 
+    if frozen:
+        # No page was written: list only the pages that are there.
+        index_links = [l for l in index_links if (out_dir / l["filename"]).is_file()]
+        matchup_links = [m for m in matchup_links if (out_dir / m["filename"]).is_file()]
+        matchup_pages = [m for m in matchup_pages if (out_dir / m).is_file()]
+
     # Upcoming first (soonest first), then completed (most recent first)
     # (a called-off card is listed with the cards that are over)
     later = ("upcoming", "off")
@@ -1173,10 +1188,11 @@ h1 {{ font-size:28px; margin:0 0 8px; }}
     sitemap_path = out_dir.parent / "sitemap.xml"
     if frozen:
         # Without the memory, the list of previews and the sitemap would lose
-        # every page this run does not know; they stay as they are (written
-        # only if they are not there at all), and so does the damaged file,
-        # until a person has restored it.
-        print(f"Preview page memory unreadable: wrote only pages that did not exist yet; left "
+        # every page this run does not know; they stay as they are, and so
+        # does the damaged file, until a person has restored it. (Only if
+        # one of them is not there at all is it written, naming just the
+        # pages that are there.)
+        print(f"Preview page memory unreadable: wrote no preview page; left "
               f"{out_dir.name}/index.html, sitemap.xml and {pages_path.name} as they are.")
         if (out_dir / "index.html").exists() and sitemap_path.exists():
             return

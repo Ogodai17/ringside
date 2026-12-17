@@ -687,11 +687,13 @@ result) keeps working:
   send visitors on to the list of all previews, and leave the sitemap.
 - A yellow note **"Preview page memory unreadable"** means
   `data/preview_pages.json` was damaged (edited by hand, say). The daily run
-  then leaves that file exactly as it is, and leaves every preview page that
-  is already there, the list of previews and `sitemap.xml` alone too (so
-  results do not show on the preview pages meanwhile); only a card or bout
-  that has no page at all yet gets one, under the address its title gives
-  it. The note comes back on every run until the file is fixed. To fix it
+  then leaves that file exactly as it is, writes no preview page at all, and
+  leaves every preview page that is already there, the list of previews and
+  `sitemap.xml` alone too. So meanwhile results do not show on the preview
+  pages, a new card gets no preview page yet, and the homepage and Discord
+  posts link the list of all previews instead of a card's own page (a
+  Discord post made then keeps that link). The note comes back on every run
+  until the file is fixed. To fix it
   on GitHub: open `data/preview_pages.json` → **History**, open the last
   version before the damage → **Raw**, select all and copy. Then go back to
   the file, click the pencil (Edit), select all, paste, and **Commit

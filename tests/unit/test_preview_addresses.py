@@ -130,12 +130,17 @@ def test_the_memory_names_every_page_by_where_its_card_comes_from(site):
     assert (site.root / "data" / gp.PAGES_FILE).read_text(encoding="utf-8") == text   # nothing new: unchanged
 
 
-def test_an_unreadable_memory_gives_the_title_addresses_and_a_warning(site, capsys):
+def test_an_unreadable_memory_writes_no_page_links_the_list_and_warns(site, capsys):
+    """No address is worked out from a title while the memory is damaged:
+    it could be another card's page. The homepage links the list of all
+    previews (which is written if it is not there at all)."""
     (site.root / "data").mkdir()
     (site.root / "data" / gp.PAGES_FILE).write_text("{not json", encoding="utf-8")
-    site([CARD])
+    homepage = site([CARD])
     assert "Preview page memory unreadable" in capsys.readouterr().out
-    assert "ufc-fight-night-adesanya-vs-magomedov.html" in pages(site.root)
+    assert pages(site.root) == ["index.html"]
+    assert set(re.findall(r'href="previews/([^"]+)"', homepage)) == {"index.html"}
+    assert "previews/ufc-" not in (site.root / "sitemap.xml").read_text(encoding="utf-8")
 
 
 def test_an_unreadable_memory_is_never_written_over_and_published_pages_stay(site, capsys):
@@ -164,9 +169,10 @@ def test_an_unreadable_memory_is_never_written_over_and_published_pages_stay(sit
             assert (site.root / "previews" / p).read_bytes() == text, p
         assert (site.root / "previews" / "index.html").read_bytes() == index
         assert (site.root / "sitemap.xml").read_bytes() == sitemap
-        # a card with no page yet still gets one, so the homepage link leads somewhere
-        new_page = re.search(r'href="previews/(ufc-fight-night-hill-vs-ankalaev[^"]*)"', homepage).group(1)
-        assert new_page in pages(site.root)
+        # no page is written, not even for a card with none yet; the
+        # homepage links every card to the list of previews, which is there
+        assert set(pages(site.root)) == set(before) | {"index.html"}
+        assert set(re.findall(r'href="previews/([^"]+)"', homepage)) == {"index.html"}
 
     memory_file.write_text(good, encoding="utf-8")       # a person restores it from the last good commit
     homepage = site([RENAMED, new_card])
@@ -174,6 +180,7 @@ def test_an_unreadable_memory_is_never_written_over_and_published_pages_stay(sit
     assert "Adesanya vs Kopylov" in (site.root / "previews" / first).read_text(encoding="utf-8")
     assert json.loads(memory_file.read_text(encoding="utf-8"))["events"]["espn:600062700"]["page"] == first
     assert f'href="previews/{first}"' in site([RENAMED, new_card])
+    assert "ufc-fight-night-hill-vs-ankalaev.html" in pages(site.root)     # the new card gets its page now
 
 
 @pytest.mark.parametrize("part", ["events", "fights"])

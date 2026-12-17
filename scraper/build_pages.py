@@ -47,7 +47,12 @@ def static_fights_html() -> str:
     # it was first published under, also after a rename (see plan_pages in
     # generate_previews.py, which runs after this in the same job and works
     # them out the same way).
-    plan = gp.plan_pages(events, gp.load_pages(ROOT / "data" / gp.PAGES_FILE))
+    # While data/preview_pages.json is damaged no address is known for sure
+    # and no preview page is written: every card links to the list of all
+    # previews, and there is no main-event link (see gp.load_pages).
+    memory = gp.load_pages(ROOT / "data" / gp.PAGES_FILE)
+    frozen = bool(memory.get("unreadable"))
+    plan = gp.plan_pages(events, memory)
     # A card in the data files twice under the same source has one preview
     # page, built from its first listing; the other listing is not shown here
     # either (its main event's matchup page is never written).
@@ -60,12 +65,12 @@ def static_fights_html() -> str:
     for e in upcoming:
         title = f"{e.get('name','Event')}: {e['subtitle']}" if e.get("subtitle") else e.get("name", "Event")
         on = off_card.on_the_card(e)
-        page = plan["events"][gp.event_source(e)]
+        page = "index.html" if frozen else plan["events"][gp.event_source(e)]
         item = (f'<li><a href="previews/{html.escape(page)}">{html.escape(title)}</a> — '
                 f'{html.escape(gp.fmt_date(e.get("date","")))} · {len(on)} bout{"s" if len(on) != 1 else ""}.')
         # A matchup page exists only for the bouts the previews feature
         featured = gp.featured_fights(e)
-        if featured:
+        if featured and not frozen:
             main = featured[0]
             vs = f"{main['fighter_a']['name']} vs {main['fighter_b']['name']}"
             mpage = plan["fights"][gp.bout_key(e, main)]
