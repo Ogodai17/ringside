@@ -348,11 +348,17 @@ def bout_key(ev: dict, fight: dict) -> str:
 
 
 def load_pages(path) -> dict:
-    """The remembered page addresses (PAGES_FILE). Missing: none yet. A file
-    that can't be read is left alone for a person to look at; this run then
-    works as if nothing was remembered, which gives every card on the data
-    files the address its title gives it (the address it had before the
-    memory was kept) — and nothing is deleted."""
+    """The remembered page addresses (PAGES_FILE). Missing: none yet.
+
+    A file that is there but can't be read (damaged by a hand edit, say) is
+    never written over: it holds addresses and copies of finished cards that
+    exist nowhere else. This returns an empty memory marked "unreadable",
+    and every run says so with a yellow warning until the file is fixed.
+    While it is marked, main() leaves every page that is already there, the
+    list of previews, the sitemap and the file itself exactly as they are;
+    only a card or bout with no page at all yet gets one, under the address
+    its title gives it (so a new link on the homepage or on Discord leads
+    somewhere)."""
     empty = {"events": {}, "fights": {}}
     path = Path(path)
     if not path.exists():
@@ -361,13 +367,18 @@ def load_pages(path) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("not a JSON object")
+        for part in ("events", "fights"):
+            if not isinstance(data.get(part, {}), dict):
+                raise ValueError(f'"{part}" is not a JSON object')
     except (OSError, ValueError) as e:
-        print(f"::warning title=Preview page memory unreadable::{path.name} could not be read ({e}). Pages get the "
-              f"address their title gives them this run.")
-        return empty
+        print(f"::warning title=Preview page memory unreadable::{path.name} could not be read ({e}). It is left "
+              f"as it is, and so are the preview pages already published, the list of previews and the sitemap, "
+              f"until it is fixed: restore it from the last commit where it was fine (see SETUP.md). Meanwhile "
+              f"only cards and bouts with no page yet get one, under the address their title gives them.")
+        return {**empty, "unreadable": True}
     out = {}
     for part in ("events", "fights"):
-        got = data.get(part) if isinstance(data.get(part), dict) else {}
+        got = data.get(part) or {}
         out[part] = {str(k): v for k, v in got.items()
                      if isinstance(v, dict) and isinstance(v.get("page"), str) and _safe_page(v["page"])}
     return out
@@ -880,6 +891,9 @@ def main():
 
     pages_path = Path(args.pages) if args.pages else out_dir.resolve().parent / "data" / PAGES_FILE
     memory = load_pages(pages_path)
+    # The memory file is damaged: leave everything that is there alone (see
+    # load_pages) and only write pages that do not exist yet.
+    frozen = bool(memory.get("unreadable"))
     plan = plan_pages(events, memory)
     remembered = {"events": dict(memory["events"]), "fights": dict(memory["fights"])}
 
@@ -893,6 +907,8 @@ def main():
     def write(page: str, text: str) -> None:
         written.add(page)
         path = out_dir / page
+        if frozen and path.exists():
+            return
         if not path.exists() or path.read_text(encoding="utf-8") != text:
             path.write_text(text, encoding="utf-8")
 
@@ -1076,8 +1092,20 @@ h1 {{ font-size:28px; margin:0 0 8px; }}
 </body>
 </html>"""
 
-    with open(out_dir / "index.html", "w", encoding="utf-8") as f:
-        f.write(index_html)
+    sitemap_path = out_dir.parent / "sitemap.xml"
+    if frozen:
+        # Without the memory, the list of previews and the sitemap would lose
+        # every page this run does not know; they stay as they are (written
+        # only if they are not there at all), and so does the damaged file,
+        # until a person has restored it.
+        print(f"Preview page memory unreadable: wrote only pages that did not exist yet; left "
+              f"{out_dir.name}/index.html, sitemap.xml and {pages_path.name} as they are.")
+        if (out_dir / "index.html").exists() and sitemap_path.exists():
+            return
+
+    if not (frozen and (out_dir / "index.html").exists()):
+        with open(out_dir / "index.html", "w", encoding="utf-8") as f:
+            f.write(index_html)
 
     # Pages are never deleted: an address that was published keeps working
     # (see plan_pages). A page this script does not know (one written before
@@ -1094,7 +1122,6 @@ h1 {{ font-size:28px; margin:0 0 8px; }}
                           if 'http-equiv="refresh"' not in (out_dir / rel).read_text(encoding="utf-8", errors="replace")]
 
     # Regenerate sitemap.xml with all preview URLs
-    sitemap_path = out_dir.parent / "sitemap.xml"
     static_pages = [
         ("", "daily", "1.0"),
         ("about.html", "monthly", "0.6"),
@@ -1128,9 +1155,13 @@ h1 {{ font-size:28px; margin:0 0 8px; }}
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
         + "\n".join(sitemap_urls) + "\n</urlset>\n"
     )
+    if frozen and sitemap_path.exists():
+        return
     with open(sitemap_path, "w", encoding="utf-8") as f:
         f.write(sitemap_xml)
     print(f"✓ Updated sitemap.xml with {len(sitemap_urls)} URLs")
+    if frozen:
+        return
 
     save_pages(pages_path, remembered)
     print(f"\n✓ Generated {len(index_links)} event pages, {len(matchup_links)} matchup pages + index in {out_dir}/")

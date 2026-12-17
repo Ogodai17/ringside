@@ -685,10 +685,18 @@ result) keeps working:
   without a date), its page and its matchup pages become small pages that
   send visitors on to the list of all previews, and leave the sitemap.
 - A yellow note **"Preview page memory unreadable"** means
-  `data/preview_pages.json` was damaged (edited by hand, say). That run
-  gives the cards in the data files their title addresses and deletes
-  nothing. Restore the file from the commit before (GitHub → the file →
-  History) and the next run carries on.
+  `data/preview_pages.json` was damaged (edited by hand, say). The daily run
+  then leaves that file exactly as it is, and leaves every preview page that
+  is already there, the list of previews and `sitemap.xml` alone too (so
+  results do not show on the preview pages meanwhile); only a card or bout
+  that has no page at all yet gets one, under the address its title gives
+  it. The note comes back on every run until the file is fixed. To fix it
+  on GitHub: open `data/preview_pages.json` → **History**, open the last
+  version before the damage → **Raw**, select all and copy. Then go back to
+  the file, click the pencil (Edit), select all, paste, and **Commit
+  changes**. (The daily runs do not change the file while it is damaged, so
+  that version is still the right one.) The next run carries on from there
+  and brings every page up to date.
 
 **Once, by hand: tell Google about the site**
 

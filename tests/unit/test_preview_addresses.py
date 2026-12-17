@@ -138,6 +138,52 @@ def test_an_unreadable_memory_gives_the_title_addresses_and_a_warning(site, caps
     assert "ufc-fight-night-adesanya-vs-magomedov.html" in pages(site.root)
 
 
+def test_an_unreadable_memory_is_never_written_over_and_published_pages_stay(site, capsys):
+    """A damaged memory file (a hand edit left a stray comma) holds the only
+    record of every address and of every finished card's copy. The run must
+    not write over it, nor touch a page, the list of previews or the sitemap
+    that are already there; it says so on every run until the file is
+    restored, and the next run after that carries on as if nothing happened."""
+    site([CARD])
+    first = "ufc-fight-night-adesanya-vs-magomedov.html"
+    memory_file = site.root / "data" / gp.PAGES_FILE
+    good = memory_file.read_text(encoding="utf-8")
+    damaged = good.rstrip()[:-1] + ",}\n"
+    memory_file.write_text(damaged, encoding="utf-8")
+    before = {p: (site.root / "previews" / p).read_bytes() for p in pages(site.root)}
+    index = (site.root / "previews" / "index.html").read_bytes()
+    sitemap = (site.root / "sitemap.xml").read_bytes()
+    capsys.readouterr()
+
+    new_card = ufc(600062800, "Hill vs Ankalaev", "2099-12-12", fight("Jamahal Hill", "Magomed Ankalaev", "fnew"))
+    for _ in range(2):                                   # it says so on every run, not only the first
+        homepage = site([RENAMED, new_card])
+        assert "Preview page memory unreadable" in capsys.readouterr().out
+        assert memory_file.read_text(encoding="utf-8") == damaged
+        for p, text in before.items():
+            assert (site.root / "previews" / p).read_bytes() == text, p
+        assert (site.root / "previews" / "index.html").read_bytes() == index
+        assert (site.root / "sitemap.xml").read_bytes() == sitemap
+        # a card with no page yet still gets one, so the homepage link leads somewhere
+        new_page = re.search(r'href="previews/(ufc-fight-night-hill-vs-ankalaev[^"]*)"', homepage).group(1)
+        assert new_page in pages(site.root)
+
+    memory_file.write_text(good, encoding="utf-8")       # a person restores it from the last good commit
+    homepage = site([RENAMED, new_card])
+    assert "Preview page memory unreadable" not in capsys.readouterr().out
+    assert "Adesanya vs Kopylov" in (site.root / "previews" / first).read_text(encoding="utf-8")
+    assert json.loads(memory_file.read_text(encoding="utf-8"))["events"]["espn:600062700"]["page"] == first
+    assert f'href="previews/{first}"' in site([RENAMED, new_card])
+
+
+@pytest.mark.parametrize("part", ["events", "fights"])
+def test_a_memory_whose_parts_are_damaged_counts_as_unreadable(tmp_path, capsys, part):
+    path = tmp_path / gp.PAGES_FILE
+    path.write_text(json.dumps({"events": {}, "fights": {}, part: ["damaged"]}), encoding="utf-8")
+    assert gp.load_pages(path).get("unreadable")
+    assert "Preview page memory unreadable" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("bad", ["../index.html", "/etc/x.html", "fights/../../x.html", "index.html", "A B.html", "x.htm"])
 def test_the_memory_can_never_send_a_page_outside_the_previews_folder(tmp_path, bad):
     path = tmp_path / gp.PAGES_FILE
