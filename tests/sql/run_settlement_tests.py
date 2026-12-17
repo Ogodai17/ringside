@@ -2456,6 +2456,24 @@ def test_the_fan_vote_counts_only_cards_that_could_be_made_now(w):
     assert w.db.value("select count(*) from public.fan_scores") == len(rows)            # nothing deleted
 
 
+def test_a_card_saved_before_the_start_still_counts(w):
+    """Deliberately counted: fan_score_counts() leaves out only cards on a
+    cancelled bout and for rounds the fight didn't have. Such early cards can
+    only be from before this version (submit_score now refuses them). A
+    clock check in the reader would hide them only until the start, which
+    is also when the site first shows the fan vote, so it would change
+    nothing; a check on when the card was saved would lean on start times,
+    which move. SETUP.md says only the first two stop counting."""
+    w.player(1)
+    w.fight("fpre", promotion="UFC", event="UFC Early", starts="+2 days")
+    w.db.run(f"insert into public.fan_scores (fight_key, round, user_id, pick) values ('fpre', 1, '{uid(1)}', 'b108');")
+    summary = lambda: w.db.rows("select * from public.score_summary(array['fpre'])", "set role anon;")
+    assert summary() == [{"fight_key": "fpre", "round": 1, "pick": "b108", "n": 1}]
+    w.db.run("update public.fights set starts_at = now() - interval '1 hour', event_date = current_date"
+             " where fight_key = 'fpre';")
+    assert summary() == [{"fight_key": "fpre", "round": 1, "pick": "b108", "n": 1}]
+
+
 def post(n, key, side="a", body="he wins this"):
     return as_player(n) + f"select public.post_take({lit(key)}, {lit(side)}, {lit(body)});"
 

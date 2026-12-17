@@ -513,9 +513,11 @@ What changes:
   that drops off a card after the start can still be scored: on fight day
   one bad read of a page must not shut fans out of a live fight), never
   for a cancelled bout, and only for rounds the fight had (a ONE fight is
-  scored as a whole; a fight stopped in round 2 has no round 3). Cards saved earlier that break these rules
-  stay in the table but no longer count in the fan vote or the Discord
-  feed's "robbery" tag. On the site a turned-down card says why ("Saved on
+  scored as a whole; a fight stopped in round 2 has no round 3). Cards
+  saved earlier on a cancelled bout, or for a round the fight didn't
+  have, stay in the table but no longer count in the fan vote or the
+  Discord feed's "robbery" tag. A card saved before its event started
+  (possible before this version) still counts. On the site a turned-down card says why ("Saved on
   this device — scorecards open when the event starts").
 - **Hot Takes** can't be deleted once the event has started (before, a take
   that turned out wrong could be deleted in the hours before it was

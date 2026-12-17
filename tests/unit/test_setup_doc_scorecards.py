@@ -22,3 +22,12 @@ def test_it_does_not_promise_scorecards_only_on_listed_bouts():
     bullet = scorecard_bullet()
     assert "sync job has listed" not in bullet
     assert "a bout that drops off a card after the start can still be scored" in bullet
+
+
+def test_it_names_only_the_old_cards_that_really_stop_counting():
+    """fan_score_counts() leaves out cards on a cancelled bout and for rounds
+    the fight didn't have; a card saved before the start still counts."""
+    bullet = scorecard_bullet()
+    assert "break these rules" not in bullet
+    assert "saved earlier on a cancelled bout, or for a round the fight didn't have" in bullet
+    assert "A card saved before its event started (possible before this version) still counts." in bullet

@@ -393,8 +393,10 @@ begin
 end $$;
 
 -- The two fan-vote readers count only cards that fan_score_counts() accepts,
--- so cards saved before these checks existed (or for a round a later result
--- shows the fight never reached) are left out too. Nothing is deleted.
+-- so cards on a cancelled bout, or for a round the fight didn't have (also
+-- one a later result shows it never reached), are left out, whenever they
+-- were saved. Cards saved before the start (only possible before this
+-- version) still count. Nothing is deleted.
 create or replace function public.score_summary(p_fights text[])
 returns table (fight_key text, round smallint, pick text, n bigint)
 language sql stable security definer set search_path = public as $$
