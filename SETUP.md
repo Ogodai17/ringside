@@ -587,11 +587,14 @@ this is what the site does and what the yellow notes mean.
   than the real first bout, people could pick a bout that has already begun.
 - **"ONE start time not used"**: the page's times don't fit its date, so
   the card closes at 00:00 UTC on its day. The same note comes when a card
-  already on its day (or past it) is read again and its page now shows
-  another day, even just one day later or earlier: the card keeps its saved
-  day, the page's time is not used, and the card closes at 00:00 UTC on its
-  saved day (or at its saved start, if that was earlier). Check the date on
-  the event page.
+  that is no longer on onefc.com's events list (this usually happens on
+  fight day) is read again and its page now shows another day, even just
+  one day later or earlier: the card keeps its saved day, the page's time
+  is not used, and the card closes at 00:00 UTC on its saved day (or at its
+  saved start, if that was earlier). Check the date on the event page.
+  A card still on the events list whose page moves to another day is taken
+  as postponed: it gets the new day and the new time, with no note, and
+  picks on it open again until then.
 - **"ONE page read the old way"**: the event page had no bout blocks, so
   its bouts were paired by the order of the fighter links. Compare the card
   on the site with onefc.com; the page layout has probably changed.
