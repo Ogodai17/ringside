@@ -125,3 +125,51 @@ def test_the_warning_names_the_damaged_entry(tmp_path, capsys):
     assert gp.load_pages(path).get("unreadable")
     assert "espn:111" in capsys.readouterr().out
 
+
+GONE = ufc(999, "Gone vs Away", "2026-11-01", fight("Old One", "Old Two", "kold"))
+
+
+@pytest.mark.parametrize("last", [
+    pytest.param({"fights": [1]}, id="a bout that is a number"),
+    pytest.param({"fights": [{"key": "z"}]}, id="a bout with no fighters"),
+    pytest.param({"fights": [{"key": "z", "fighter_a": {"name": "A"}, "fighter_b": "B"}]}, id="a fighter that is text"),
+    pytest.param({"fights": [{"key": "z", "fighter_a": {"name": "A"}, "fighter_b": {"name": None}}]}, id="no name"),
+    pytest.param({"fights": "none"}, id="bouts not a list"),
+    pytest.param(["fights"], id="not an object"),
+    pytest.param({"name": 5, "fights": []}, id="card name a number"),
+])
+def test_a_damaged_copy_of_a_finished_card_counts_as_unreadable_and_never_stops_the_run(site, capsys, last):
+    """The copy is only read when the card has left the data. Before, a bad
+    one crashed the previews step, and with it the daily save of the data,
+    the database sync and Discord, on every run."""
+    site([finished(GONE)], today=date(2026, 11, 2))
+    site([CARD], today=date(2026, 12, 17))               # the card has left the data
+    damaged = damage(site, lambda d: d["events"]["espn:999"].update(last=last))
+    capsys.readouterr()
+    site([CARD], today=date(2026, 12, 18))               # no crash
+    assert "Preview page memory unreadable" in capsys.readouterr().out
+    assert site.memory.read_text(encoding="utf-8") == damaged
+
+
+def test_a_finished_card_whose_page_cannot_be_built_is_left_as_it_is(site, capsys, monkeypatch):
+    """A second guard: whatever goes wrong building the page of a card that
+    has left the data, the run carries on (the daily save comes after it)
+    and that page stays exactly as it is."""
+    site([finished(GONE)], today=date(2026, 11, 2))
+    gone_page = "ufc-fight-night-gone-vs-away.html"
+    before = site.page(gone_page)
+    real = gp.build_preview_html
+
+    def broken(event, *a, **k):
+        if event.get("subtitle") == "Gone vs Away":
+            raise KeyError("fighter_a")
+        return real(event, *a, **k)
+    monkeypatch.setattr(gp, "build_preview_html", broken)
+    capsys.readouterr()
+    site([CARD], today=date(2026, 12, 17))
+    out = capsys.readouterr().out
+    assert "Preview page not rebuilt" in out and "Gone vs Away" in out
+    assert site.page(gone_page) == before
+    assert json.loads(site.memory.read_text(encoding="utf-8"))["events"]["espn:999"]["last"]["fights"]
+    sitemap = (site.root / "sitemap.xml").read_text(encoding="utf-8")
+    assert f"previews/{gone_page}<" in sitemap

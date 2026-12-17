@@ -400,6 +400,35 @@ def _entry_problem(part: str, entry) -> str:
     for field in ("title", "date", "left", "event"):
         if field in entry and not isinstance(entry[field], str):
             return f'has a "{field}" that is not text'
+    if part == "events" and "last" in entry:
+        problem = _copy_problem(entry["last"])
+        if problem:
+            return f"has a copy of the finished card that {problem}"
+    return ""
+
+
+def _copy_problem(last) -> str:
+    """What is wrong with the copy of a finished card ("last", made by
+    snapshot()) — "" if it has the shape the page builder needs."""
+    if not isinstance(last, dict):
+        return "is not a JSON object"
+    for field in ("name", "subtitle", "date", "start", "venue", "status", "promotion", "url"):
+        if last.get(field) is not None and not isinstance(last[field], str):
+            return f'has a "{field}" that is not text'
+    fights = last.get("fights")
+    if not isinstance(fights, list):
+        return "has no list of bouts"
+    for n, f in enumerate(fights, 1):
+        if not isinstance(f, dict):
+            return f"has a bout {n} that is not a JSON object"
+        if f.get("key") is not None and not isinstance(f["key"], str):
+            return f"has a bout {n} whose key is not text"
+        if f.get("result") is not None and not isinstance(f["result"], dict):
+            return f"has a bout {n} whose result is not a JSON object"
+        for side in ("fighter_a", "fighter_b"):
+            fighter = f.get(side)
+            if not isinstance(fighter, dict) or not isinstance(fighter.get("name"), str):
+                return f"has a bout {n} without a fighter's name"
     return ""
 
 
@@ -1012,9 +1041,21 @@ def main():
         if src in present:
             continue
         last = entry.get("last")
-        if isinstance(last, dict) and isinstance(last.get("fights"), list):
+        if last is not None:
             event = dict(last)
-            render(event, src, entry["page"])
+            try:
+                render(event, src, entry["page"])
+            except Exception as e:  # noqa: BLE001 — never stop the daily save over one old page
+                # load_pages checked the copy's shape, so this should never
+                # happen; if it does, the page stays exactly as it is and the
+                # run carries on (the data is saved after this step).
+                print(f"::warning title=Preview page not rebuilt::{entry.get('title') or src}: its page "
+                      f"{entry['page']} could not be built from the copy kept of the finished card "
+                      f"({type(e).__name__}: {e}). The page is left exactly as it is.")
+                if (out_dir / entry["page"]).is_file():
+                    index_links.append({"title": entry.get("title") or "Fight card", "filename": entry["page"],
+                                        "fights": None, "status": "completed", "date": entry.get("date", "")})
+                continue
             index_links.append({"title": event_title(event), "filename": entry["page"],
                                 "fights": len(shown_fights(event)), "status": card_state(event),
                                 "date": event.get("date", "")})
