@@ -85,6 +85,16 @@ def test_the_structured_data_is_complete_and_true():
     assert [p["name"] for p in ld["performer"]] == ["Aa Bb", "Cc Dd", "Ee Ff", "Gg Hh"]
 
 
+@pytest.mark.parametrize("disciplines,sport", [
+    (["mma", "mma"], "Mixed Martial Arts"), (["kb"], "Kickboxing"), (["unknown", None], "Mixed Martial Arts"),
+    (["mt", "mma", "mt"], ["Muay Thai", "Mixed Martial Arts"]),
+])
+def test_the_sport_is_spelled_out(disciplines, sport):
+    ev = card(*[fight(f"A{i} X", f"B{i} Y", discipline=d) for i, d in enumerate(disciplines)])
+    assert head(gp.build_preview_html(ev, 0))[1]["sport"] == sport
+    assert head(gp.build_matchup_html(ev, ev["fights"][0], "x.html"))[1]["sport"] == (sport if isinstance(sport, str) else sport[0])
+
+
 def test_cancelled_and_off_card_bouts_are_not_named_as_performers():
     ev = card(fight("Aa Bb", "Cc Dd", result=dict(VOID)), fight("Ee Ff", "Gg Hh", missing=dict(MARK)), fight("Ii Jj", "Kk Ll"))
     assert [p["name"] for p in head(gp.build_preview_html(ev, 0))[1]["performer"]] == ["Ii Jj", "Kk Ll"]

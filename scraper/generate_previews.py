@@ -487,14 +487,17 @@ def card_state(event: dict) -> str:
     return "upcoming"
 
 
+# The sport, spelled out, for search engines ("MMA" is how the pages show it)
+SPORT_NAMES = {"mma": "Mixed Martial Arts", "mt": "Muay Thai", "kb": "Kickboxing", "grappling": "Grappling"}
+
+
 def _sport(fights: list) -> str | list:
     names = []
     for f in fights:
-        d = f.get("discipline", "mma")
-        label = DISC_LABELS[d if d in DISC_LABELS and d != "unknown" else "mma"]
+        label = SPORT_NAMES.get(f.get("discipline"), SPORT_NAMES["mma"])
         if label not in names:
             names.append(label)
-    names = names or [DISC_LABELS["mma"]]
+    names = names or [SPORT_NAMES["mma"]]
     return names[0] if len(names) == 1 else names
 
 
