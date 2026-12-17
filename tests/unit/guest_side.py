@@ -20,13 +20,15 @@ import sync_db
 TEMPLATE = Path(__file__).resolve().parents[2] / "templates" / "index.html"
 # resolveResults() and everything it needs to turn a data-file fight into the
 # object it settles against
-FUNCTIONS = ("payoutFor", "esc", "hashName", "genOdds", "fightKey", "pickSide", "mapFight", "resolveResults")
+FUNCTIONS = ("payoutFor", "esc", "hashName", "genOdds", "fightKey", "pickSide", "mapFight",
+             "judgeBet", "resultSig", "correctBet", "resolveResults")
 START_BALANCE = 5000
 STAKE = 100
 
 _DRIVER = """
 const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 let user = null, balance = input.balance, bets = input.bets, events = [];
+if(input.now) Date.now = () => input.now;   // the visit's clock, when a test sets one
 function save(){}
 function updateBal(){}
 %s
@@ -84,6 +86,20 @@ def settle(event: dict, fight: dict, picks: list[dict], signed_in: bool = False)
     if signed_in:
         script = script.replace("let user = null", "let user = {id: 'someone'}")
     return run_node(script, {"balance": START_BALANCE - STAKE * len(bets), "bets": bets, "events": [event]})
+
+
+def visit(events: list[dict], bets: list[dict], balance: int, now: str | None = None) -> dict:
+    """One visit to the site by a guest who has `bets` saved (as returned by
+    settle() or a previous visit) and `balance`: runs resolveResults() on
+    `events` (data-file shape) and returns {"balance": ..., "bets": [...]}.
+    now: the visit's clock, e.g. "2026-12-16T10:00:00Z" (default: the real one)."""
+    from datetime import datetime
+    source = TEMPLATE.read_text(encoding="utf-8")
+    script = _DRIVER % "\n".join(js_function(name, source) for name in FUNCTIONS)
+    given = {"balance": balance, "bets": bets, "events": events}
+    if now:
+        given["now"] = int(datetime.fromisoformat(now.replace("Z", "+00:00")).timestamp() * 1000)
+    return run_node(script, given)
 
 
 def run_node(script: str, given: dict):

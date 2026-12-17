@@ -36,6 +36,7 @@ import difflib
 import json
 import re
 import unicodedata
+from datetime import date
 from pathlib import Path
 
 SIDES = ("fighter_a", "fighter_b")
@@ -411,8 +412,10 @@ def _carry(f: dict, s: dict, keep_main_event: bool) -> None:
             if k in s:
                 f[k] = s[k]
 
+    # ("missing" is the mark of a bout the page had stopped showing — see
+    # scraper/off_card.py. This bout is on the page, so the mark is not kept.)
     for k, v in s.items():
-        if k in SIDES or k in _ODDS_FIELDS or k in ("key", "result", "main_event"):
+        if k in SIDES or k in _ODDS_FIELDS or k in ("key", "result", "main_event", "missing"):
             continue
         if k not in f:
             f[k] = v
@@ -426,6 +429,22 @@ def _carry(f: dict, s: dict, keep_main_event: bool) -> None:
         f["result"] = old_r
 
 
+def keep_first_id(fresh_ev: dict, saved_ev: dict) -> None:
+    """Remember the id a card was FIRST saved under, when the source has
+    since moved it to another one (a new onefc.com address, a new ESPN
+    number — see find_moved_event). The card itself goes on under its new
+    id ("source_id", which is how the next run finds it again); the first
+    one is kept as "first_source_id" and never changes after that, however
+    often the card moves. The Discord feed files the card under it
+    (discord_feed.event_source), so a card that moves is not announced a
+    second time. A card that never moved has no "first_source_id"."""
+    first = _text(saved_ev.get("first_source_id")) or event_id(saved_ev)
+    if first and first != event_id(fresh_ev):
+        fresh_ev["first_source_id"] = first
+    else:
+        fresh_ev.pop("first_source_id", None)
+
+
 def merge_card(fresh_ev: dict, saved_ev: dict, ids_follow_spelling: bool) -> dict:
     """Bring what the saved card knows into the freshly read card of the
     same event. Changes fresh_ev's bouts in place:
@@ -435,7 +454,9 @@ def merge_card(fresh_ev: dict, saved_ev: dict, ids_follow_spelling: bool) -> dic
         bout is turned back, result and all);
       * names, records, labels and the order of the card are the page's;
       * a saved result, sportsbook line and fighter details the fresh read
-        lacks are kept.
+        lacks are kept;
+      * a saved bout that was cancelled is not matched with a live bout on
+        the page (see below): the page's bout is then new.
 
     Bouts that are new get no key here (see give_first_keys). Saved bouts
     that are not on the fresh card are NOT added back — the caller decides
@@ -443,20 +464,70 @@ def merge_card(fresh_ev: dict, saved_ev: dict, ids_follow_spelling: bool) -> dic
       {"pairs":  [(fresh fight, saved fight, how, flipped), …]  — see match_bouts,
        "new":    fresh fights that are no saved bout,
        "unseen": saved fights that are on no fresh bout,
-       "renamed": [(old name, new name), …] fighters whose name changed}"""
+       "renamed": [(old name, new name), …] fighters whose name changed,
+       "corrected": [(fresh fight, saved result, new result), …] bouts whose
+                    saved result the source has changed (see _result_changed)}"""
+    keep_first_id(fresh_ev, saved_ev)
     fresh = [f for f in fresh_ev.get("fights") or [] if isinstance(f, dict)]
     saved = [s for s in saved_ev.get("fights") or [] if isinstance(s, dict)]
-    pairs, unseen = match_bouts(fresh, saved, ids_follow_spelling)
+    # A saved bout that was cancelled is finished business: its picks were
+    # refunded, and a refund can't be taken back. If the same two fighters
+    # are on the page again as a live bout, that is a NEW bout — it gets its
+    # own key and can take picks — and the cancelled one stays as it is. So
+    # cancelled bouts are kept out of the matching, except against a bout
+    # the page itself shows as cancelled (the same bout, still cancelled).
+    live_saved = [s for s in saved if not _is_void(s)]
+    pairs, unseen = match_bouts(fresh, live_saved, ids_follow_spelling)
+    void_saved = [s for s in saved if _is_void(s)]
+    if void_saved:
+        paired = {id(f) for f, _s, _how, _flipped in pairs}
+        more, still_void = match_bouts([f for f in fresh if id(f) not in paired and _is_void(f)], void_saved, ids_follow_spelling)
+        pairs, unseen = pairs + more, unseen + still_void
+        # both lists back in the order of the cards they came from
+        pairs.sort(key=lambda p: next(i for i, f in enumerate(fresh) if f is p[0]))
+        unseen.sort(key=lambda s: next(i for i, x in enumerate(saved) if x is s))
     page_names_main_event = any(f.get("main_event") for f in fresh)
-    renamed = []
+    renamed, corrected = [], []
     for f, s, _how, flipped in pairs:
         if flipped:
             mirror(f)
         renamed += [(_name(s.get(side)), _name(f.get(side))) for side in SIDES
                     if _name(s.get(side)) and _name(f.get(side)) and _name(s.get(side)) != _name(f.get(side))]
         _carry(f, s, keep_main_event=not page_names_main_event)
+        if _result_changed(s.get("result"), f.get("result")):
+            corrected.append((f, s["result"], f["result"]))
     paired = {id(f) for f, _s, _how, _flipped in pairs}
-    return {"pairs": pairs, "new": [f for f in fresh if id(f) not in paired], "unseen": unseen, "renamed": renamed}
+    return {"pairs": pairs, "new": [f for f in fresh if id(f) not in paired], "unseen": unseen, "renamed": renamed,
+            "corrected": corrected}
+
+
+_RESULT_FIELDS = ("winner", "method", "round", "finish")
+
+
+def _result_changed(old, new) -> bool:
+    """Did a saved result (not a cancellation) give way to a different one?
+    After the merge the fresh result is always what the page says — a saved
+    result is only kept when the page has none, or when it was a
+    cancellation (_carry) — so this is a source putting its result right."""
+    if not (isinstance(old, dict) and isinstance(new, dict)) or old.get("winner") in (None, "void"):
+        return False
+    return any(old.get(k) != new.get(k) for k in _RESULT_FIELDS)
+
+
+def describe_result(fight: dict, r: dict) -> str:
+    """'Efe Caliskan won by KO/TKO in round 2' — for the run's log."""
+    w = r.get("winner")
+    if w == "draw":
+        text = r.get("method") or "draw"
+    else:
+        text = f"{_name(fight.get('fighter_a' if w == 'a' else 'fighter_b')) or w} won"
+        text += f" by {r['method']}" if r.get("method") else " (finish type unknown)" if r.get("finish") else ""
+    return text + (f" in round {r['round']}" if r.get("round") else "")
+
+
+def _is_void(fight: dict) -> bool:
+    r = fight.get("result")
+    return isinstance(r, dict) and r.get("winner") == "void"
 
 
 def vs(fight: dict) -> str:
@@ -477,6 +548,17 @@ def say_what_changed(report: dict, promotion: str, event_name: str) -> None:
                   f"made before the change are on the wrong fight.")
     for old, new in report["renamed"]:
         print(f"  [name changed on the page] {event_name}: \"{old}\" is now \"{new}\" (same fight, same key)")
+    # A result the source put right. The data file takes the new one; the
+    # database settles the picks on it again (settle_all in setup.sql) and
+    # visitors' browsers do the same for their own picks. Discord has
+    # already posted the card's results and does not post again, so the
+    # owner is told here, to tell players if it matters.
+    for f, old_r, new_r in report.get("corrected", []):
+        print(f"::notice title={promotion} result corrected::{event_name}: {vs(f)} ({f.get('key')}) was "
+              f"\"{describe_result(f, old_r)}\", now \"{describe_result(f, new_r)}\". Picks already settled on it are "
+              f"settled again (if that is within 14 days of the fight): winnings are taken back in this run, payouts "
+              f"wait until the new result has stood for 12 hours. "
+              f"Discord does not post the change — tell players if it matters.")
     # One fighter stays and the other is replaced: say so, it explains a new key.
     for s in report["unseen"]:
         for f in report["new"]:
@@ -526,6 +608,69 @@ def load_saved(path: Path, default_promo: str) -> list[dict] | None:
 
 def keys_in(events) -> set:
     return {f["key"] for ev in events or [] for f in _fights(ev) if f.get("key")}
+
+
+# ── keys that must not be given out again ───────────────────────────────────
+#
+# A cancelled bout keeps its key in the data file for as long as its card is
+# in the file, and no new bout is given a key that is in a file. But a card
+# leaves the file 14 days after its day — and the database never forgets:
+# the row of a cancelled bout stays "cancelled" for good, and a bout with a
+# result takes no picks. If the same two fighters are booked again weeks
+# later on a card with the same name (every UFC Fight Night is called "UFC
+# Fight Night"), the formula would give the new bout the old key again, and
+# signed-in players would be told "Betting is closed" on a bout that is open.
+#
+# So when a cancelled bout leaves a data file, its key is written to a small
+# list in the same file — "retired_keys": {key: the day it left} — and stays
+# there for RETIRED_DAYS. A key on the list counts as in use: the new bout
+# gets the formula's next answer instead ("|2", see give_first_keys) and a
+# fresh, open row in the database.
+
+RETIRED_DAYS = 365      # how long the key of a cancelled bout stays on the list after its card left the file
+
+
+def load_retired(path: Path) -> dict:
+    """The "retired_keys" list of a data file as {key: day}. Empty when there
+    is no file, no list, or something else where the list should be."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    listed = data.get("retired_keys") if isinstance(data, dict) else None
+    if not isinstance(listed, dict):
+        return {}
+    return {key: day for key, day in listed.items() if isinstance(key, str) and key and isinstance(day, str)}
+
+
+def retire_keys(saved_events, kept_events, retired: dict, today: date) -> dict:
+    """The "retired_keys" list to write with a data file.
+
+    saved_events  the file's events as the run found them
+    kept_events   the events the run is about to write
+    retired       the list as the run found it (load_retired)
+
+    Every cancelled bout that was in the file and is not in it any more is
+    put on the list under today's date; entries older than RETIRED_DAYS are
+    dropped (an entry whose date can't be read is dated today, so it ages
+    out too). A key that is in the file again is not on the list."""
+    in_file = keys_in(kept_events)
+    out = {}
+    for key, day in retired.items():
+        try:
+            age = (today - date.fromisoformat(day)).days
+        except ValueError:
+            day, age = today.isoformat(), 0
+        if age <= RETIRED_DAYS and key not in in_file:
+            out[key] = day
+    for ev in saved_events or []:
+        for f in _fights(ev):
+            key = f.get("key")
+            if isinstance(key, str) and key and _is_void(f) and key not in in_file and key not in out:
+                out[key] = today.isoformat()
+                print(f"  [key retired] {ev.get('name') or 'Event'}: the cancelled bout {vs(f)} has left the data file; "
+                      f"its key {key} is not given to another bout for {RETIRED_DAYS} days")
+    return out
 
 
 def find_event(fresh_ev: dict, saved_events: list[dict]) -> dict | None:
@@ -601,10 +746,13 @@ def say_moved(promotion: str, fresh_ev: dict, saved_ev: dict) -> None:
           f"same card: its bouts keep their keys and the picks on them. If it is a different card, tell the developer.")
 
 
-def give_first_keys(events: list[dict], default_promo: str, taken: set, file_promo: str | None = None) -> int:
+def give_first_keys(events: list[dict], default_promo: str, taken: set, file_promo: str | None = None,
+                    retired: dict | None = None) -> int:
     """Give every fight that has no key yet its first one, and return how
     many were given. `taken` is every key already in use (in both data files
     as they were saved, plus the ones given here; it is added to).
+    `retired` is the keys of cancelled bouts that have left the files
+    ({key: day}, see retire_keys): they count as in use as well.
 
     The first key is what the formula has always given for the names shown,
     so the database, saved picks and pages still open in a browser agree on
@@ -622,11 +770,19 @@ def give_first_keys(events: list[dict], default_promo: str, taken: set, file_pro
             a, b = _name(f.get("fighter_a")), _name(f.get("fighter_b"))
             if f.get("key") or not (a and b):
                 continue
-            n, key = 1, fight_key(promo, name, a, b)
-            while key in taken:
+            n, key, tried = 1, fight_key(promo, name, a, b), []
+            while key in taken or key in (retired or {}):
+                tried.append(key)
                 n += 1
                 key = fight_key(promo, name, a, b, again=n)
-            if n > 1:
+            if tried and all(k in (retired or {}) and k not in taken for k in tried):
+                # Expected, and nothing to do: the same two fighters were on
+                # an earlier card of this name and that bout was cancelled.
+                print(f"::notice title={promo} cancelled bout booked again::{name}: \"{a} v {b}\" was on an earlier card "
+                      f"of this name and was cancelled there (key {tried[0]}, picks refunded; that card left the data "
+                      f"file on {(retired or {}).get(tried[0])}). This is a new bout: it was given the key {key}, so it "
+                      f"can take picks.")
+            elif n > 1:
                 print(f"::warning title={promo} fight key already in use::{name}: \"{a} v {b}\" is a new bout, but "
                       f"its usual key {fight_key(promo, name, a, b)} belongs to another fight. It was given {key} "
                       f"instead, so the two can't share picks or a result. (If many bouts of one card say this in "

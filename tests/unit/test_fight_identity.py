@@ -137,6 +137,97 @@ def test_a_new_bout_whose_key_belongs_to_another_fight_gets_a_different_one(caps
     assert len({k1, k2, third["fights"][0]["key"]}) == 3
 
 
+# ── keys of cancelled bouts whose card has left the file ────────────────────
+
+VOID = {"winner": "void", "method": "Cancelled", "round": None}
+FN = "UFC Fight Night"
+
+
+def fight_night(*fights):
+    return {"name": FN, "promotion": "UFC", "date": "2026-12-05", "source_id": "600062700", "fights": list(fights)}
+
+
+def test_a_cancelled_bout_that_leaves_the_file_has_its_key_retired(capsys):
+    from datetime import date
+    saved = [fight_night(bout(ufc("A A", "1"), ufc("B B", "2"), key="fvoid", result=dict(VOID)),
+                         bout(ufc("C C", "3"), ufc("D D", "4"), key="fwon", result={"winner": "a", "method": "Decision"}),
+                         bout(ufc("E E", "5"), ufc("F F", "6"), key="fopen"),
+                         bout(ufc("G G", "7"), ufc("H H", "8"), key="", result=dict(VOID)))]
+    # still in the file: nothing is retired
+    assert fid.retire_keys(saved, saved, {}, date(2026, 12, 19)) == {}
+    # the card has left: the cancelled bout's key goes on the list — not the keys of bouts that were fought or still open
+    assert fid.retire_keys(saved, [], {}, date(2026, 12, 20)) == {"fvoid": "2026-12-20"}
+    assert "[key retired] UFC Fight Night: the cancelled bout A A v B B has left the data file; its key fvoid" in capsys.readouterr().out
+    # what was on the list stays, with the day it was put there
+    assert fid.retire_keys(saved, [], {"fold": "2026-11-01"}, date(2026, 12, 20)) == {"fold": "2026-11-01", "fvoid": "2026-12-20"}
+    capsys.readouterr()
+    assert fid.retire_keys([], [], {"fvoid": "2026-12-20"}, date(2027, 3, 1)) == {"fvoid": "2026-12-20"}
+    assert "[key retired]" not in capsys.readouterr().out          # said once, when it happens
+
+
+def test_a_retired_key_is_dropped_after_a_year_and_when_it_is_in_the_file_again():
+    from datetime import date
+    listed = {"fa": "2026-12-20", "fb": "2026-06-01", "fodd": "some day"}
+    assert fid.retire_keys([], [], listed, date(2027, 12, 20)) == {"fa": "2026-12-20", "fodd": "2027-12-20"}
+    assert fid.retire_keys([], [], listed, date(2027, 12, 21)) == {"fodd": "2027-12-21"}       # 366 days: gone
+    assert fid.RETIRED_DAYS == 365
+    # a key that is in the file is in use anyway; it is not listed twice
+    back = [fight_night(bout(ufc("A A", "1"), ufc("B B", "2"), key="fa", result=dict(VOID)))]
+    assert fid.retire_keys(back, back, {"fa": "2026-12-20"}, date(2027, 1, 1)) == {}
+
+
+@pytest.mark.parametrize("content,want", [
+    ('{"events": [], "retired_keys": {"fa": "2026-12-20", "fb": "2027-01-03"}}', {"fa": "2026-12-20", "fb": "2027-01-03"}),
+    ('{"events": []}', {}),
+    ('{"events": [], "retired_keys": ["fa"]}', {}),
+    ('{"events": [], "retired_keys": "fa"}', {}),
+    ('{"events": [], "retired_keys": {"fa": 7, "": "2026-12-20", "fb": "2026-12-20", "fc": null}}', {"fb": "2026-12-20"}),
+    ('["not", "a", "data", "file"]', {}),
+    ('{"events": [', {}),
+    (None, {}),
+])
+def test_the_list_of_retired_keys_is_read_from_a_data_file_whatever_is_in_it(tmp_path, content, want):
+    path = tmp_path / "ufc_events.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    assert fid.load_retired(path) == want
+
+
+def test_a_new_bout_is_not_given_a_retired_key(capsys):
+    """The same two fighters, the same corners, a card of the same name —
+    weeks after the first bout was cancelled and its card left the file.
+    The formula's first answer is the retired key, so the bout gets the
+    second, and the run says why in a blue note (nothing to do)."""
+    old_key = fid.fight_key("UFC", FN, "Asu Almabayev", "Kyoji Horiguchi")
+    rebooked = fight_night(bout(ufc("Asu Almabayev", "1"), ufc("Kyoji Horiguchi", "2")), bout(ufc("C C", "3"), ufc("D D", "4")))
+    taken = set()
+    assert fid.give_first_keys([rebooked], "UFC", taken, retired={old_key: "2027-01-10"}) == 2
+    new_key = rebooked["fights"][0]["key"]
+    assert new_key == fid.fight_key("UFC", FN, "Asu Almabayev", "Kyoji Horiguchi", again=2) != old_key
+    assert rebooked["fights"][1]["key"] == fid.fight_key("UFC", FN, "C C", "D D")              # nobody else is touched
+    assert taken == {new_key, rebooked["fights"][1]["key"]}
+    said = capsys.readouterr().out
+    assert said.count("::notice title=UFC cancelled bout booked again::UFC Fight Night: \"Asu Almabayev v Kyoji Horiguchi\"") == 1
+    assert f"(key {old_key}, picks refunded; that card left the data file on 2027-01-10)" in said and new_key in said
+    assert "::warning" not in said
+    # without the list the bout would get the old key back — the row the database still holds as cancelled
+    again = fight_night(bout(ufc("Asu Almabayev", "1"), ufc("Kyoji Horiguchi", "2")))
+    fid.give_first_keys([again], "UFC", set())
+    assert again["fights"][0]["key"] == old_key
+
+
+def test_a_key_in_a_file_and_a_retired_key_both_in_the_way_give_the_third_answer_and_the_warning(capsys):
+    """The first answer is retired, the second belongs to a bout that is in
+    a file right now: that one is the case a person should see."""
+    k1 = fid.fight_key("UFC", FN, "Asu Almabayev", "Kyoji Horiguchi")
+    k2 = fid.fight_key("UFC", FN, "Asu Almabayev", "Kyoji Horiguchi", again=2)
+    third = fight_night(bout(ufc("Asu Almabayev", "1"), ufc("Kyoji Horiguchi", "2")))
+    fid.give_first_keys([third], "UFC", {k2}, retired={k1: "2027-01-10"})
+    assert third["fights"][0]["key"] == fid.fight_key("UFC", FN, "Asu Almabayev", "Kyoji Horiguchi", again=3)
+    said = capsys.readouterr().out
+    assert "::warning title=UFC fight key already in use::" in said and "cancelled bout booked again" not in said
+
+
 # ── source ids ──────────────────────────────────────────────────────────────
 
 def test_event_ids():
@@ -575,7 +666,7 @@ def test_merge_reports_new_and_unseen_bouts_and_adds_neither():
 
 @pytest.mark.parametrize("saved_result,fresh_result,want", [
     ({"winner": "a", "method": "Decision", "round": 3}, None, {"winner": "a", "method": "Decision", "round": 3}),
-    ({"winner": "void", "method": "Cancelled", "round": None}, {"winner": "a", "method": "KO/TKO", "round": 1},
+    ({"winner": "void", "method": "Cancelled", "round": None}, {"winner": "void", "method": "Cancelled", "round": None},
      {"winner": "void", "method": "Cancelled", "round": None}),
     ({"winner": "draw", "method": "No Contest", "round": 2}, {"winner": "b", "method": "KO/TKO", "round": 2},
      {"winner": "b", "method": "KO/TKO", "round": 2}),
@@ -583,12 +674,59 @@ def test_merge_reports_new_and_unseen_bouts_and_adds_neither():
     (None, None, None),
 ])
 def test_merge_result_rules(saved_result, fresh_result, want):
-    """A saved result is never replaced by "no result"; a cancelled bout
-    stays cancelled; otherwise the page's result is the result."""
+    """A saved result is never replaced by "no result"; a bout the source
+    itself shows as cancelled stays the cancelled bout we had; otherwise the
+    page's result is the result."""
     saved = saved_card(bout(PANPAYAK, LAMNAMOONLEK, result=saved_result))
     fresh = card(bout(PANPAYAK, LAMNAMOONLEK, result=fresh_result))
     fid.merge_card(fresh, saved, True)
     assert fresh["fights"][0]["result"] == want
+    assert fresh["fights"][0]["key"] == saved["fights"][0]["key"]
+
+
+CANCELLED = {"winner": "void", "method": "Cancelled", "round": None}
+ANANE = one("Yonis Anane", "yonis-anane")
+RHENIMI = one("Abdessamie Rhenimi", "abdessamie-rhenimi")
+
+
+@pytest.mark.parametrize("fresh_result", [None, {"winner": "a", "method": "KO/TKO", "round": 1}])
+def test_a_cancelled_bout_is_never_matched_with_a_live_bout_on_the_page(fresh_result):
+    """A cancelled bout's picks were refunded, and that can't be taken back.
+    The same two fighters on the page again — open for picks, or with a real
+    result — are a NEW bout: nothing of the cancelled one is carried over to
+    it (no key, no "cancelled"), and the cancelled one is reported as not on
+    the page, unchanged, so the caller keeps it."""
+    saved = saved_card(bout(PANPAYAK, LAMNAMOONLEK, result=dict(CANCELLED)), bout(ANANE, RHENIMI))
+    fresh = card(bout(PANPAYAK, LAMNAMOONLEK, result=fresh_result), bout(ANANE, RHENIMI))
+    report = fid.merge_card(fresh, saved, True)
+    back = fresh["fights"][0]
+    assert "key" not in back and back["result"] == fresh_result
+    assert report["new"] == [back] and len(report["unseen"]) == 1 and report["unseen"][0] is saved["fights"][0]
+    assert saved["fights"][0]["result"] == CANCELLED
+    assert [fid.vs(f) for f, _s, _how, _flipped in report["pairs"]] == ["Yonis Anane v Abdessamie Rhenimi"]
+
+
+def test_the_bout_that_came_back_after_a_cancellation_is_matched_with_itself_from_then_on():
+    """Next run the file holds both: the cancelled bout and the new one with
+    its own key. The page's bout is the new one — also when the cancelled one
+    comes first in the file — so it is not given a third key."""
+    saved = saved_card(bout(PANPAYAK, LAMNAMOONLEK, result=dict(CANCELLED)), bout(PANPAYAK, LAMNAMOONLEK))
+    new_key = saved["fights"][1]["key"] = "fnewkey"
+    fresh = card(bout(LAMNAMOONLEK, PANPAYAK))
+    report = fid.merge_card(fresh, saved, True)
+    assert fresh["fights"][0]["key"] == new_key and fresh["fights"][0]["result"] is None
+    assert names(fresh) == [("Panpayak Jitmuangnon", "Lamnamoonlek TDed99")]      # kept the saved way round
+    assert report["new"] == [] and len(report["unseen"]) == 1 and report["unseen"][0] is saved["fights"][0]
+
+
+def test_the_mark_of_a_bout_that_was_off_the_card_is_not_carried_to_the_bout_on_the_page():
+    """"missing" says the page had stopped showing a bout (off_card.py). A
+    bout that is matched is on the page, so the mark stays behind."""
+    saved = saved_card(bout(PANPAYAK, LAMNAMOONLEK))
+    saved["fights"][0]["missing"] = {"since": "2026-12-08T10:00:00Z", "reads": 1}
+    fresh = card(bout(PANPAYAK, LAMNAMOONLEK))
+    fid.merge_card(fresh, saved, True)
+    assert fresh["fights"][0]["key"] == saved["fights"][0]["key"] and "missing" not in fresh["fights"][0]
 
 
 def test_merge_keeps_a_saved_result_on_its_fighter_when_the_page_swaps_the_corners():
@@ -650,3 +788,55 @@ def test_what_changed_is_said_in_the_log(capsys):
     assert '[corners swapped on the page]' in out and '"Panpayak Jitmuangnon v Lamnamoonlek TDed99"' in out
     assert '[name changed on the page]' in out and '"Moses Mokharidx" is now "Moses Mokhari"' in out
     assert '[opponent changed]' in out and "Lutfullo Sohibnazarov" in out
+
+
+# ── a result the source corrects ────────────────────────────────────────────
+
+CALISKAN, ONODERA = one("Efe Caliskan", "efe-caliskan"), one("Fuga Onodera", "fuga-onodera")
+
+
+@pytest.mark.parametrize("saved_r,fresh_r,reported", [
+    ({"winner": "b", "method": "KO/TKO", "round": 2}, {"winner": "a", "method": "KO/TKO", "round": 2}, True),
+    ({"winner": "a", "method": None, "round": 2, "finish": True}, {"winner": "a", "method": "KO/TKO", "round": 2, "finish": True}, True),
+    ({"winner": "a", "method": "KO/TKO", "round": 2}, {"winner": "draw", "method": "No Contest", "round": 2}, True),
+    ({"winner": "a", "method": "KO/TKO", "round": 2}, {"winner": "a", "method": "KO/TKO", "round": 2}, False),
+    ({"winner": "a", "method": "KO/TKO", "round": 2}, None, False),                       # page lost it: saved one kept
+    ({"winner": "void", "method": "Cancelled"}, {"winner": "a", "method": "KO/TKO", "round": 1}, False),   # cancelled stays
+    (None, {"winner": "a", "method": "KO/TKO", "round": 1}, False),                       # a first result is no correction
+])
+def test_merge_reports_a_result_the_source_changed(saved_r, fresh_r, reported):
+    saved = saved_card(bout(CALISKAN, ONODERA, result=saved_r))
+    fresh = card(bout(CALISKAN, ONODERA, result=fresh_r))
+    report = fid.merge_card(fresh, saved, ids_follow_spelling=True)
+    if reported:
+        assert report["corrected"] == [(fresh["fights"][0], saved_r, fresh_r)]
+        assert fresh["fights"][0]["result"] == fresh_r
+    else:
+        assert report["corrected"] == []
+
+
+def test_a_correction_on_a_bout_listed_the_other_way_round_is_compared_corner_for_corner():
+    """The page swapped the corners AND the result says the other fighter:
+    mirrored back, it is the same result — nothing was corrected."""
+    saved = saved_card(bout(CALISKAN, ONODERA, result={"winner": "a", "method": "KO/TKO", "round": 2}))
+    fresh = card(bout(ONODERA, CALISKAN, result={"winner": "b", "method": "KO/TKO", "round": 2}))
+    assert fid.merge_card(fresh, saved, ids_follow_spelling=True)["corrected"] == []
+
+
+def test_the_run_log_names_the_bout_and_both_results(capsys):
+    saved = saved_card(bout(CALISKAN, ONODERA, result={"winner": "b", "method": "KO/TKO", "round": 2}))
+    fresh = card(bout(CALISKAN, ONODERA, result={"winner": "a", "method": "KO/TKO", "round": 2}))
+    fid.say_what_changed(fid.merge_card(fresh, saved, ids_follow_spelling=True), "ONE", EVENT)
+    out = capsys.readouterr().out
+    assert out.startswith(f"::notice title=ONE result corrected::{EVENT}: Efe Caliskan v Fuga Onodera (")
+    assert '"Fuga Onodera won by KO/TKO in round 2", now "Efe Caliskan won by KO/TKO in round 2"' in out
+
+
+@pytest.mark.parametrize("r,text", [
+    ({"winner": "a", "method": "Decision"}, "Efe Caliskan won by Decision"),
+    ({"winner": "b", "method": None, "round": 1, "finish": True}, "Fuga Onodera won (finish type unknown) in round 1"),
+    ({"winner": "draw", "method": "No Contest", "round": 2}, "No Contest in round 2"),
+    ({"winner": "draw"}, "draw"),
+])
+def test_describe_result(r, text):
+    assert fid.describe_result(bout(CALISKAN, ONODERA), r) == text

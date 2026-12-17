@@ -24,6 +24,8 @@ from zoneinfo import ZoneInfo
 import requests
 
 import fight_identity
+import off_card
+import start_time
 
 SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Pick A Fight predictions; +https://github.com/Ogodai17/ringside)"}
@@ -111,7 +113,7 @@ COUNTRY_FLAGS = {
 WEIGHT_LABELS = {"W ": "Women's "}
 # Same shape scraper/scrape.py writes for a ONE bout that never happened:
 # sync_db.py sends winner 'void' and settle_all() refunds every pick on it.
-CANCELLED = {"winner": "void", "method": "Cancelled", "round": None}
+CANCELLED = off_card.CANCELLED
 
 
 def get_json(url: str, params: dict | None = None, retries: int = 2) -> dict | None:
@@ -160,22 +162,63 @@ def get_calendar() -> list[dict]:
     return sorted(cal, key=lambda e: e["start"])
 
 
-def fetch_event(cal_entry: dict) -> dict | None:
-    """Fetch the scoreboard for the event's date and return that event."""
+def look_up(cal_entry: dict) -> tuple[dict | None, bool]:
+    """Fetch the scoreboard for the event's date and return (that event,
+    did ESPN answer). The event is None when it wasn't found; the second
+    value then tells "ESPN answered for every day asked and the event isn't
+    there" (True) from "ESPN gave no answer" (False) — only the first says
+    anything about the event.
+
+    This is also how a card that is no longer on ESPN's calendar is looked
+    for: the scoreboard of a day lists that day's events whether or not the
+    calendar does, so a saved card's own start time and event number are
+    enough to ask. (The calendar also gives each event an address of its
+    own, in another format this scraper has never read; it is not used.)"""
     start = cal_entry["start"]
-    tried = []
+    tried, answered = [], True
     for d in (start.astimezone(EASTERN).date(), start.astimezone(timezone.utc).date()):
         key = d.strftime("%Y%m%d")
         if key in tried:
             continue
         tried.append(key)
         data = get_json(SCOREBOARD, {"dates": key})
+        if not isinstance(data, dict) or not isinstance(data.get("events"), list):
+            answered = False
         for ev in (data or {}).get("events", []):
             if cal_entry["id"] and ev.get("id") == cal_entry["id"]:
-                return ev
+                return ev, True
             if not cal_entry["id"] and ev.get("name") == cal_entry["label"]:
-                return ev
-    return None
+                return ev, True
+    return None, answered
+
+
+def fetch_event(cal_entry: dict) -> dict | None:
+    """Fetch the scoreboard for the event's date and return that event."""
+    return look_up(cal_entry)[0]
+
+
+def card_phase(start: str, now: datetime, listed: str | None = None) -> str:
+    """Where a card is in its life: not started (off_card.BEFORE), started
+    less than 12 hours ago (DURING — betting is closed, bouts are being
+    fought and the feed changes by the minute) or over (OVER). A card
+    without a readable start time counts as not started.
+
+    start  = when picks closed (it can be the first bout, up to
+             EARLY_BOUT_HOURS before ESPN's time for the event)
+    listed = ESPN's time for the event. The 12 hours before a card counts
+             as over run from the later of the two, never from an early
+             first bout: in OVER, bouts missing from the feed are cancelled
+             and refunded, and that cannot be undone."""
+    try:
+        since = (now - parse_iso(start)).total_seconds()
+    except (AttributeError, TypeError, ValueError):
+        return off_card.BEFORE
+    try:
+        since_listed = (now - parse_iso(listed)).total_seconds() if listed else since
+    except (AttributeError, TypeError, ValueError):
+        since_listed = since
+    over = min(since, since_listed) > 12 * 3600
+    return off_card.BEFORE if since < 0 else off_card.OVER if over else off_card.DURING
 
 
 def country_flag(athlete: dict) -> tuple[str, str]:
@@ -346,6 +389,11 @@ def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
         # just takes the bout off the card.)
         if event_over:
             result = dict(CANCELLED)
+    elif stype.get("completed") and all(c.get("winner") for c in competitors):
+        # Both fighters flagged as the winner: a mistake in the feed. No
+        # result until ESPN puts it right (picks wait; nothing is refunded).
+        print(f"::warning title=UFC bout has two winners::bout {comp.get('id')}, {fighters[0]['name']} v "
+              f"{fighters[1]['name']}: ESPN flags both fighters as the winner — no result written; picks wait.")
     elif stype.get("completed"):
         winner = next((("a", "b")[i] for i, c in enumerate(competitors) if c.get("winner")), None)
         # The play-by-play line is the one place ESPN names the method today;
@@ -422,22 +470,68 @@ def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
     return bout
 
 
+EARLY_BOUT_HOURS = 6
+
+
+def earliest_start(ev: dict, listed: datetime, comps: list[dict]) -> datetime:
+    """When picks on the card close: ESPN's start for the event, or the
+    start of its first bout if ESPN lists that earlier. (UFC Fight Night on
+    5 December 2026: the event at 15:00 UTC, its first prelims at 14:50.)
+    A bout more than EARLY_BOUT_HOURS before the event is taken for a
+    mistake in the feed: that one bout's time is not used (and reported),
+    the other bouts' times still are. So is a bout time without a time zone."""
+    first = listed
+    for c in comps:
+        try:
+            t = parse_iso(c.get("startDate") or c.get("date") or "")
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if t.tzinfo is None:
+            # A time without a time zone could be any hour of a 26-hour
+            # range: it can't tell when the card starts.
+            print(f"::warning title=UFC start time not used::{ev.get('name')}: a bout is listed at "
+                  f"{c.get('startDate') or c.get('date')} with no time zone; that time is not used for when "
+                  f"picks close.")
+            continue
+        if (listed - t).total_seconds() > EARLY_BOUT_HOURS * 3600:
+            print(f"::warning title=UFC start time not used::{ev.get('name')}: a bout is listed at "
+                  f"{t.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC, more than {EARLY_BOUT_HOURS} hours before the "
+                  f"card ({listed.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC); that time is not used for when "
+                  f"picks close.")
+            continue
+        first = min(first, t)
+    return first
+
+
 def parse_event(ev: dict) -> dict | None:
     comps = ev.get("competitions", [])
-    # ESPN lists the early prelims first; the frontend expects the main event first.
-    comps = sorted(comps, key=lambda c: c.get("startDate") or c.get("date") or "", reverse=True)
-    start = parse_iso(ev["date"])
+    # ESPN lists the card from the bottom up: early prelims first, and within
+    # each part of the card the bigger bouts later, the main event last. The
+    # site shows it top down (main event first, co-main second, …), so the
+    # list is turned round: latest start first, and on the same start the
+    # bout ESPN lists later comes first.
+    comps = [c for _i, c in sorted(enumerate(comps), reverse=True,
+                                   key=lambda p: (p[1].get("startDate") or p[1].get("date") or "", p[0]))]
+    listed = parse_iso(ev["date"])
+    start = earliest_start(ev, listed, comps)
     # "Long over" by the clock alone, not by ESPN's word: the event turns
     # "Final" the moment its last bout does, before that bout's winner is in.
-    long_over = (datetime.now(timezone.utc) - start).total_seconds() > 12 * 3600
+    # Counted from ESPN's time for the event, NOT from an earlier first bout
+    # (`start`): once a card is long over, a bout with no winner flag is
+    # settled as a draw and a cancelled one is refunded, and neither can be
+    # undone. Picks close early; "it's over" is only decided late.
+    long_over = (datetime.now(timezone.utc) - max(start, listed)).total_seconds() > 12 * 3600
     fights = [b for i, c in enumerate(comps) if (b := parse_bout(c, i + 1, event_over=long_over))]
     if not fights:
         return None
 
     full = ev.get("name", "UFC Event")
     name, _, subtitle = full.partition(":")
-    # Main event = the bout matching the headline names, else the last-starting bout
-    headline = [w.strip().lower() for w in subtitle.split(" vs. ")] if " vs. " in subtitle else []
+    # Main event = the bout matching the headline names, else the top bout.
+    # ESPN writes the headline both ways: "Oliveira vs. Lopes" and "Adesanya vs Kopylov".
+    headline = [w.strip().lower() for w in re.split(r"\s+vs\.?\s+", subtitle.strip(), flags=re.I)]
+    if len(headline) != 2 or not all(headline):
+        headline = []
     main_idx = 0
     for i, f in enumerate(fights):
         a, b = f["fighter_a"]["name"].lower(), f["fighter_b"]["name"].lower()
@@ -458,7 +552,7 @@ def parse_event(ev: dict) -> dict | None:
     return {
         "name": name.strip(),
         "subtitle": subtitle.strip(),
-        "date": start.astimezone(EASTERN).date().isoformat(),
+        "date": listed.astimezone(EASTERN).date().isoformat(),
         "start": start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # betting locks here
         "venue": place,
         "url": next((l.get("href") for l in ev.get("links", []) if l.get("href")), ""),
@@ -503,18 +597,24 @@ def main():
     saved = fight_identity.load_saved(out_file, "UFC") or []
     keys_in_use = fight_identity.keys_in(saved) | fight_identity.keys_in(
         fight_identity.load_saved(out_dir / "events.json", "ONE"))
+    # Keys of cancelled bouts whose card has left a data file. They are not
+    # given to another bout (fight_identity.retire_keys says why).
+    retired = fight_identity.load_retired(out_file)
+    retired_anywhere = {**fight_identity.load_retired(out_dir / "events.json"), **retired}
     saved_by_id = {fight_identity.event_id(ev): ev for ev in saved if fight_identity.event_id(ev)}
 
     # A fight's key lives in this file, with the fight. A card that left the
     # file for a run would come back as a new card, and any bout whose names
     # or corners had changed since it was first seen would come back under
     # another key, leaving its picks behind. So a card we have stays in the
-    # file until it is over:
+    # file until 14 days after it is over:
     #   * a card still to come is read on every run, also when newly
     #     announced cards have pushed it out of the first --max-upcoming
     #     (this is what took UFC 335 out of the file for a run in November);
-    #   * a card ESPN gives no answer for in this run stays as it was saved
-    #     (see below).
+    #   * a card ESPN gives no answer for in this run stays as it was saved;
+    #   * a card ESPN's calendar no longer lists, and a finished card that
+    #     newer ones have pushed out of the last --max-completed, stay too
+    #     (see "Every saved card the list above didn't cover", below).
     # Cards we don't have yet are still only taken from the first few.
     pushed_out = [c for c in still_to_come[args.max_upcoming:] if c["id"] in saved_by_id]
 
@@ -524,23 +624,14 @@ def main():
 
     results = []
     read = 0        # cards actually read from ESPN in this run
-    for entry in upcoming + pushed_out + completed:
-        print(f"\n  {entry['label']} ({entry['start'].date()})")
-        ev = fetch_event(entry)
+
+    def read_card(entry: dict) -> tuple[dict | None, bool, bool]:
+        """Ask ESPN for one card and merge it with its saved self. Returns
+        (the card or None, did ESPN list the event, did ESPN answer)."""
+        ev, answered = look_up(entry)
         parsed = parse_event(ev) if ev else None
         if not parsed:
-            print("  -> no bouts listed yet, skipping" if ev else "  -> not found on scoreboard, skipping")
-            old = saved_by_id.get(entry["id"])
-            if old:
-                # We have this card and ESPN didn't give it to us this once.
-                # Keep it exactly as saved; the next run reads it again.
-                print("  [not read, keeping saved card]")
-                print(f"::warning title=UFC card not updated::{old.get('name')} ({old.get('date')}): ESPN gave "
-                      f"{'no bouts' if ev else 'no answer'} for this card in this run — the card saved earlier is "
-                      f"shown unchanged.")
-                results.append(old)
-            continue
-        read += 1
+            return None, bool(ev), answered
         old = fight_identity.find_event(parsed, saved)
         if not old:
             # Not found by ESPN's event number. Before taking it for a
@@ -551,42 +642,118 @@ def main():
                 moved.append(old)
                 fight_identity.say_moved("UFC", parsed, old)
         if old:
+            # Counted before merging — merging copies in results we already had
+            page_total = len(parsed["fights"])
+            page_with_result = sum(1 for f in parsed["fights"] if f.get("result"))
             # ids_follow_spelling=False: ESPN's athlete numbers never
             # change, so two different numbers are two different people.
             report = fight_identity.merge_card(parsed, old, ids_follow_spelling=False)
             fight_identity.say_what_changed(report, "UFC", parsed["name"])
-            # Saved, but not in the feed this run. They are left off the
-            # card (as before); listed here so the log shows it.
-            for f in report["unseen"]:
-                print(f"  [no longer in the feed] {fight_identity.vs(f)} (key {f.get('key')})")
+            # A card whose start has passed stays closed whatever ESPN says now.
+            start_time.settle(parsed, old, now, "UFC")
+            # Saved, but not in the feed this run: they stay on the card,
+            # marked "off the card for now", and are only cancelled when
+            # that is certain (scraper/off_card.py).
+            off_card.keep_on_card(parsed, report["unseen"])
+            off_card.after_reading(parsed, report, now, card_phase(parsed.get("start"), now, ev.get("date")), "UFC",
+                                   page_total, page_with_result, ids_follow_spelling=False)
+            parsed["fight_count"] = len(parsed["fights"])
         done = sum(1 for f in parsed["fights"] if f["result"])
         print(f"  -> {parsed['fight_count']} fights, {parsed['status']}, {done} results")
+        return parsed, True, True
+
+    for entry in upcoming + pushed_out + completed:
+        print(f"\n  {entry['label']} ({entry['start'].date()})")
+        parsed, found, _answered = read_card(entry)
+        if not parsed:
+            print("  -> no bouts listed yet, skipping" if found else "  -> not found on scoreboard, skipping")
+            old = saved_by_id.get(entry["id"])
+            if old:
+                # We have this card and ESPN didn't give it to us this once.
+                # Keep it exactly as saved; the next run reads it again.
+                print("  [not read, keeping saved card]")
+                print(f"::warning title=UFC card not updated::{old.get('name')} ({old.get('date')}): ESPN gave "
+                      f"{'no bouts' if found else 'no answer'} for this card in this run — the card saved earlier is "
+                      f"shown unchanged.")
+                old.pop("unlisted", None)       # it is on ESPN's calendar (again)
+                results.append(old)
+            continue
+        read += 1
         results.append(parsed)
 
-    # Kept cards don't count: when ESPN gave us nothing at all, the run must
-    # still end red, and the file stays untouched.
+    # Every saved card the list above didn't cover. None of them is dropped
+    # before its time:
+    #   * a finished card stays for 14 days after its start, however many
+    #     newer cards have finished since (with --max-completed 2 a card used
+    #     to leave after two more — UFC 334 left with Medić v Holland still
+    #     without a result). It is read again on every run for those 14 days,
+    #     so a late result or a corrected one reaches the file;
+    #   * a card that hasn't started and is gone from ESPN's calendar is kept
+    #     and looked for on the scoreboard of its day. Found there: nothing
+    #     happened. ESPN answers and it is not there: counted, and after
+    #     enough such runs the card is declared cancelled
+    #     (off_card.not_listed). No answer from ESPN: kept exactly as saved,
+    #     nothing counted. From its start time on nothing is counted either —
+    #     a card is not called off by this scraper once it should be under way.
+    in_the_file = {fight_identity.event_id(ev) for ev in results} | {fight_identity.event_id(m) for m in moved}
+    without_number = {c["label"] for c in cal if not c["id"]}
+    for old in saved:
+        if fight_identity.event_id(old) in in_the_file:
+            continue
+        try:
+            start = parse_iso(old.get("start") or "")
+        except (AttributeError, TypeError, ValueError):
+            continue        # saved without a readable start time: can't be looked up or aged
+        title = old.get("name") or ""
+        if old.get("subtitle"):
+            title += f": {old['subtitle']}"
+        entry = {"label": title, "start": start, "id": fight_identity.event_id(old)}
+        if start <= now:
+            if (now - start).total_seconds() > off_card.KEEP_DAYS * 86400:
+                continue    # more than 14 days old: leaves the file
+            # Read again on every run while it is in the file, also once every
+            # bout has its result: ESPN corrects results now and then, and the
+            # database settles picks again on a correction that comes within
+            # 14 days of the fight. Usually the last --max-completed cards
+            # above cover those 14 days; this costs one request more per run
+            # only when there were more cards in that time.
+            print(f"\n  [finished in the last 14 days, read again] {title} ({old.get('date')})")
+            parsed, _found, _answered = read_card(entry)
+            if parsed:
+                read += 1
+            results.append(parsed or old)
+            continue
+        if entry["id"] in listed_now or title in without_number:
+            results.append(old)         # on the calendar after all (listed without its number): kept as saved
+            continue
+        print(f"\n  [not on ESPN's calendar] {title} ({old.get('date')}) — asking the scoreboard of its day")
+        parsed, found, answered = read_card(entry)
+        if parsed:
+            read += 1
+            results.append(parsed)
+            print(f"::warning title=UFC card not on the calendar::{parsed.get('name')} ({parsed.get('date')}) is not on "
+                  f"ESPN's calendar any more, but the scoreboard of its day still shows the card. It stays on the "
+                  f"site and keeps taking picks. If the event was called off, its picks are refunded once the "
+                  f"scoreboard drops it too, or 10 days after its date.")
+        else:
+            if answered and not found:
+                off_card.not_listed(old, now, "UFC", "ESPN's calendar")
+            else:
+                print("  [no answer, keeping saved card]")
+                print(f"::warning title=UFC card not updated::{title} ({old.get('date')}) is not on ESPN's calendar any "
+                      f"more, and ESPN gave {'no bouts' if found else 'no answer'} for its day in this run — so this run "
+                      f"can't tell whether the card is off. It is kept exactly as saved; nothing is counted against it.")
+            results.append(old)
+
+    # When ESPN gave us nothing at all, the run must still end red, and the
+    # file stays untouched (cards kept as saved don't count as read).
     if not read:
         print("\n[!] Scraped 0 UFC events — keeping previous data/ufc_events.json.", file=sys.stderr)
         sys.exit(1)
 
-    # A saved card that hasn't started and that ESPN's calendar no longer
-    # lists at all is taken off, as it always was. Said out loud, because if
-    # ESPN lists it again later it will be read as a new card.
-    accounted_for = listed_now | {fight_identity.event_id(m) for m in moved} | {
-        fight_identity.event_id(ev) for ev in results}
-    for old in saved:
-        try:
-            to_come = (parse_iso(old.get("start") or "") - now).total_seconds() > -12 * 3600
-        except (AttributeError, TypeError, ValueError):
-            continue        # saved without a readable start time: nothing to say
-        if to_come and fight_identity.event_id(old) not in accounted_for:
-            print(f"::warning title=UFC card no longer listed::{old.get('name')} ({old.get('date')}) is not on ESPN's "
-                  f"calendar any more and was taken off the site. Picks on it are refunded 10 days after its date. "
-                  f"If ESPN lists it again, it comes back as a new card.")
-
     # Bouts seen for the first time get their fight key here, once. Every
     # other bout already carries the key it was given when it was first seen.
-    fight_identity.give_first_keys(results, "UFC", keys_in_use)
+    fight_identity.give_first_keys(results, "UFC", keys_in_use, retired=retired_anywhere)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     output = {
@@ -596,6 +763,11 @@ def main():
         "event_count": len(results),
         "events": results,
     }
+    # Cancelled bouts that leave the file with this run: their keys are kept
+    # on a list in the file, so no later bout is given one of them.
+    retired = fight_identity.retire_keys(saved, results, retired, now.date())
+    if retired:
+        output["retired_keys"] = retired
     with open(out_file, "w", encoding="utf-8") as f:
         json.dump(output, f, indent=2, ensure_ascii=False)
     print(f"\n✓ Wrote {len(results)} UFC events to {out_file}")

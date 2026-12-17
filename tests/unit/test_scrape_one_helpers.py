@@ -8,6 +8,7 @@ from bs4 import BeautifulSoup
 
 import scrape
 import truth_one as truth
+from saved import load_one_html
 
 
 def soup(html: str) -> BeautifulSoup:
@@ -238,6 +239,26 @@ def test_both_marked_as_winner_is_not_guessed():
     assert scrape.result_from_marks(A, B, marks) is None
 
 
+@pytest.mark.parametrize("a_text,b_text", [
+    ("WIN TKO (R2) TKO (R2)", "NO CONTEST"),
+    ("NO CONTEST", "WIN TKO (R2) TKO (R2)"),
+    ("NC", "DRAW Majority Draw (R3) MD (R3)"),
+    ("DRAW Majority Draw (R3) MD (R3)", "WIN Unanimous Decision (R3) UD (R3)"),
+])
+def test_stickers_that_disagree_give_no_result(a_text, b_text, capsys):
+    """One side says won, the other No Contest (or draw): not a refund, not
+    a payout. Nothing is written, and the run says so."""
+    assert scrape.result_from_marks(A, B, {"fighter-a": mark(a_text), "fighter-b": mark(b_text)}) is None
+    assert "::warning title=ONE result stickers disagree::" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("a_text,b_text", [("NO CONTEST", "NC"), ("NC", "NO CONTEST NC")])
+def test_two_ways_of_writing_no_contest_agree(a_text, b_text, capsys):
+    marks = {"fighter-a": mark(a_text), "fighter-b": mark(b_text)}
+    assert scrape.result_from_marks(A, B, marks) == {"winner": "draw", "method": "No Contest", "round": None}
+    assert "disagree" not in capsys.readouterr().out
+
+
 def test_draw_sticker():
     marks = {"fighter-a": mark("DRAW Majority Draw (R3) MD (R3)"), "fighter-b": mark("DRAW Majority Draw (R3) MD (R3)")}
     assert scrape.result_from_marks(A, B, marks) == {"winner": "draw", "method": "Draw", "round": 3}
@@ -390,15 +411,57 @@ def test_fighters_named_like_result_markers_on_a_page_without_bout_blocks(one_to
     assert [r for _, _, r in listed(ev)][1:] == [None] * 2
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="M1 (known limit of the fallback reader, older than this test): on a page "
-                   "WITHOUT bout blocks a result is recognised by its text alone, so a name that starts with an "
-                   "upper-case marker word ('NC Fairtex', 'WIN …') is taken for a result and the pairing shifts. "
-                   "Pages with bout blocks — every page onefc.com serves today — are not affected")
 def test_name_starting_with_an_upper_case_marker_word_on_a_page_without_bout_blocks(one_today):
+    """M1: on a page WITHOUT bout blocks a result is recognised by its text
+    alone. A marker word followed by a name ("NC Fairtex") is a fighter, not a
+    result; a marker word followed by how the bout ended still is a result."""
     one_today("2026-12-14")
     pairs = [("NC Fairtex", "Winner Sor Sommai"), ("Kana", "Ranma")]
     ev = scrape.parse_event(old_layout_page(pairs), URL_999)
     assert [(a, b) for a, b, _ in listed(ev)] == pairs
+
+
+def test_a_page_read_the_old_way_says_so(one_today, capsys):
+    one_today("2026-12-14")
+    ev = scrape.parse_event(old_layout_page([("Kana", "Ranma"), ("Akane", "Ryoga")]), URL_999)
+    assert [(a, b) for a, b, _ in listed(ev)] == [("Kana", "Ranma"), ("Akane", "Ryoga")]
+    out = capsys.readouterr().out
+    assert out.count("::warning title=ONE page read the old way::" + URL_999) == 1
+    assert "2 bouts" in out
+
+
+def test_a_page_with_bout_blocks_is_not_reported_as_read_the_old_way(one_today, capsys):
+    one_today("2026-12-14")
+    assert scrape.parse_event(soup(load_one_html("one-friday-fights-183")), URL_999)["fights"]
+    assert "read the old way" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("text,is_result", [
+    # result links as the older layout wrote them
+    ("<em>WIN</em> <span>Knockout (R2)</span> <span>KO (R2)</span>", True),
+    ("<em>WIN</em> <span>Unanimous Decision (R3)</span> <span>UD (R3)</span>", True),
+    ("<em>WIN</em> <span>Submission (R1)</span>", True),
+    ("<em>WIN</em> <span>TKO (R2)</span>", True),
+    ("<em>WIN</em> <span>(R2)</span>", True),
+    ("<em>WIN</em>", True),
+    ("<em>WINNER</em>", True),
+    ("<em>DRAW</em> <span>Majority Draw (R3)</span>", True),
+    ("<em>NO CONTEST</em>", True),
+    ("<em>NC</em>", True),
+    ("WINKnockout (R2)KO (R2)", True),
+    # a marker word followed by a name is a fighter
+    ("NC Fairtex", False),
+    ("WIN Htet", False),
+    ("DRAW Jitmuangnon", False),
+    ("WINNER Sor Sommai", False),
+])
+def test_the_fallback_reader_tells_a_result_link_from_a_name_starting_with_a_marker_word(text, is_result):
+    page = soup('<p>Flyweight Muay Thai</p><div><a href="/athletes/kana/">Kana</a> vs '
+                '<a href="/athletes/ranma/">Ranma</a></div>'
+                f'<a href="/athletes/ranma/">{text}</a>')
+    bouts, marks = scrape.read_athlete_links(page)
+    assert ("ranma" in marks) is is_result
+    assert [(b["a"]["name"], b["b"]["name"]) for b in bouts] == [("Kana", "Ranma")]
 
 
 # ── result stickers, read from the markup ───────────────────────────────────
