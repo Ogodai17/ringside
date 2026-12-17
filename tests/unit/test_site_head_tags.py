@@ -21,7 +21,6 @@ from xml.etree import ElementTree as etree
 
 import pytest
 from bs4 import BeautifulSoup
-from xml.etree import ElementTree as etree
 
 import build_pages
 import generate_previews as gp
