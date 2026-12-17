@@ -22,6 +22,7 @@ import ast
 import json
 import re
 from html.parser import HTMLParser
+from pathlib import Path
 
 import pytest
 
@@ -598,7 +599,13 @@ def test_no_page_name_in_the_data_files_changes():
                and old_slugify(t)]                       # a name that used to make ".html" may change
     assert not changed
     built = {p.stem for p in (ROOT / "previews").rglob("*.html") if p.name != "index.html"}
-    assert built and built <= {gp.slugify(t) for t in texts}, built - {gp.slugify(t) for t in texts}
+    # Since the previews remember every address (data/preview_pages.json), a
+    # page also stays after its card left the data files or was renamed: it
+    # is then the page of a remembered address.
+    memory = gp.load_pages(ROOT / "data" / gp.PAGES_FILE)
+    remembered = {Path(v["page"]).stem for part in ("events", "fights") for v in memory[part].values()}
+    named = {gp.slugify(t) for t in texts} | remembered
+    assert built and built <= named, built - named
 
 
 # ── tests/stress.py when the page offers no open fight ──────────────────────

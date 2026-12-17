@@ -73,7 +73,9 @@ sys.path.insert(0, str(ROOT / "scraper"))
 
 import off_card  # noqa: E402  (which bouts are really on a card right now)
 import site_config  # noqa: E402
-from generate_previews import slugify  # noqa: E402
+import generate_previews  # noqa: E402  (the preview pages' addresses)
+from generate_previews import (ESPN_EVENT_LINK, ONE_EVENT_LINK, event_slug, event_source,  # noqa: E402,F401
+                               event_title, slugify)
 from fight_identity import key_of  # noqa: E402  (a fight's saved key; never worked out from names here)
 
 DATA_FILES = (("events.json", "ONE"), ("ufc_events.json", "UFC"))
@@ -125,15 +127,6 @@ def load_events() -> list[dict]:
     return events
 
 
-def event_title(ev: dict) -> str:
-    name, sub = ev.get("name", "Event"), ev.get("subtitle", "")
-    return f"{name}: {sub}" if sub else name
-
-
-def event_slug(ev: dict) -> str:
-    return slugify(event_title(ev))
-
-
 def event_day(ev: dict) -> date | None:
     try:
         return date.fromisoformat(ev.get("date", "")[:10])
@@ -141,58 +134,20 @@ def event_day(ev: dict) -> date | None:
         return None
 
 
-# The two kinds of address the feed knows an event by. Both are written out
-# in full on purpose: an address in any other shape is NOT guessed at (see
-# event_source).
-ESPN_EVENT_LINK = re.compile(r"^https?://(?:[a-z0-9-]+\.)*espn\.com/mma/fightcenter/_/id/(\d+)(?=$|[/?#])", re.I)
-ONE_EVENT_LINK = re.compile(r"^https?://(?:[a-z0-9-]+\.)*onefc\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?events/"
-                            r"([a-z0-9][a-z0-9-]*)/?(?=$|[?#])", re.I)
+# Where an event comes from (its onefc.com page, its ESPN event number) —
+# the name the feed files what it posted under, so a renamed event is still
+# the same event. It lives in generate_previews.py, because the preview
+# pages keep their address by the same name; see event_source there.
 
 
-def event_source(ev: dict) -> str:
-    """A name for the event that stays the same when its title changes: where
-    it comes from. ONE gives every event its own page on onefc.com, ESPN
-    gives every UFC event a number; both keep them when the event is renamed
-    or its headline bout changes.
-
-    Looked for in this order:
-      0. The id the card was first saved under, when the source has since
-         moved it ("first_source_id"): a moved card stays the same event.
-      1. ESPN's own number for a UFC event, when the scraper saved it with
-         the event ("source_id"). Then the link does not matter at all.
-      2. The number in an ESPN fight-centre link, .../mma/fightcenter/_/id/
-         <number> (ESPN writes it with and without "/league/ufc" on the end).
-      3. The page name in a onefc.com link, .../events/<page name>/.
-      4. Anything else — no link, or a link written in a way this feed has
-         never seen: the event's title and day.
-
-    Step 4 is deliberately not clever. A link in an unknown shape might be
-    the same for every event (a general "fight centre" page, say). Filing
-    events under such a link would make every later event look "already
-    posted", and the feed would go quiet without any error. Title and day
-    can at worst post a renamed event once more; they can never hide one."""
-    promotion = str(ev.get("promotion") or "").upper()
-    # A card the source moved to a new address or number keeps the one it
-    # was first saved under (scraper/fight_identity.keep_first_id): it is
-    # still the same event, already announced under that name.
-    first = ev.get("first_source_id")
-    first = str(first).strip().lower() if isinstance(first, (str, int)) else ""
-    if promotion == "UFC" and first.isdigit():
-        return "espn:" + first
-    if promotion == "ONE" and re.fullmatch(r"[a-z0-9][a-z0-9-]*", first):
-        return "one:" + first
-    saved = ev.get("source_id")
-    if promotion == "UFC" and isinstance(saved, (str, int)) and str(saved).strip().isdigit():
-        return "espn:" + str(saved).strip()
-    url = ev.get("url")
-    url = url.strip() if isinstance(url, str) else ""
-    m = ESPN_EVENT_LINK.match(url)
-    if m:
-        return "espn:" + m.group(1)
-    m = ONE_EVENT_LINK.match(url)
-    if m:
-        return "one:" + m.group(1).lower()
-    return f"title:{event_slug(ev)}@{str(ev.get('date') or '')[:10]}"
+def preview_page(ev: dict) -> str:
+    """The file name of the event's preview page in previews/. A page keeps
+    the address it was first written under, also when the event is renamed
+    (generate_previews.py remembers it in data/preview_pages.json, written
+    earlier in the same run) — so a link posted here keeps working. While
+    that file is damaged, the list of all previews: a page worked out from
+    the title could be another card's, and a post keeps its link for good."""
+    return generate_previews.link_page(ev, generate_previews.load_pages(ROOT / "data" / generate_previews.PAGES_FILE))
 
 
 def item_key(kind: str, ev: dict) -> str:
@@ -431,7 +386,6 @@ def cards_embed(events: list[dict], site_url: str) -> dict:
     parts = []
     for ev in events:
         d = event_day(ev)
-        slug = event_slug(ev)
         # Only bouts that are on the card: not the ones kept in the data file
         # after they were cancelled or while they are off the card for now.
         fights = off_card.on_the_card(ev)
@@ -439,7 +393,7 @@ def cards_embed(events: list[dict], site_url: str) -> dict:
         bouts = [bout_line(f) for f in fights[:MAX_BOUTS_CARD]]
         if len(fights) > MAX_BOUTS_CARD:
             bouts.append(f"…and {len(fights) - MAX_BOUTS_CARD} more")
-        links = f"[Preview]({site_url}previews/{slug}.html) · [Pick this card]({site_url})"
+        links = f"[Preview]({site_url}previews/{preview_page(ev)}) · [Pick this card]({site_url})"
         parts.append(head + "\n" + "\n".join(bouts) + "\n" + links)
     desc = "\n\n".join(parts)
     return {
@@ -464,7 +418,7 @@ def results_embed(events: list[dict], verdicts: dict[str, dict], site_url: str) 
             lines.append(result_line(f, verdicts.get(key_of(ev["promotion"], ev.get("name", "Event"), f))))
         if len(fights) > MAX_BOUTS_RESULTS:
             lines.append(f"…and {len(fights) - MAX_BOUTS_RESULTS} more on the site")
-        links = f"[Full card + People's Scorecard]({site_url}previews/{event_slug(ev)}.html)"
+        links = f"[Full card + People's Scorecard]({site_url}previews/{preview_page(ev)})"
         parts.append(head + "\n" + "\n".join(lines) + "\n" + links)
     desc = "\n\n".join(parts)
     return {
