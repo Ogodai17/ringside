@@ -66,6 +66,8 @@ h1 { font-size:26px; margin:0 0 8px; }
 .status-badge { display:inline-block; font-size:11px; font-weight:600; padding:3px 10px; border-radius:20px; text-transform:uppercase; letter-spacing:0.05em; }
 .status-upcoming { background:rgba(74,143,231,0.15); color:#4a8fe7; }
 .status-completed { background:var(--green); color:#fff; opacity:0.8; }
+.status-cancelled { background:rgba(200,54,46,0.15); color:var(--accent); }
+.status-off { background:var(--surface-raised); color:var(--text-dim); }
 .cta-banner { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:20px; margin:24px 0; text-align:center; }
 .cta-banner a { color:var(--accent); font-weight:600; text-decoration:none; font-size:16px; }
 .cta-banner p { color:var(--text-dim); font-size:13px; margin-top:6px; }
@@ -461,21 +463,73 @@ def fmt_date(d: str) -> str:
         return d or ""
 
 
-def build_jsonld(event: dict, title_full: str, url: str, fights: list) -> str:
+# Where a card is, in the words the site already uses for it
+CARD_STATES = {"upcoming": "Upcoming", "completed": "Completed", "cancelled": "Cancelled",
+               "off": "Off the schedule for now"}
+EVENT_SCHEDULED = "https://schema.org/EventScheduled"
+EVENT_CANCELLED = "https://schema.org/EventCancelled"
+PROMOTION_NAMES = {"UFC": "UFC", "ONE": "ONE Championship"}
+
+
+def card_state(event: dict) -> str:
+    """"completed", "cancelled" (called off, or every bout on it cancelled),
+    "off" (the source no longer lists it — scraper/off_card.py) or
+    "upcoming". A called-off card keeps the status "upcoming" in the data
+    file; its page must not say so."""
+    if event.get("status") == "completed":
+        return "completed"
+    fights = [f for f in shown_fights(event) if isinstance(f, dict)]
+    unlisted = event.get("unlisted") if isinstance(event.get("unlisted"), dict) else {}
+    if unlisted.get("cancelled") or (fights and all(off_card.is_void(f) for f in fights)):
+        return "cancelled"
+    if off_card.is_unlisted(event):
+        return "off"
+    return "upcoming"
+
+
+def _sport(fights: list) -> str | list:
+    names = []
+    for f in fights:
+        d = f.get("discipline", "mma")
+        label = DISC_LABELS[d if d in DISC_LABELS and d != "unknown" else "mma"]
+        if label not in names:
+            names.append(label)
+    names = names or [DISC_LABELS["mma"]]
+    return names[0] if len(names) == 1 else names
+
+
+def _jsonld_common(event: dict, ld: dict, cancelled: bool) -> dict:
+    """What a card's page and its matchup pages say alike: when, where, who
+    runs it and whether it still takes place."""
+    if event.get("start") or event.get("date"):
+        ld["startDate"] = event.get("start") or event["date"]
+    ld["eventStatus"] = EVENT_CANCELLED if cancelled else EVENT_SCHEDULED
+    ld["eventAttendanceMode"] = "https://schema.org/OfflineEventAttendanceMode"
+    if event.get("venue"):
+        ld["location"] = {"@type": "Place", "name": event["venue"], "address": event["venue"]}
+    promo = str(event.get("promotion") or "")
+    if promo:
+        ld["organizer"] = {"@type": "Organization", "name": PROMOTION_NAMES.get(promo.upper(), promo)}
+    ld["image"] = f"{BASE}assets/og.png"
+    return ld
+
+
+def build_jsonld(event: dict, title_full: str, url: str, fights: list, desc: str = "") -> str:
     """JSON-LD SportsEvent for search engines (raw values, script-safe)."""
+    on = off_card.on_the_card({**event, "fights": fights})
     ld = {
         "@context": "https://schema.org",
         "@type": "SportsEvent",
         "name": title_full,
         "url": url,
-        "sport": "Mixed Martial Arts",
-        "performer": [{"@type": "Person", "name": f[s_]["name"]}
-                      for f in fights[:5] for s_ in ("fighter_a", "fighter_b")],
+        "sport": _sport(on or fights),
     }
-    if event.get("start") or event.get("date"):
-        ld["startDate"] = event.get("start") or event["date"]
-    if event.get("venue"):
-        ld["location"] = {"@type": "Place", "name": event["venue"]}
+    if desc:
+        ld["description"] = desc
+    performers = [{"@type": "Person", "name": f[s_]["name"]} for f in on[:5] for s_ in ("fighter_a", "fighter_b")]
+    if performers:
+        ld["performer"] = performers
+    _jsonld_common(event, ld, card_state(event) == "cancelled")
     return safe_jsonld(ld)
 
 
@@ -548,13 +602,14 @@ def build_preview_html(event: dict, idx: int, page: str | None = None, fight_pag
     plan_pages; by default the one its title gives it). fight_pages: {fight
     key: file name} of the bouts that have a matchup page of their own."""
     name, subtitle = event.get("name", "Event"), event.get("subtitle", "")
-    status = "completed" if event.get("status") == "completed" else "upcoming"
+    status = card_state(event)
     fights = shown_fights(event)
     title_full = f"{name}: {subtitle}" if subtitle else name
     page = page or f"{slugify(title_full)}.html"
     url = f"{BASE}previews/{page}"
-    desc = h(f"{title_full} predictions: odds, records and a breakdown for all {len(fights)} bouts. Free picks — winner, method, round.")
-    jsonld = build_jsonld(event, title_full, url, fights)
+    plain_desc = f"{title_full} predictions: odds, records and a breakdown for all {len(fights)} bouts. Free picks — winner, method, round."
+    desc = h(plain_desc)
+    jsonld = build_jsonld(event, title_full, url, fights, plain_desc)
     if fight_pages is None:
         fight_pages = {bout_key(event, f): f"fights/{matchup_slug(f)}.html" for f in featured_fights(event)}
 
@@ -599,7 +654,7 @@ def build_preview_html(event: dict, idx: int, page: str | None = None, fight_pag
   <div class="event-meta">
     {meta_date}
     {meta_venue}
-    <span class="status-badge status-{status}">{status.title()}</span>
+    <span class="status-badge status-{status}">{CARD_STATES[status]}</span>
   </div>
 
   <div class="cta-banner">
@@ -634,14 +689,12 @@ def build_matchup_html(event: dict, fight: dict, event_file: str, page: str | No
              f". Records, win chances and a free pick'em on Pick A Fight.")
     ld = {
         "@context": "https://schema.org", "@type": "SportsEvent",
-        "name": f"{vs} — {ev_title}", "url": url, "sport": "Mixed Martial Arts",
+        "name": f"{vs} — {ev_title}", "url": url, "sport": _sport([fight]),
+        "description": f"{vs} prediction and odds for {ev_title}" + (f" ({when})" if when else "") + ".",
         "competitor": [{"@type": "Person", "name": fa["name"]}, {"@type": "Person", "name": fb["name"]}],
         "superEvent": {"@type": "SportsEvent", "name": ev_title, "url": f"{BASE}previews/{event_file}"},
     }
-    if event.get("start") or event.get("date"):
-        ld["startDate"] = event.get("start") or event["date"]
-    if event.get("venue"):
-        ld["location"] = {"@type": "Place", "name": event["venue"]}
+    _jsonld_common(event, ld, off_card.is_void(fight) or card_state(event) == "cancelled")
 
     def row(label, a, b):
         return f"<tr><td>{label}</td><td>{a}</td><td>{b}</td></tr>"
@@ -870,7 +923,7 @@ def main():
         render(event, src, filename)
 
         fight_count = len(shown_fights(event))
-        status = event.get("status", "upcoming")
+        status = card_state(event)
         # The main and co-main of upcoming cards are featured on the index
         for fight in featured_fights(event):
             matchup_links.append({"filename": plan["fights"][bout_key(event, fight)],
@@ -897,7 +950,7 @@ def main():
             event = dict(last)
             render(event, src, entry["page"])
             index_links.append({"title": event_title(event), "filename": entry["page"],
-                                "fights": len(shown_fights(event)), "status": event.get("status", "upcoming"),
+                                "fights": len(shown_fights(event)), "status": card_state(event),
                                 "date": event.get("date", "")})
             continue
         if left_for_good(entry, today):
@@ -927,15 +980,17 @@ def main():
             matchup_pages.append(fe["page"])
 
     # Upcoming first (soonest first), then completed (most recent first)
-    index_links = (sorted([l for l in index_links if l["status"] != "completed"], key=lambda l: l["date"] or "9999")
-                   + sorted([l for l in index_links if l["status"] == "completed"], key=lambda l: l["date"] or "",
+    # (a called-off card is listed with the cards that are over)
+    later = ("upcoming", "off")
+    index_links = (sorted([l for l in index_links if l["status"] in later], key=lambda l: l["date"] or "9999")
+                   + sorted([l for l in index_links if l["status"] not in later], key=lambda l: l["date"] or "",
                             reverse=True))
 
     # Generate preview index
     links_html = "\n".join(
         f'    <a href="{l["filename"]}" class="preview-link">'
         f'<span class="preview-title">{h(l["title"])}</span>'
-        f'<span class="preview-meta">{bouts_text(l["fights"])}{h(str(l["status"]).title())}'
+        f'<span class="preview-meta">{bouts_text(l["fights"])}{h(CARD_STATES.get(l["status"], str(l["status"]).title()))}'
         f'{" · " + h(fmt_date(l["date"])) if l["date"] else ""}</span></a>'
         for l in index_links
     )
