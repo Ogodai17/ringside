@@ -322,13 +322,13 @@ def test_picks_that_arrive_after_the_player_signed_out_are_not_drawn():
 _SESSION = r"""
 const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 let user = null, profile = null, balance = 5000, lastUBIClaim = null, guestStash = null, pwPendingName = null;
-let bets = [{fightId: 'f1', type: 'method', pick: 'Decision', odds: 1.9, stake: 100, result: 'pending', resolved: false}];
-let events = [{fights: [{id: 'f1', a: {name: 'A'}, b: {name: 'B'}}]}];
+let bets = input.bets || [{fightId: 'f1', type: 'method', pick: 'Decision', odds: 1.9, stake: 100, result: 'pending', resolved: false}];
+let events = [{fights: [{id: 'f1', a: {name: 'A'}, b: {name: 'B'}}, {id: 'f2', a: {name: 'C'}, b: {name: 'D'}}]}];
 const opened = [], said = [], placed = [], renamed = [], store = {};
 const localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
 const takesLoaded = {}, takesCache = {}, takeSide = {};
 const document = { getElementById: () => ({style: {display: 'none'}}) };
-const accounts = {A: {username: null, balance: 777}, B: {username: 'Bob_22', balance: 50}};
+const accounts = input.accounts || {A: {username: null, balance: 777}, B: {username: 'Bob_22', balance: 50}};
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let asWho = null;     // the account the database answers for: whoever's token the client holds now
 async function rpc(name, args){
@@ -347,6 +347,7 @@ function renderLeagues(){} function renderMyBets(){} function renderStats(){}
 function eventLocked(){ return false; }
 function loadState(){ const s = JSON.parse(store['ringside_state'] || 'null'); if (s) { balance = s.balance; bets = s.bets; } }
 const isPasswordUser = () => false;
+let carrying = null;
 %s
 const signIn = name => { asWho = name; return onSession({user: {id: name, email: name + '@x'}}); };
 const signOut = () => { asWho = null; return onSession(null); };
@@ -362,7 +363,8 @@ const signOut = () => { asWho = null; return onSession(null); };
 
 def session(steps, slow=80, **extra):
     return guest_side.run_node(_SESSION % js("payoutFor", "findFight", "pickSide", "toServerPick", "serverBetToLocal",
-                                             "refreshAccount", "carryOverGuestPicks", "joinPendingLeague", "onSession")
+                                             "refreshAccount", "carryOverGuestPicks", "moveGuestPicks",
+                                             "joinPendingLeague", "onSession")
                                + "\n" + re.search(r"^const PICK_PAGE=.*$", SOURCE, re.M).group(0),
                                {"steps": steps, "slow": slow, **extra})
 
@@ -392,6 +394,30 @@ def test_signing_out_while_guest_picks_move_keeps_each_pick_in_one_place():
     assert got["placed"] == [["A", "f1"]] and got["user"] is None
     assert got["bets"] == 0 and got["balance"] == 5100
     assert got["saved"]["balance"] == 5100 and got["saved"]["bets"] == []
+
+
+def _two_guest_picks():
+    return [{"fightId": "f1", "type": "method", "pick": "Decision", "odds": 1.9, "stake": 100, "result": "pending", "resolved": False},
+            {"fightId": "f2", "type": "method", "pick": "KO/TKO", "odds": 2.5, "stake": 100, "result": "pending", "resolved": False}]
+
+
+def test_signing_out_and_back_in_while_a_pick_moves_moves_it_once():
+    """The second sign-in waits for the first move to finish: the pick lands
+    on the account once and its stake comes back to the guest once."""
+    got = session([[0, ["in", "A"]], [60, ["out"]], [0, ["in", "A"]]], slow=20, slowPlace=150)
+    assert got["placed"] == [["A", "f1"]] and got["user"] == "A"
+    assert got["saved"]["balance"] == 5100 and got["saved"]["bets"] == []
+
+
+def test_switching_player_while_picks_move_gives_each_pick_to_one_account():
+    """A pick already on its way stays with A; the picks still waiting move
+    to B through B's own move, which tells B about them."""
+    accounts = {"A": {"username": "Al_1", "balance": 777}, "B": {"username": "Bob_22", "balance": 500}}
+    got = session([[0, ["in", "A"]], [60, ["out"]], [0, ["in", "B"]]], slow=20, slowPlace=150,
+                  bets=_two_guest_picks(), accounts=accounts)
+    assert got["placed"] == [["A", "f1"], ["B", "f2"]] and got["user"] == "B"
+    assert got["saved"]["balance"] == 5200 and got["saved"]["bets"] == []        # 200 staked, 200 back
+    assert got["said"] == ["Moved 1 open pick to your account"]
 
 
 # ── placing a pick when signed in ───────────────────────────────────────────

@@ -1078,7 +1078,17 @@ async function claimTopupServer(){
 /* First sign-in on this device: move the guest's open picks (on fights that
    haven't started) onto the account. Finished guest history stays on the
    device — it was never verified, so it can't count toward the leaderboard. */
+let carrying=null;   // the move under way, if any
 async function carryOverGuestPicks(){
+  // One move at a time. Signing out and in again while picks are still on
+  // their way starts a second move: it waits here for the first to finish,
+  // so it sees which picks already went and never sends one twice.
+  const before=carrying;
+  const run=(async()=>{ try{ await before; }catch(e){} return moveGuestPicks(); })();
+  carrying=run;
+  try{ return await run; } finally{ if(carrying===run) carrying=null; }
+}
+async function moveGuestPicks(){
   if(!user || !guestStash) return;
   const me=user, stash=guestStash;
   const flag='paf_moved_'+user.id; try{ if(localStorage.getItem(flag)) return; }catch(e){}
@@ -1095,9 +1105,10 @@ async function carryOverGuestPicks(){
     // the moved picks now live on the account: refund them on the guest side
     // (also when the guest is back on the page, or saved away for someone
     // else who signed in meanwhile, so no pick is kept twice)
-    const back = open.filter(b=>b.moved).reduce((t,b)=>t+b.stake,0);
-    for(const s of new Set([stash, guestStash].filter(Boolean))){ s.balance += back; s.bets = s.bets.filter(b=>!b.moved); }
-    if(!user){ balance += back; bets = bets.filter(b=>!b.moved); }
+    // Each place that still holds a moved pick gets its stake back once.
+    const back = list => list.filter(b=>b.moved).reduce((t,b)=>t+b.stake,0);
+    for(const s of new Set([stash, guestStash].filter(Boolean))){ s.balance += back(s.bets); s.bets = s.bets.filter(b=>!b.moved); }
+    if(!user){ balance += back(bets); bets = bets.filter(b=>!b.moved); }
     try{ localStorage.setItem('ringside_state', JSON.stringify(user ? (guestStash||stash) : {balance, bets, lastUBIClaim})); }catch(e){}
     if(user!==me) return;
     await refreshAccount();
