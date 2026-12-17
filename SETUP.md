@@ -636,3 +636,85 @@ is nothing to do and no way to take the repeat back; it happens once and
 then stops. A yellow note "Discord posts may repeat once" marks such a run.
 
 The job never force-pushes, so it cannot remove anyone's commits from `main`.
+
+---
+
+# Preview pages and search engines
+
+Every daily run writes, besides the app page:
+
+- `previews/<card>.html` — one page per card, with every bout;
+- `previews/fights/<fighter>-vs-<fighter>-prediction.html` — a page for
+  the main event and the co-main event of each upcoming card;
+- `previews/index.html` — the list of all previews;
+- `sitemap.xml` and `robots.txt` — for search engines.
+
+Nothing here needs doing by hand day to day.
+
+**A page keeps its address for good (nothing to do by hand)**
+
+A page gets its address the first time it is written, from the card's title
+(or the two fighters' names), and keeps it from then on — also when the card
+is renamed (a new opponent in the headline, a subtitle added) or a name is
+spelled differently. The addresses are remembered in
+`data/preview_pages.json`, which the daily run saves with the data. Do not
+edit or delete that file. If it is ever lost, the cards that are in the data
+files get the address their title gives them again (the same one, unless
+they were renamed), and nothing is deleted.
+
+Two cards with the same title get one page each: the second one's address
+has its date added (`ufc-fight-night-2027-01-16.html`).
+
+**Pages stay after the card**
+
+A link to a preview page that was shared once (on Discord, in a search
+result) keeps working:
+
+- When a card is over, its pages stay and show the results. A bout that was
+  cancelled keeps its page, which says "Bout cancelled"; a bout off the card
+  for now says so.
+- A card that was called off says "Cancelled", one the source no longer
+  lists says "Off the schedule for now".
+- Two weeks after its date a card leaves the data file. Its pages stay, built
+  from a copy of the finished card kept in `data/preview_pages.json` (that
+  file grows by a few kilobytes per card — about a megabyte a year).
+- A card that disappears from the data before it is over is left exactly as
+  it was, and the run shows a yellow note **"Preview page left as it was"**
+  once. If the card comes back, nothing happened. If it is still gone two
+  weeks after its date (or two weeks after it disappeared, for a card
+  without a date), its page and its matchup pages become small pages that
+  send visitors on to the list of all previews, and leave the sitemap.
+- A yellow note **"Preview page memory unreadable"** means
+  `data/preview_pages.json` was damaged (edited by hand, say). That run
+  gives the cards in the data files their title addresses and deletes
+  nothing. Restore the file from the commit before (GitHub → the file →
+  History) and the next run carries on.
+
+**Once, by hand: tell Google about the site**
+
+1. Open https://search.google.com/search-console and sign in with the Google
+   account you want to own the site's search data.
+2. **Add property → Domain**, type `pickafight.now`. Google shows a TXT
+   record; add it in your domain's DNS settings (where you bought the
+   domain) and press **Verify**. It can take an hour to be seen.
+3. In the new property: **Sitemaps** → enter `sitemap.xml` → **Submit**.
+   Google reads it again by itself from then on; `robots.txt` also points
+   to it, so other search engines find it too.
+4. Optional: https://www.bing.com/webmasters → **Import from Google Search
+   Console** does the same for Bing.
+
+**Once, by hand: check the GitHub Pages settings**
+
+In the repository: **Settings → Pages**. "Custom domain" must say
+`pickafight.now` (the run also writes it into the `CNAME` file), and
+**Enforce HTTPS** must be ticked, so every page is reached at its one
+`https://pickafight.now/...` address. If people may type
+`www.pickafight.now`, add a DNS record at your domain: `www` as a CNAME to
+`<your GitHub user name>.github.io` — GitHub then sends www visitors to the
+plain address.
+
+**If you change `site_url` in `site_config.json`**
+
+Every page, its canonical address, the sitemap and `robots.txt` follow on the
+next run. Search engines treat the new domain as a new site: add it in
+Search Console as above and submit its sitemap.
