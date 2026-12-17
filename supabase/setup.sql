@@ -233,6 +233,35 @@ begin
   raise exception 'invalid pick';
 end $$;
 
+-- Is a fight still open for picks and Hot Takes? Empty (null) = open.
+-- Otherwise why not:
+--   'closed'    it has a result (a cancelled bout too), or it has started:
+--               its start time has passed, or — with only a date — that
+--               date has begun (midnight UTC), as on the site.
+--   'off_card'  the sync job has stopped finding it (dropped from its card,
+--               or listed again under another key): nothing placed on it
+--               now could be settled, only refunded when the card starts —
+--               a free place to park Chang. "Stopped finding" = a later sync
+--               stamped other bouts and not this one. A bout the sync job
+--               has never stamped counts as the oldest stamp of all: once
+--               any bout carries a stamp, the sync job stamps every bout
+--               that is on its card, so a never-stamped one is not on its
+--               card (for example a bout that was already off its card the
+--               first time it was synced). Compared with the newest stamp,
+--               not the clock, so a sync that isn't running closes nothing,
+--               and before the first stamped sync nothing is off the card.
+-- place_pick, post_take, delete_take and submit_score all ask this, so the
+-- rules can't drift apart.
+create or replace function public.fight_closed(f public.fights)
+returns text
+language sql stable set search_path = public as $$
+  select case
+    when f.result_winner is not null or (f.starts_at is not null and now() >= f.starts_at)
+         or (f.starts_at is null and f.event_date is not null and current_date >= f.event_date) then 'closed'
+    when coalesce(f.last_seen_at, '-infinity') < (select max(g.last_seen_at) from fights g) then 'off_card'
+  end;
+$$;
+
 create or replace function public.place_pick(p_fight text, p_market text, p_selection text, p_stake integer)
 returns table (pick_id bigint, balance integer, odds numeric)
 language plpgsql security definer set search_path = public as $$
@@ -241,17 +270,10 @@ begin
   if auth.uid() is null then raise exception 'sign in first'; end if;
   select * into f from fights where fight_key = p_fight;
   if not found then raise exception 'unknown fight'; end if;
-  if f.result_winner is not null or (f.starts_at is not null and now() >= f.starts_at)
-     or (f.starts_at is null and f.event_date is not null and current_date >= f.event_date) then
+  if fight_closed(f) = 'closed' then
     raise exception 'Betting is closed for this fight';
   end if;
-  -- A bout the sync job has stopped finding (dropped from its card, or listed
-  -- again under another key) takes no new picks: nothing placed on it now
-  -- could be settled, only refunded when the card starts — a free place to
-  -- park Chang. "Stopped finding" = a later sync stamped other bouts and not
-  -- this one. Compared with the newest stamp, not the clock, so a sync that
-  -- isn't running closes nothing; a bout never stamped is left open.
-  if f.last_seen_at < (select max(g.last_seen_at) from fights g) then
+  if fight_closed(f) = 'off_card' then
     raise exception 'This bout is no longer on the card';
   end if;
   if p_stake is null or p_stake < 1 then raise exception 'invalid stake'; end if;
@@ -1121,7 +1143,8 @@ revoke all on function public.fights_stamp(), public.correction_ready(public.fig
   public.correction_window(public.fights),
   public.pick_outcome(text, text, text, text, smallint, boolean), public.pick_payout(text, integer, numeric),
   public.move_balance(uuid, bigint), public.settlement_log_is_append_only(), public.take_grade(text, text),
-  public.settled_on_another_result(public.picks, public.fights)
+  public.settled_on_another_result(public.picks, public.fights),
+  public.fight_closed(public.fights)
   from public, anon, authenticated;
 grant execute on function public.fight_takes(text[]) to anon, authenticated;
 grant execute on function public.create_league(text), public.join_league(text), public.leave_league(uuid),

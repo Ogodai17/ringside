@@ -101,14 +101,15 @@ class Db:
         assert done.returncode != 0, f"expected an error, got: {done.stdout.strip()!r}"
         return done.stderr
 
-    def rows(self, query: str) -> list[dict]:
-        """One SELECT -> list of dicts (through json, so numbers stay numbers)."""
-        out = self.run(f"\\pset tuples_only on\n\\pset format unaligned\n"
+    def rows(self, query: str, before: str = "") -> list[dict]:
+        """One SELECT -> list of dicts (through json, so numbers stay numbers).
+        `before`: statements to run first, such as "set role anon;"."""
+        out = self.run(f"\\pset tuples_only on\n\\pset format unaligned\n{before}\n"
                        f"select coalesce(json_agg(_r), '[]'::json) from ({query}) _r;")
         return json.loads(out)
 
-    def value(self, query: str):
-        rows = self.rows(query)
+    def value(self, query: str, before: str = ""):
+        rows = self.rows(query, before)
         assert len(rows) == 1 and len(rows[0]) == 1, rows
         return next(iter(rows[0].values()))
 
@@ -312,7 +313,8 @@ def test_setup_adds_the_column_to_a_database_from_before_it_existed(w):
                                   "public.pick_outcome('winner', 'a', 'a', null, null, null)",
                                   "public.pick_payout('won', 100, 2.0)",
                                   "public.take_grade('a', 'a')",
-                                  f"public.move_balance('{uid(1)}', 1000000)"])
+                                  f"public.move_balance('{uid(1)}', 1000000)",
+                                  "public.fight_closed(f) from public.fights f"])
 def test_players_cannot_run_settlement(w, role, call):
     w.fight("fgrant1")
     assert "permission denied for function" in w.db.error(f"set role {role};\nselect {call};")
@@ -387,7 +389,6 @@ def test_no_new_picks_on_a_bout_that_left_its_card(w):
 @pytest.mark.parametrize("mine,others,why", [
     ("-5 days", "-5 days", "the sync job isn't running: nothing is newer, so nothing has left"),
     ("-5 days", None, "the others were never stamped"),
-    (None, "now", "never stamped (a row from before the column, or a sync that doesn't stamp)"),
     (None, None, "nothing is stamped yet: the database was upgraded before the sync job"),
     ("now", "-1 day", "it is the newest itself"),
 ])
@@ -2303,5 +2304,21 @@ def test_the_sync_jobs_upsert_works_on_a_database_from_before_corrections(w):
     assert result_on(w, "fold9") == ("a", "Decision", 3, False)
 
 
+
+
+# ── place_pick: a bout the sync job has never stamped ──────────────────────
+
+def test_no_picks_on_a_bout_the_sync_job_has_never_stamped(w):
+    """A bout that was already off its card the first time it was synced is
+    sent without the "seen" stamp, so its row never had one. Before, such a
+    row took picks through a hand-made call (the site shows it closed)."""
+    w.player(1, balance=1000)
+    w.fight("fnever1", starts="+3 days", seen=None)
+    w.fight("fstay9", starts="+3 days", seen="now")
+    assert "This bout is no longer on the card" in w.db.error(place(w, 1, "fnever1"))
+    assert w.balance(1) == 1000
+    sent_by_sync(w, "fnever1", last_seen_at=w.at("now"))                 # back on its card: open again
+    w.db.run(place(w, 1, "fnever1"))
+    assert w.balance(1) == 900
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q", *sys.argv[1:]]))
