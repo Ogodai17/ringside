@@ -1344,7 +1344,14 @@ async function submitPick(id, round, pick){
   try{
     await rpc('submit_score',{p_fight:id, p_round:round, p_pick:pick});
     setTimeout(()=>{ delete loadedFor[id]; loadCommunity(events[activeEventIdx], true); }, 400);
-  }catch(e){ showToast('Saved on this device — fan scores are offline right now'); }
+  }catch(e){
+    // The database says plainly why it turned a card down (the event hasn't
+    // started yet, the bout was cancelled, a round the fight didn't have);
+    // anything else is the connection.
+    const m = e?.message||'';
+    const why = /^(Scorecards open|This bout was cancelled|This fight )/.test(m) ? m[0].toLowerCase()+m.slice(1) : 'fan scores are offline right now';
+    showToast(`Saved on this device — ${why}`);
+  }
 }
 const loadedFor = {};
 async function loadCommunity(ev, force){

@@ -314,7 +314,8 @@ def test_setup_adds_the_column_to_a_database_from_before_it_existed(w):
                                   "public.pick_payout('won', 100, 2.0)",
                                   "public.take_grade('a', 'a')",
                                   f"public.move_balance('{uid(1)}', 1000000)",
-                                  "public.fight_closed(f) from public.fights f"])
+                                  "public.fight_closed(f) from public.fights f",
+                                  "public.fan_score_counts(f, 1) from public.fights f"])
 def test_players_cannot_run_settlement(w, role, call):
     w.fight("fgrant1")
     assert "permission denied for function" in w.db.error(f"set role {role};\nselect {call};")
@@ -2304,6 +2305,108 @@ def test_the_sync_jobs_upsert_works_on_a_database_from_before_corrections(w):
     assert result_on(w, "fold9") == ("a", "Decision", 3, False)
 
 
+# ── player functions: the gaps a hand-made API call could use ──────────────
+#
+# Everything below is called the way the site calls it (supabase-js rpc =
+# a signed-in player running the function), but with arguments the site
+# never sends: anyone can send them, the key is in the page source.
+
+def as_player(n: int) -> str:
+    return f"set test.uid = '{uid(n)}';\nset role authenticated;\n"
+
+
+def score(w, n, key, rnd, pick):
+    return w.db.run(as_player(n) + f"select public.submit_score({lit(key)}, {rnd}, {lit(pick)});")
+
+
+def score_error(w, n, key, rnd, pick):
+    return w.db.error(as_player(n) + f"select public.submit_score({lit(key)}, {rnd}, {lit(pick)});")
+
+
+def cards(w):
+    return [tuple(r.values()) for r in w.db.rows("select fight_key, round, pick from public.fan_scores order by 1, 2, 3")]
+
+
+def test_a_scorecard_needs_a_fight_that_is_listed_started_and_not_cancelled(w):
+    w.player(1)
+    w.fight("fsc1", promotion="UFC", event="UFC Test", starts="+2 days")           # upcoming
+    w.fight("fsc2", promotion="UFC", event="UFC Test 2", starts="-1 hour")         # under way, no result yet
+    w.fight("fsc3", promotion="UFC", event="UFC Test 3", starts="-1 day", winner="void")
+    w.fight("fsc4", promotion="UFC", event="UFC Test 4", starts=None, starts_at_known=False, winner="a",
+            method="Decision", rnd=3, finish=False)                                 # no date, but a result
+    assert "unknown fight" in score_error(w, 1, "fnosuch1", 1, "a109")
+    assert "Scorecards open when the event starts" in score_error(w, 1, "fsc1", 1, "a109")
+    assert "This bout was cancelled" in score_error(w, 1, "fsc3", 1, "a109")
+    assert "invalid round score" in score_error(w, 1, "fsc2", 1, None)
+    assert cards(w) == []
+    score(w, 1, "fsc2", 1, "a109")
+    score(w, 1, "fsc4", 3, "b108")
+    assert cards(w) == [("fsc2", 1, "a109"), ("fsc4", 3, "b108")]
+    # taking your own card back always works, even where scoring would not
+    score(w, 1, "fsc2", 1, "clear")
+    score(w, 1, "fnosuch1", 1, "clear")
+    assert cards(w) == [("fsc4", 3, "b108")]
+
+
+def test_a_date_only_fight_opens_its_scorecard_when_its_day_begins(w):
+    w.player(1)
+    w.fight("fsc5", promotion="UFC", event="UFC Date", starts="+3 days", starts_at_known=False)
+    assert "Scorecards open when the event starts" in score_error(w, 1, "fsc5", 1, "even")
+    w.db.run("update public.fights set event_date = current_date where fight_key = 'fsc5';")
+    score(w, 1, "fsc5", 1, "even")
+    assert cards(w) == [("fsc5", 1, "even")]
+
+
+def test_a_scorecard_takes_only_the_rounds_the_fight_has(w):
+    w.player(1)
+    w.fight("fr3", promotion="UFC", event="UFC Rounds", starts="-1 hour")
+    w.fight("fr5", promotion="UFC", event="UFC Rounds 5", starts="-1 hour", rounds=5)
+    w.fight("frko", promotion="UFC", event="UFC Rounds KO", starts="-1 day", rounds=5,
+            winner="a", method="KO/TKO", rnd=2, finish=True)
+    w.fight("frdec", promotion="UFC", event="UFC Rounds Dec", starts="-1 day", winner="b", method="Decision", rnd=3, finish=False)
+    w.fight("fone", starts="-1 hour")                                                # ONE: scored as a whole
+    assert "This fight has no round 4" in score_error(w, 1, "fr3", 4, "a109")
+    assert "invalid verdict" in score_error(w, 1, "fr3", 0, "x")
+    assert "This fight has no round 0" in score_error(w, 1, "fr3", 0, "a2")
+    assert "This fight has no round 3" in score_error(w, 1, "frko", 3, "a109")
+    assert "scored as a whole" in score_error(w, 1, "fone", 1, "a109")
+    assert "invalid round" in score_error(w, 1, "fr5", 6, "a109")
+    assert cards(w) == []
+    for key, rnd, pick in (("fr3", 3, "a109"), ("fr5", 5, "b109"), ("frko", 2, "a108"), ("frdec", 3, "even"),
+                           ("fone", 0, "b2")):
+        score(w, 1, key, rnd, pick)
+    assert cards(w) == [("fone", 0, "b2"), ("fr3", 3, "a109"), ("fr5", 5, "b109"), ("frdec", 3, "even"),
+                        ("frko", 2, "a108")]
+
+
+def test_the_fan_vote_counts_only_cards_that_could_be_made_now(w):
+    """Cards saved before these checks (or for a round a later result shows
+    the fight never reached) stay in the table but are not counted."""
+    for n in (1, 2, 3):
+        w.player(n)
+    w.fight("fvko", promotion="UFC", event="UFC Vote", starts="-1 day", winner="a", method="KO/TKO", rnd=1, finish=True)
+    w.fight("fvdec", promotion="UFC", event="UFC Vote 2", starts="-1 day", winner="a", method="Decision", rnd=3, finish=False)
+    w.fight("fvoid", promotion="UFC", event="UFC Vote 3", starts="-1 day", winner="void")
+    w.fight("fvone", starts="-1 day", winner="b", method="Decision", rnd=3, finish=False)
+    rows = []
+    for n in (1, 2, 3):
+        rows += [("fvko", 1, n, "b109"), ("fvko", 2, n, "b109"), ("fvko", 3, n, "b109"),     # 2 and 3 never happened
+                 ("fvdec", 0, n, "b3"),                                                      # a verdict on a UFC fight
+                 ("fvdec", 1, n, "a109"), ("fvdec", 2, n, "a109"), ("fvdec", 4, n, "b108"),  # no round 4
+                 ("fvoid", 1, n, "b109"), ("fvoid", 2, n, "b109"),
+                 ("fvone", 0, n, "a3"), ("fvone", 1, n, "b109"), ("fvone", 2, n, "b109"),    # ONE: rounds don't count
+                 ("fnosuch2", 1, n, "a109"), ("fnosuch2", 2, n, "a109")]
+    w.db.run("insert into public.fan_scores (fight_key, round, user_id, pick) values "
+             + ", ".join(f"({lit(k)}, {r}, '{uid(n)}', {lit(p)})" for k, r, n, p in rows) + ";")
+    keys = "array['fvko', 'fvdec', 'fvoid', 'fvone', 'fnosuch2']"
+    verdicts = w.db.rows(f"select * from public.fan_verdicts({keys}) order by 1, 2", "set role anon;")
+    assert verdicts == [{"fight_key": "fvdec", "winner": "a", "n": 3}, {"fight_key": "fvone", "winner": "a", "n": 3}]
+    summary = w.db.rows(f"select * from public.score_summary({keys}) order by 1, 2, 3", "set role anon;")
+    assert summary == [{"fight_key": "fvdec", "round": 1, "pick": "a109", "n": 3},
+                       {"fight_key": "fvdec", "round": 2, "pick": "a109", "n": 3},
+                       {"fight_key": "fvko", "round": 1, "pick": "b109", "n": 3},
+                       {"fight_key": "fvone", "round": 0, "pick": "a3", "n": 3}]
+    assert w.db.value("select count(*) from public.fan_scores") == len(rows)            # nothing deleted
 
 
 # ── place_pick: a bout the sync job has never stamped ──────────────────────

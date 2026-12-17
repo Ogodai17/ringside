@@ -321,16 +321,38 @@ $$;
 -- ───────────────────────── People's Scorecard ─────────────────────────
 -- Round picks: a108 a109 even b109 b108. Verdict (round 0): a1 a2 a3 b1 b2 b3
 -- (close / clear / dominant) or draw. 'clear' removes your pick.
+-- Which cards count for a fight, the same way the site offers them: a ONE
+-- fight is scored as a whole (round 0 only); any other fight round by round,
+-- from 1 to its scheduled rounds — and only up to the round it ended in when
+-- it was stopped early (any result with a round that isn't a decision). A
+-- cancelled bout has nothing to score.
+create or replace function public.fan_score_counts(f public.fights, p_round integer)
+returns boolean
+language sql stable as $$
+  select coalesce(f.result_winner is distinct from 'void'
+    and case when f.promotion = 'ONE' then p_round = 0
+             else p_round between 1 and case when f.result_round is not null
+                                                  and f.result_method is distinct from 'Decision'
+                                             then least(f.result_round, f.rounds) else f.rounds end
+        end, false);
+$$;
+
+-- Scoring opens when the event starts (or the fight has a result), as the
+-- site shows it, and only for a fight the sync job has listed. Anything
+-- else is refused, so the fan vote (and the Discord feed's "robbery" tag)
+-- only counts cards on fights that happened, for rounds they had.
+-- 'clear' (taking back your own card for a round) always works.
 drop function if exists public.submit_score(text, int, uuid, text);
 create or replace function public.submit_score(p_fight text, p_round int, p_pick text)
 returns void
 language plpgsql security definer set search_path = public as $$
+declare f fights;
 begin
   if auth.uid() is null then raise exception 'sign in first'; end if;
   if p_round = 0 then
-    if p_pick not in ('a1','a2','a3','b1','b2','b3','draw','clear') then raise exception 'invalid verdict'; end if;
+    if p_pick is null or p_pick not in ('a1','a2','a3','b1','b2','b3','draw','clear') then raise exception 'invalid verdict'; end if;
   elsif p_round between 1 and 5 then
-    if p_pick not in ('a108','a109','even','b109','b108','clear') then raise exception 'invalid round score'; end if;
+    if p_pick is null or p_pick not in ('a108','a109','even','b109','b108','clear') then raise exception 'invalid round score'; end if;
   else
     raise exception 'invalid round';
   end if;
@@ -338,16 +360,27 @@ begin
     delete from fan_scores where fight_key = p_fight and round = p_round and user_id = auth.uid();
     return;
   end if;
+  select * into f from fights where fight_key = p_fight;
+  if not found then raise exception 'unknown fight'; end if;
+  if f.result_winner = 'void' then raise exception 'This bout was cancelled, so there is nothing to score'; end if;
+  if fight_closed(f) is distinct from 'closed' then raise exception 'Scorecards open when the event starts'; end if;
+  if not fan_score_counts(f, p_round) then
+    raise exception '%', case when f.promotion = 'ONE' then 'This fight is scored as a whole, not round by round'
+                              else 'This fight has no round ' || p_round end;
+  end if;
   insert into fan_scores (fight_key, round, user_id, pick) values (p_fight, p_round, auth.uid(), p_pick)
   on conflict (fight_key, round, user_id) do update set pick = excluded.pick, updated_at = now();
 end $$;
 
+-- The two fan-vote readers count only cards that fan_score_counts() accepts,
+-- so cards saved before these checks existed (or for a round a later result
+-- shows the fight never reached) are left out too. Nothing is deleted.
 create or replace function public.score_summary(p_fights text[])
 returns table (fight_key text, round smallint, pick text, n bigint)
 language sql stable security definer set search_path = public as $$
   select s.fight_key, s.round, s.pick, count(*)
-  from fan_scores s
-  where s.fight_key = any (p_fights[1:100])
+  from fan_scores s join fights f on f.fight_key = s.fight_key
+  where s.fight_key = any (p_fights[1:100]) and fan_score_counts(f, s.round)
   group by 1, 2, 3;
 $$;
 
@@ -362,8 +395,8 @@ language sql stable security definer set search_path = public as $$
                       when 'a109' then 9  when 'a108' then 8 end) filter (where s.round > 0) as pb,
       count(*) filter (where s.round > 0) as rounds_scored,
       max(s.pick) filter (where s.round = 0) as verdict
-    from fan_scores s
-    where s.fight_key = any (p_fights[1:100])
+    from fan_scores s join fights f on f.fight_key = s.fight_key
+    where s.fight_key = any (p_fights[1:100]) and fan_score_counts(f, s.round)
     group by 1, 2
   )
   select fight_key,
@@ -1144,7 +1177,7 @@ revoke all on function public.fights_stamp(), public.correction_ready(public.fig
   public.pick_outcome(text, text, text, text, smallint, boolean), public.pick_payout(text, integer, numeric),
   public.move_balance(uuid, bigint), public.settlement_log_is_append_only(), public.take_grade(text, text),
   public.settled_on_another_result(public.picks, public.fights),
-  public.fight_closed(public.fights)
+  public.fight_closed(public.fights), public.fan_score_counts(public.fights, integer)
   from public, anon, authenticated;
 grant execute on function public.fight_takes(text[]) to anon, authenticated;
 grant execute on function public.create_league(text), public.join_league(text), public.leave_league(uuid),
