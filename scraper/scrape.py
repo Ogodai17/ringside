@@ -953,6 +953,29 @@ def read_unlisted_card(old: dict, today: date, now: datetime, others_read: bool 
     return old
 
 
+def keep_start_on_the_saved_day(parsed: dict, old: dict) -> None:
+    """A re-read card keeps its saved day (recheck_recent_events), but the
+    page's start time was only checked against the page's OWN day. A page
+    that now gives another day (moved, or wrong) would bring a start that is
+    days away from the card's day, and reopen picks on a card being fought.
+    So a start that can't be on the saved day is not used: picks close at
+    the saved start or at 00:00 UTC on the saved day, whichever is earlier
+    (closing early is harmless, closing late is not), and a yellow note says
+    so in the run log."""
+    stated = start_time.read(parsed.get("start"))
+    if stated is None or start_time.fits_the_day(stated, parsed.get("date")):
+        return
+    parsed.pop("start", None)
+    saved = start_time.read(old.get("start"))
+    midnight = start_time.day_start(parsed.get("date"))
+    if saved is not None and (midnight is None or saved < midnight):
+        parsed["start"] = start_time.stamp(saved)
+    print(f"::warning title=ONE start time not used::{parsed.get('name') or old.get('name')} "
+          f"({parsed.get('date')}): the page now gives a start ({start_time.stamp(stated)}) that is not on the "
+          f"card's day; picks close at {parsed.get('start') or '00:00 UTC on that day'} instead. Check the date on "
+          f"{parsed.get('url') or old.get('url') or 'the event page'}.")
+
+
 def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None = None,
                           unread_urls: set | None = None, now: datetime | None = None,
                           others_read: bool = True) -> list[dict]:
@@ -1021,6 +1044,7 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
             # shows the card's results (off_card.after_reading).
             # A finished card keeps the day it was saved with (and so its start).
             parsed["date"] = ev_date or parsed.get("date")
+            keep_start_on_the_saved_day(parsed, old)
             ev = merge_read_card(parsed, old, False, off_card.OVER if age > 0 else off_card.DURING, now)
         else:
             # Page failed or looks totally different — keep what we had.

@@ -174,6 +174,66 @@ def test_a_finished_card_keeps_its_saved_start(run, tmp_path):
     assert "start" not in out[FF183_NAME] and "start" not in out[FN50_NAME]
 
 
+def a_week_later(html: str) -> str:
+    """The same page, every date and time on it moved on by seven days."""
+    week = 7 * 86400
+    html = html.replace("2026-12-18T", "2026-12-25T")
+    return re.sub(r'data-timestamp="(\d+)"', lambda m: f'data-timestamp="{int(m.group(1)) + week}"', html)
+
+
+def test_a_rechecked_card_does_not_take_a_start_from_another_day(run, capsys):
+    """On fight day the card has left the events list, so it is re-read and
+    keeps its saved day (18 December). Its page now says 25 December. The
+    page's start was only checked against the page's own day, so without
+    this check picks on a card being fought would reopen until the 25th.
+    The start is not used: picks close at 00:00 UTC on the 18th, as before
+    start times were read, and a yellow note says why."""
+    run("2026-12-08T10:00", {FF183: page(FF183), FN50: page(FN50)})
+    capsys.readouterr()
+    assert "2026-12-25T18:30:00+07:00" in a_week_later(page(FF183))
+    out = run("2026-12-18T10:00", {FF183: a_week_later(page(FF183)), FN50: page(FN50)}, listed=(FN50,))
+    assert out[FF183_NAME]["date"] == "2026-12-18"
+    assert "start" not in out[FF183_NAME]                    # 00:00 UTC on the 18th: closed already
+    said = capsys.readouterr().out
+    assert said.count("::warning title=ONE start time not used::" + FF183_NAME) == 1
+
+
+def test_a_rechecked_card_keeps_a_saved_start_from_before_midnight(run, tmp_path):
+    """The same, for a card whose saved start is before 00:00 UTC on its day
+    (an evening card far east of London): the earlier of the two is kept."""
+    import json
+    run("2026-12-08T10:00", {FF183: page(FF183), FN50: page(FN50)})
+    path = tmp_path / "data" / "events.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for ev in data["events"]:
+        if ev["name"] == FF183_NAME:
+            ev["start"] = "2026-12-17T23:00:00Z"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    out = run("2026-12-18T10:00", {FF183: a_week_later(page(FF183)), FN50: page(FN50)}, listed=(FN50,))
+    assert out[FF183_NAME]["start"] == "2026-12-17T23:00:00Z"
+
+
+@pytest.mark.parametrize("saved_start,stated,want", [
+    ("2026-12-18T11:30:00Z", "2026-12-25T11:30:00Z", None),                     # off the day: 00:00 UTC rule
+    ("2026-12-17T23:00:00Z", "2026-12-25T11:30:00Z", "2026-12-17T23:00:00Z"),   # saved start is earlier still
+    (None, "2026-12-25T11:30:00Z", None),
+    ("2026-12-18T11:30:00Z", "2026-12-18T13:30:00Z", "2026-12-18T13:30:00Z"),   # on the day: the page's start
+    ("2026-12-18T11:30:00Z", None, None),
+])
+def test_keep_start_on_the_saved_day(saved_start, stated, want, capsys):
+    parsed = {"name": "X", "date": "2026-12-18", **({"start": stated} if stated else {})}
+    scrape.keep_start_on_the_saved_day(parsed, {"date": "2026-12-18", "start": saved_start})
+    assert parsed.get("start") == want
+    noted = "::warning title=ONE start time not used::X (2026-12-18)" in capsys.readouterr().out
+    assert noted == (stated is not None and not stated.startswith("2026-12-18"))
+
+
+def test_a_rechecked_card_whose_page_keeps_the_day_keeps_the_page_start(run):
+    run("2026-12-08T10:00", {FF183: page(FF183), FN50: page(FN50)})
+    out = run("2026-12-18T10:00", {FF183: page(FF183), FN50: page(FN50)}, listed=(FN50,))
+    assert out[FF183_NAME]["start"] == "2026-12-18T11:30:00Z"
+
+
 # ── the rules on their own ──────────────────────────────────────────────────
 
 def test_settle_rules():
