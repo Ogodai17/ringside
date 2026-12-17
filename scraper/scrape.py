@@ -223,6 +223,11 @@ def event_is_past(event_date: str, today: date | None = None, results_shown: boo
 
 
 RESULT_MARK = re.compile(r"^\s*(WIN|WINNER|DRAW|NO\s*CONTEST|NC)(?![A-Za-z])")
+# What may follow a marker word in a result link: nothing, or the method
+# and round ("Knockout (R2)", "TKO (R2)", "Unanimous Decision (R3)").
+RESULT_REST = re.compile(
+    r"^\s*$|^\s*(?:\(\s*r(?:ound)?\s*\d|(?:knockout|technical|tko|ko|submission|unanimous|split|majority|"
+    r"decision|disqualification|dq|draw|no\s*contest|nc|ud|sd|md)\b)", re.I)
 # Same marker with the method glued on, as get_text(strip=True) shows it:
 # "WINKnockout (R2)KO (R2)", "DRAWMajority Draw (R3)"
 RESULT_MARK_JOINED = re.compile(
@@ -482,7 +487,13 @@ def read_athlete_links(soup: BeautifulSoup) -> tuple[list[dict], dict]:
                     result_marks.setdefault(slug, mark)
                 continue
             name = a.get_text(strip=True)
-            mark = RESULT_MARK.match(a.get_text(" ", strip=True)) or RESULT_MARK_JOINED.match(name)
+            spaced = a.get_text(" ", strip=True)
+            mark = RESULT_MARK.match(spaced) or RESULT_MARK_JOINED.match(name)
+            # A marker word on its own, or followed by how the bout ended
+            # ("WIN TKO (R2)"), is a result. Followed by anything else it is
+            # the start of a fighter's name: "NC Fairtex".
+            if mark and mark.re is RESULT_MARK and not RESULT_REST.match(spaced[mark.end():]):
+                mark = None
             if mark:
                 result_marks.setdefault(slug, {"outcome": mark.group(1).upper(),
                                                "text": a.get_text(" ", strip=True)})
