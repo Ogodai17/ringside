@@ -169,20 +169,33 @@ class NoOpenFight(Exception):
     coming up is off the schedule, that is a correct state of the site, so
     the check that needed an open fight is reported as a WARN (skipped).
     But when the data files do hold fights that should take picks
-    (fights_that_should_take_picks), the page is broken and it is a FAIL."""
+    (fights_that_should_take_picks), the page is broken and it is a FAIL.
+    `need` is how many open fights on one card the check wanted: a check
+    that needs two (t_accounts) and finds none only fails when some card in
+    the data really has two; a card announced with one bout is fine."""
+
+    def __init__(self, need=1):
+        super().__init__(need)
+        self.need = need
 
 
 def fights_that_should_take_picks(data_dir, now=None):
+    """Every fight in open_fights_by_card, in one list."""
+    return [f for card in open_fights_by_card(data_dir, now) for f in card]
+
+
+def open_fights_by_card(data_dir, now=None):
     """The fights the data files say a visitor can pick right now, read
     straight from the JSON (not through the page): a card not finished, not
     off the schedule ("unlisted") and not yet started — with a quarter of an
     hour to spare, so a card starting during the run is not counted — and on
     it a bout with no result that is still on the card (not "missing").
-    The page should offer at least one of these; when it offers none while
-    this list is not empty, the page is broken, not merely between cards."""
+    One list per card that has any. The page should offer at least one of
+    these (two on one card, for a check that needs two); when it offers none
+    while the data has them, the page is broken, not merely between cards."""
     from datetime import datetime, timezone
     now = now or datetime.now(timezone.utc)
-    found = []
+    found = []      # one list per card
     for name in ("events.json", "ufc_events.json"):
         try:
             evs = json.loads((Path(data_dir) / name).read_text(encoding="utf-8")).get("events") or []
@@ -200,15 +213,15 @@ def fights_that_should_take_picks(data_dir, now=None):
                 t = None        # no readable start: the page leaves it open too
             if t is not None and (t - now).total_seconds() < 15 * 60:
                 continue
-            found += [f for f in ev.get("fights") or [] if isinstance(f, dict) and not f.get("result") and not f.get("missing")]
-    return found
+            found.append([f for f in ev.get("fights") or [] if isinstance(f, dict) and not f.get("result") and not f.get("missing")])
+    return [card for card in found if card]
 
 
-def open_fight(found):
+def open_fight(found, need=1):
     """What FIRST_OPEN_FIGHT_JS / TWO_OPEN_FIGHTS_JS answered, or NoOpenFight
-    when they answered null."""
+    when they answered null. need=2 for TWO_OPEN_FIGHTS_JS."""
     if not found:
-        raise NoOpenFight()
+        raise NoOpenFight(need)
     return found
 
 
@@ -941,7 +954,7 @@ def t_accounts(browser):
     # Needs an open event with 2+ fights that take picks (a second pick is
     # placed below); real cards are sometimes announced with just one bout,
     # and a bout that is off its card or cancelled takes none.
-    fid, fid2 = open_fight(p.evaluate(TWO_OPEN_FIGHTS_JS))
+    fid, fid2 = open_fight(p.evaluate(TWO_OPEN_FIGHTS_JS), need=2)
     p.evaluate(f"selectWinner('{fid}','A')"); p.fill("#stakeInput", "200"); p.evaluate("updatePayout()"); p.click("#placeBetBtn"); p.wait_for_timeout(100)
     check(p.evaluate("balance") == 4800 and p.evaluate("bets.length") == 1, "Guest pick works before signing in", "")
     # sign in
@@ -1140,8 +1153,8 @@ def main():
             print(f"\n## {t.__name__}")
             try:
                 t(browser)
-            except NoOpenFight:
-                if fights_that_should_take_picks(REPO / "data"):
+            except NoOpenFight as none:
+                if any(len(card) >= none.need for card in open_fights_by_card(REPO / "data")):
                     record("FAIL", f"{t.__name__}: the page offers no open fight",
                            "the data has fights that should take picks, but the page lets nobody pick")
                 else:

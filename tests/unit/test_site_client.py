@@ -629,15 +629,18 @@ def card(**kw):
     return ev
 
 
-def run_stress_with_no_open_fight(monkeypatch, tmp_path, events, capsys):
+def run_stress_with_no_open_fight(monkeypatch, tmp_path, events, capsys, need=1):
     """Run stress.py's main() with one check that finds no open fight on the
-    page, against data files holding `events`. Returns (exit code, output)."""
+    page, against data files holding `events`. Returns (exit code, output).
+    need=2: the check wanted two open fights on one card, as t_accounts does."""
     st = load_stress(monkeypatch)
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "events.json").write_text(json.dumps({"events": events}), encoding="utf-8")
     (tmp_path / "data" / "ufc_events.json").write_text(json.dumps({"events": []}), encoding="utf-8")
 
     def needs_open_fight(browser):
+        if need == 2:
+            st.open_fight(None, need=2)                                           # TWO_OPEN_FIGHTS_JS answered: none
         st.first_open_fight(type("Pg", (), {"js": lambda self, code: None})())   # the page answers: none
     needs_open_fight.__name__ = "t_double_submit"
 
@@ -673,6 +676,25 @@ def test_the_site_check_only_warns_when_no_fight_should_take_picks(monkeypatch, 
     code, out = run_stress_with_no_open_fight(monkeypatch, tmp_path, events, capsys)
     assert code == 0 and "[WARN] t_double_submit skipped" in out
     assert "::warning title=Site test warning::t_double_submit skipped" in out      # shows on the run summary
+
+
+def bout(name, **kw):
+    return {"fighter_a": {"name": name + "1"}, "fighter_b": {"name": name + "2"}, "result": None, **kw}
+
+
+@pytest.mark.parametrize("events", [
+    [card(fights=[bout("a")])],                                             # a card announced with one bout
+    [card(fights=[bout("a"), bout("b", missing={"since": "2026-12-13"})])],  # the other one is off the card
+    [card(fights=[bout("a")]), card(name="Other", fights=[bout("b")])],      # one each on two cards
+])
+def test_a_check_that_needs_two_open_fights_only_warns_when_no_card_has_two(monkeypatch, tmp_path, capsys, events):
+    code, out = run_stress_with_no_open_fight(monkeypatch, tmp_path, events, capsys, need=2)
+    assert code == 0 and "[WARN] t_double_submit skipped" in out, out
+
+
+def test_a_check_that_needs_two_open_fights_fails_when_a_card_has_two(monkeypatch, tmp_path, capsys):
+    code, out = run_stress_with_no_open_fight(monkeypatch, tmp_path, [card(fights=[bout("a"), bout("b")])], capsys, need=2)
+    assert code == 1 and "[FAIL] t_double_submit: the page offers no open fight" in out, out
 
 
 def test_every_find_an_open_fight_answer_goes_through_open_fight():
