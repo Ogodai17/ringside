@@ -779,6 +779,27 @@ def bouts_text(n) -> str:
     return "" if n is None else f"{int(n)} bouts · "
 
 
+def listing_order(events: list[dict]) -> list[dict]:
+    """The order the previews go through the cards in: upcoming first
+    (soonest first), then completed (most recent first)."""
+    upcoming = sorted([e for e in events if e.get("status") != "completed"], key=lambda e: e.get("date") or "9999")
+    done = sorted([e for e in events if e.get("status") == "completed"], key=lambda e: e.get("date") or "", reverse=True)
+    return upcoming + done
+
+
+def first_listings(events: list[dict]) -> list[dict]:
+    """The cards the previews build a page for, in listing_order: a card
+    that is in the data files twice under the same source counts once (the
+    first time; main() warns about the other)."""
+    seen, out = set(), []
+    for ev in listing_order(events):
+        src = event_source(ev)
+        if src not in seen:
+            seen.add(src)
+            out.append(ev)
+    return out
+
+
 def _today():
     from datetime import datetime, timezone
     return datetime.now(timezone.utc).date()
@@ -875,10 +896,7 @@ def main():
             ev.setdefault("promotion", data.get("promotion", "ONE"))
             events.append(ev)
 
-    # Upcoming first (soonest first), then completed (most recent first)
-    upcoming = sorted([e for e in events if e.get("status") != "completed"], key=lambda e: e.get("date") or "9999")
-    done = sorted([e for e in events if e.get("status") == "completed"], key=lambda e: e.get("date") or "", reverse=True)
-    events = upcoming + done
+    events = listing_order(events)
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)

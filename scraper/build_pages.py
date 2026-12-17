@@ -48,7 +48,11 @@ def static_fights_html() -> str:
     # generate_previews.py, which runs after this in the same job and works
     # them out the same way).
     plan = gp.plan_pages(events, gp.load_pages(ROOT / "data" / gp.PAGES_FILE))
-    upcoming = sorted((e for e in events if e.get("status") != "completed" and off_card.on_the_card(e)),
+    # A card in the data files twice under the same source has one preview
+    # page, built from its first listing; the other listing is not shown here
+    # either (its main event's matchup page is never written).
+    upcoming = sorted((e for e in gp.first_listings(events)
+                       if e.get("status") != "completed" and off_card.on_the_card(e)),
                       key=lambda e: e.get("date") or "9999")
     if not upcoming:
         return ""
