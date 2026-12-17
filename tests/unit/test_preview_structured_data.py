@@ -114,3 +114,10 @@ def test_the_structured_data_stays_valid_whatever_the_names(name):
         names = [p["name"] for p in ld.get("performer", ld.get("competitor", []))]
         assert name in names and ld["location"]["name"] == name
         assert soup.find("title").get_text().endswith("| Pick A Fight")    # the head still parses
+
+
+def test_a_matchup_page_lists_a_relisted_bout_once_under_more_from_this_card():
+    twin = fight("Ii Jj", "Kk Ll", result=dict(VOID), relisted=True)
+    ev = card(fight("Aa Bb", "Cc Dd"), twin, fight("Ii Jj", "Kk Ll"))
+    related = BeautifulSoup(gp.build_matchup_html(ev, ev["fights"][0], "x.html"), "html.parser").select(".related a")
+    assert [a.get_text().split(" ·")[0] for a in related] == ["Ii Jj vs Kk Ll"]

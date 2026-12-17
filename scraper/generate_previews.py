@@ -714,7 +714,9 @@ def build_matchup_html(event: dict, fight: dict, event_file: str, page: str | No
     if any(isinstance(x.get("finish_rate"), int) for x in (fa, fb)):
         rows.insert(3, row("Finish rate", f"{fa['finish_rate']}%" if isinstance(fa.get("finish_rate"), int) else "—",
                            f"{fb['finish_rate']}%" if isinstance(fb.get("finish_rate"), int) else "—"))
-    others = [f for f in event.get("fights", []) if f is not fight][:6]
+    # (a cancelled bout that was listed again is on the card as a new bout;
+    # its cancelled twin is not listed a second time — see shown_fights)
+    others = [f for f in shown_fights(event) if f is not fight][:6]
     related = "".join(f'<a href="../{event_file}">{h(o["fighter_a"]["name"])} vs {h(o["fighter_b"]["name"])} <span style="color:var(--text-muted)">· {h(o.get("label",""))}</span></a>' for o in others)
     tag = "Main Event" if fight.get("main_event") else "Co-Main Event"
 
