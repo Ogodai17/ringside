@@ -1552,3 +1552,15 @@ def test_a_saved_card_still_to_come_takes_the_new_start_and_says_so(tmp_path, mo
     ufc_now("2026-12-02T10:00:00+00:00")
     assert run_main(tmp_path, monkeypatch)["events"][0]["start"] == "2026-12-13T02:00:00Z"
     assert capsys.readouterr().out.count("::warning title=UFC start time moved::UFC 335") == 1
+
+
+@pytest.mark.parametrize("over", [False, True])
+def test_a_bout_with_both_fighters_flagged_as_winner_gets_no_result(over, capsys):
+    """A feed mistake: no winner is guessed (fighter A, as it used to be), and
+    nothing is refunded either. Picks wait for ESPN to put it right."""
+    comp = competition("20261205", "401933604")
+    for c in comp["competitors"]:
+        c["winner"] = True
+    bout = su.parse_bout(comp, 1, event_over=over)
+    assert bout["result"] is None
+    assert "::warning title=UFC bout has two winners::bout 401933604" in capsys.readouterr().out

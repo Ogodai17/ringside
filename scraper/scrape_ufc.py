@@ -377,6 +377,11 @@ def parse_bout(comp: dict, idx: int, event_over: bool = False) -> dict | None:
         # just takes the bout off the card.)
         if event_over:
             result = dict(CANCELLED)
+    elif stype.get("completed") and all(c.get("winner") for c in competitors):
+        # Both fighters flagged as the winner: a mistake in the feed. No
+        # result until ESPN puts it right (picks wait; nothing is refunded).
+        print(f"::warning title=UFC bout has two winners::bout {comp.get('id')}, {fighters[0]['name']} v "
+              f"{fighters[1]['name']}: ESPN flags both fighters as the winner — no result written; picks wait.")
     elif stype.get("completed"):
         winner = next((("a", "b")[i] for i, c in enumerate(competitors) if c.get("winner")), None)
         # The play-by-play line is the one place ESPN names the method today;
