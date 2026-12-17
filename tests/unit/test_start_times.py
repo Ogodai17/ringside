@@ -174,11 +174,14 @@ def test_a_finished_card_keeps_its_saved_start(run, tmp_path):
     assert "start" not in out[FF183_NAME] and "start" not in out[FN50_NAME]
 
 
+def days_later(html: str, days: int) -> str:
+    """The same page, every date and time on it moved on by some days."""
+    html = html.replace("2026-12-18T", f"2026-12-{18 + days}T")
+    return re.sub(r'data-timestamp="(\d+)"', lambda m: f'data-timestamp="{int(m.group(1)) + days * 86400}"', html)
+
+
 def a_week_later(html: str) -> str:
-    """The same page, every date and time on it moved on by seven days."""
-    week = 7 * 86400
-    html = html.replace("2026-12-18T", "2026-12-25T")
-    return re.sub(r'data-timestamp="(\d+)"', lambda m: f'data-timestamp="{int(m.group(1)) + week}"', html)
+    return days_later(html, 7)
 
 
 def test_a_rechecked_card_does_not_take_a_start_from_another_day(run, capsys):
@@ -196,6 +199,24 @@ def test_a_rechecked_card_does_not_take_a_start_from_another_day(run, capsys):
     assert "start" not in out[FF183_NAME]                    # 00:00 UTC on the 18th: closed already
     said = capsys.readouterr().out
     assert said.count("::warning title=ONE start time not used::" + FF183_NAME) == 1
+
+
+def test_a_rechecked_card_does_not_take_a_start_from_the_next_day(run, capsys):
+    """The same with a page moved by ONE day (19 December). Its start,
+    11:30 UTC on the 19th, could still be on the 18th somewhere in the
+    world, so the time-zone check alone lets it through, and the card would
+    keep taking picks while it is being fought. The page's own day is not
+    the saved day, so its start is not used."""
+    run("2026-12-08T10:00", {FF183: page(FF183), FN50: page(FN50)})
+    capsys.readouterr()
+    moved = days_later(page(FF183), 1)
+    assert "2026-12-19T18:30:00+07:00" in moved
+    for when in ("2026-12-18T05:00", "2026-12-18T18:30"):
+        out = run(when, {FF183: moved, FN50: page(FN50)}, listed=(FN50,))
+        assert out[FF183_NAME]["date"] == "2026-12-18"
+        assert "start" not in out[FF183_NAME]                # 00:00 UTC on the 18th: closed already
+        said = capsys.readouterr().out
+        assert said.count("::warning title=ONE start time not used::" + FF183_NAME) == 1
 
 
 def test_a_rechecked_card_keeps_a_saved_start_from_before_midnight(run, tmp_path):
@@ -219,10 +240,18 @@ def test_a_rechecked_card_keeps_a_saved_start_from_before_midnight(run, tmp_path
     (None, "2026-12-25T11:30:00Z", None),
     ("2026-12-18T11:30:00Z", "2026-12-18T13:30:00Z", "2026-12-18T13:30:00Z"),   # on the day: the page's start
     ("2026-12-18T11:30:00Z", None, None),
+    # the page moved one day on: its start could still be on the 18th
+    # somewhere in the world, but the page itself says the 19th
+    ("2026-12-18T11:30:00Z", "2026-12-19T11:30:00Z", None),
+    ("2026-12-17T23:00:00Z", "2026-12-19T11:30:00Z", "2026-12-17T23:00:00Z"),
+    (None, "2026-12-19T11:30:00Z", None),
+    # ... or one day back: closes at 00:00 UTC on the saved day, not earlier
+    ("2026-12-18T11:30:00Z", "2026-12-17T11:30:00Z", None),
 ])
 def test_keep_start_on_the_saved_day(saved_start, stated, want, capsys):
+    page_day = stated[:10] if stated else "2026-12-18"
     parsed = {"name": "X", "date": "2026-12-18", **({"start": stated} if stated else {})}
-    scrape.keep_start_on_the_saved_day(parsed, {"date": "2026-12-18", "start": saved_start})
+    scrape.keep_start_on_the_saved_day(parsed, {"date": "2026-12-18", "start": saved_start}, page_day)
     assert parsed.get("start") == want
     noted = "::warning title=ONE start time not used::X (2026-12-18)" in capsys.readouterr().out
     assert noted == (stated is not None and not stated.startswith("2026-12-18"))
