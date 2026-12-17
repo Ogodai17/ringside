@@ -246,10 +246,10 @@ def test_the_two_saves_never_save_each_others_files(steps):
     assert feed_paths == ["data/discord_feed_state.json"] and feed_skip == []
     assert data_skip == ["data/discord_feed_state.json"]
     assert data_paths == ["data", "previews", "sitemap.xml", "index.html", "about.html", "contact.html",
-                          "privacy.html", "404.html", "manifest.webmanifest", "CNAME"]
+                          "privacy.html", "404.html", "manifest.webmanifest", "CNAME", "robots.txt"]
     # Everything the page builder writes is on the list.
     built = sorted(p.name for p in (ROOT / "templates").glob("*.html"))
-    assert set(built) <= set(data_paths)
+    assert set(built) | {"manifest.webmanifest", "CNAME", "robots.txt"} <= set(data_paths)
 
 
 def test_the_jobs_own_pushes_cannot_start_it_again(workflow, steps):

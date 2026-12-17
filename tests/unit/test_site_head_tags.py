@@ -16,6 +16,7 @@ only pages that exist.
 """
 import json
 import shutil
+from urllib.robotparser import RobotFileParser
 
 import pytest
 from bs4 import BeautifulSoup
@@ -99,3 +100,18 @@ def test_the_structured_data_of_every_page_parses(site):
             assert ld["@context"] == "https://schema.org", rel
             if ld["@type"] == "SportsEvent":
                 assert {"name", "url", "startDate", "eventStatus", "location"} <= set(ld), rel
+
+
+def test_robots_txt_lets_search_engines_read_the_pages_and_names_the_sitemap(site):
+    """GitHub Pages also publishes the repository's own folders; the page
+    templates in templates/ are near-copies of the real pages with
+    "{{SITE_URL}}" left in them. Search engines are asked to stay out of
+    those, and nothing else."""
+    robots = RobotFileParser()
+    robots.parse((site / "robots.txt").read_text(encoding="utf-8").splitlines())
+    assert robots.site_maps() == [gp.BASE + "sitemap.xml"]
+    for rel in pages(site) + ["data/events.json", "data/ufc_events.json", "assets/og.png", "manifest.webmanifest", ""]:
+        assert robots.can_fetch("Googlebot", gp.BASE + rel), rel
+    for rel in ("templates/index.html", "scraper/build_pages.py", "tests/unit/conftest.py", "supabase/setup.sql",
+                "SETUP.md", "SETUP.html"):
+        assert not robots.can_fetch("Googlebot", gp.BASE + rel), rel

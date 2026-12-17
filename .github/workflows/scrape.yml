@@ -128,7 +128,7 @@ jobs:
           -m "Update fight card data $(date -u +%Y-%m-%d)"
           --except data/discord_feed_state.json
           data previews sitemap.xml
-          index.html about.html contact.html privacy.html 404.html manifest.webmanifest CNAME
+          index.html about.html contact.html privacy.html 404.html manifest.webmanifest CNAME robots.txt
 
       # Push fights, odds and results into the database and settle picks.
       # Needs the SUPABASE_SECRET_KEY repository secret; skips cleanly without it.

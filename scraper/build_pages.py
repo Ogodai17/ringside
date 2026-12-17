@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Build the site's static pages (index, about, contact, privacy) from
-templates/ using the IDs in site_config.json.
+Build the site's static pages (index, about, contact, privacy, 404) from
+templates/ using the IDs in site_config.json, plus manifest.webmanifest,
+robots.txt and CNAME.
 
 To change the domain, Google Analytics, AdSense or the affiliate link:
 edit site_config.json and commit — the GitHub workflow re-runs this.
@@ -71,6 +72,26 @@ def static_fights_html() -> str:
             f'<ul>{"".join(items)}</ul><p><a href="previews/index.html">All fight previews &rarr;</a></p></div>')
 
 
+# Folders of the repository that GitHub Pages publishes too, but that are no
+# pages of the site: the page templates (with "{{SITE_URL}}" still in them),
+# the scripts, the tests and the database set-up. Search engines are asked
+# to stay out of them.
+NOT_PAGES = ("templates/", "scraper/", "tests/", "supabase/", "SETUP")
+
+
+def robots_txt(site_url: str) -> str:
+    """robots.txt: everything that is a page may be read, and where the
+    sitemap is. (Only works at the top of a domain — on a github.io/<repo>/
+    address search engines never look for it there, and nothing breaks.)"""
+    from urllib.parse import urlparse
+    path = urlparse(site_url).path or "/"
+    path = path if path.endswith("/") else path + "/"
+    lines = ["# Written by scraper/build_pages.py - edit that, not this file.", "User-agent: *"]
+    lines += [f"Disallow: {path}{p}" for p in NOT_PAGES]
+    lines += ["", f"Sitemap: {site_url}sitemap.xml", ""]
+    return "\n".join(lines)
+
+
 def main():
     cfg = site_config.load()
     tokens = {
@@ -98,6 +119,7 @@ def main():
         print(f"  built {tpl.name}")
 
     (ROOT / "manifest.webmanifest").write_text(site_config.manifest(cfg), encoding="utf-8")
+    (ROOT / "robots.txt").write_text(robots_txt(cfg["site_url"]), encoding="utf-8")
 
     # GitHub Pages custom domain: a CNAME file holding the bare host name
     host = cfg["site_url"].split("://", 1)[-1].split("/", 1)[0]
