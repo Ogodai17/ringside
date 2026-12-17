@@ -82,11 +82,16 @@ def espn_event():
 
 @pytest.fixture
 def one_today(monkeypatch):
-    """one_today("2026-12-14") makes scraper/scrape.py believe it's that day."""
+    """one_today("2026-12-14") makes scraper/scrape.py believe it's that day,
+    10:00 UTC (when the daily run is due). one_today("2026-12-14T18:30") sets
+    the time of day too — the scraper times the marks it puts on bouts that
+    have left their card."""
     real = scrape.date
+    real_datetime = scrape.datetime
 
     def pin(iso: str):
-        fixed = real.fromisoformat(iso)
+        moment = real_datetime.fromisoformat(iso if "T" in iso else iso + "T10:00").replace(tzinfo=scrape.timezone.utc)
+        fixed = moment.date()
 
         class PinnedDate(real):
             @classmethod
@@ -94,6 +99,7 @@ def one_today(monkeypatch):
                 return cls(fixed.year, fixed.month, fixed.day)
 
         monkeypatch.setattr(scrape, "date", PinnedDate)
+        monkeypatch.setattr(scrape, "utc_now", lambda: moment)
     return pin
 
 

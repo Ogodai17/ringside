@@ -3,7 +3,9 @@
 Which fights did the site list (and take picks on) that never got a result?
 
 Replays the git history of data/events.json and data/ufc_events.json, oldest
-commit first, following every fight by the key the database uses:
+commit first, following every fight by the key the database uses. That is
+the key saved with the fight in the data file ("key"); files from before keys
+were saved have none, and for them it is worked out the old way, from
 promotion | event name | fighter A | fighter B. A pick made on a key that
 later disappears with no result can never be paid out or refunded, so each
 line of this report is a bout whose picks may be stuck.
@@ -87,7 +89,7 @@ def replay(snapshots, as_of: str | None = None) -> list[dict]:
                as "open" only when their event date is before this day; left
                out, only vanished fights are reported.
     """
-    seen = {}      # (promo, event, a, b) -> record
+    seen = {}      # fight key -> record
     newest = {}    # promo -> position of its newest snapshot
     # Snapshots are told apart by position, not by `when`: commits made in
     # the same second (a rebase stamps them all alike) share a timestamp,
@@ -102,10 +104,15 @@ def replay(snapshots, as_of: str | None = None) -> list[dict]:
                 if not (a and b):
                     continue
                 key = (promo, str(ev.get("name") or "Event"), a, b)
-                rec = seen.setdefault(key, {
-                    "fight_key": fight_key(*key), "promotion": promo, "event": key[1],
-                    "fighter_a": a, "fighter_b": b, "first_seen": when, "source": default_promo,
+                # The same code either way, so a fight is followed straight
+                # through the day its file first carried saved keys.
+                saved_key = f.get("key") if isinstance(f.get("key"), str) and f.get("key") else fight_key(*key)
+                rec = seen.setdefault(saved_key, {
+                    "fight_key": saved_key, "first_seen": when, "source": default_promo,
                     "snapshots": 0, "settled": False, "synced": False})
+                # A fight that keeps its key can change its event's name or a
+                # fighter's spelling: the report shows it as it was last listed.
+                rec["promotion"], rec["event"], rec["fighter_a"], rec["fighter_b"] = key
                 rec["last_seen"], rec["seq"] = when, seq
                 rec["event_date"] = str(ev.get("date") or "")
                 rec["snapshots"] += 1
@@ -125,7 +132,7 @@ def replay(snapshots, as_of: str | None = None) -> list[dict]:
             rec["state"] = "open"
         else:
             continue
-        rec["became"], rec["became_key"], rec["became_settled"] = _successor(key, rec, seen) if gone else ("", "", False)
+        rec["became"], rec["became_key"], rec["became_settled"] = _successor(rec, seen) if gone else ("", "", False)
         out.append(rec)
     out.sort(key=lambda r: (r["event_date"], r["promotion"], r["event"], r["first_seen"]))
     return [{k: v for k, v in r.items() if k not in ("slugs", "source", "settled", "seq")} for r in out]
@@ -134,7 +141,7 @@ def replay(snapshots, as_of: str | None = None) -> list[dict]:
 RESPELLED = 0.8     # how alike two names must be to pass for one name spelled two ways
 
 
-def _successor(key, rec, seen) -> tuple[str, str, bool]:
+def _successor(rec, seen) -> tuple[str, str, bool]:
     """The same two fighters under another key in the same event, as
     (text, fight key, has a result) — empty if there is none.
 
@@ -148,26 +155,27 @@ def _successor(key, rec, seen) -> tuple[str, str, bool]:
     When several listings match (a name respelled twice, then flipped), a sure
     match beats a guess, one with a result beats one without, and the newest
     wins."""
-    promo, event, a, b = key
+    promo, event, a, b = rec["promotion"], rec["event"], rec["fighter_a"], rec["fighter_b"]
     best, best_rank = None, None
-    for other_key, other in seen.items():
-        if other_key == key or other_key[:2] != (promo, event) or other["seq"] < rec["seq"]:
+    for other in seen.values():
+        if other is rec or (other["promotion"], other["event"]) != (promo, event) or other["seq"] < rec["seq"]:
             continue
-        same_names = {other_key[2], other_key[3]} == {a, b}
+        names = (other["fighter_a"], other["fighter_b"])
+        same_names = set(names) == {a, b}
         same_people = len(rec["slugs"]) == 2 and rec["slugs"] == other["slugs"]
         sure = same_names or same_people
-        if not (sure or _one_name_respelled((a, b), other_key[2:])):
+        if not (sure or _one_name_respelled((a, b), names)):
             continue
         rank = (sure, other["settled"], other["seq"])
         if best is None or rank > best_rank:
-            best, best_rank = (other_key, other, sure), rank
+            best, best_rank = (other, sure), rank
     if best is None:
         return "", "", False
-    other_key, other, sure = best
+    other, sure = best
     how = "settled" if other["settled"] else "no result"
     if not sure:
         how += "; same fighter respelled?"
-    return f"{other_key[2]} v {other_key[3]} ({how})", other["fight_key"], other["settled"]
+    return f"{other['fighter_a']} v {other['fighter_b']} ({how})", other["fight_key"], other["settled"]
 
 
 def _one_name_respelled(old: tuple, new: tuple) -> bool:

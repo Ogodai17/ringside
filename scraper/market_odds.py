@@ -14,7 +14,11 @@ One API call per run: mma_mixed_martial_arts, regions us,uk,eu, h2h market
 
 odds.py keeps a market line on later runs (e.g. push runs that don't call
 the API) as long as the same two fighters are still booked — see
-`market_for`.
+`market_for` — and the line was set or confirmed here not too long ago: each
+line carries the time it was set (`market_at`), and odds.py puts record odds
+back on a fight that can still be picked once its line is older than
+odds.MARKET_LINE_HOURS. So a fight this feed stops pricing doesn't keep an
+out-of-date line for good.
 
 Usage: python scraper/market_odds.py data/ufc_events.json
 """
@@ -30,6 +34,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 API = "https://api.the-odds-api.com/v4/sports/mma_mixed_martial_arts/odds"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import odds  # noqa: E402  (only for MARKET_LINE_HOURS, so the messages below can't go out of date)
+
+# What happens to the lines already in the file when this script fetches none.
+KEPT = (f"a line already on a fight stays for {odds.MARKET_LINE_HOURS} hours after it was last confirmed, "
+        f"then the fight goes back to record-based odds")
 
 
 def norm(name):
@@ -72,8 +83,10 @@ def prices(game, fighter):
     return out
 
 
-def apply(data, games):
-    """Put market lines on matching upcoming fights. Returns (priced, upcoming)."""
+def apply(data, games, now=None):
+    """Put market lines on matching upcoming fights. Returns (priced, upcoming).
+    now: the time written on each line as "market_at" (the clock, if not given)."""
+    set_at = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     priced = upcoming = 0
     for ev in data.get("events", []):
         if ev.get("status") == "completed":
@@ -106,6 +119,7 @@ def apply(data, games):
             f["p_a"] = round(ia / (ia + ib), 3)
             f["odds_src"] = "market"
             f["market_for"] = [a, b]
+            f["market_at"] = set_at
             priced += 1
     return priced, upcoming
 
@@ -119,12 +133,13 @@ def fetch():
 
 def main(paths):
     if not os.environ.get("ODDS_API_KEY"):
-        print("  (no ODDS_API_KEY — keeping record-based odds)")
+        print(f"  (no ODDS_API_KEY — no sportsbook lines fetched; {KEPT})")
         return 0
     try:
         games, left = fetch()
     except Exception as e:  # never break the daily run over odds
-        print(f"::warning title=Market odds::Odds API call failed ({type(e).__name__}); keeping record-based odds")
+        print(f"::warning title=Market odds::Odds API call failed ({type(e).__name__}); no new sportsbook lines "
+              f"this run — {KEPT}")
         return 0
     for path in paths:
         p = Path(path)
