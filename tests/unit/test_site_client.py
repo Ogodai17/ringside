@@ -697,6 +697,22 @@ def test_a_check_that_needs_two_open_fights_fails_when_a_card_has_two(monkeypatc
     assert code == 1 and "[FAIL] t_double_submit: the page offers no open fight" in out, out
 
 
+@pytest.mark.parametrize("fight", [
+    {"fighter_a": {"name": "A"}, "fighter_b": {"name": ""}, "result": None},       # the page draws no bout without both names
+    {"fighter_a": {"name": "A"}, "result": None},
+    {"fighter_a": {"name": "A"}, "fighter_b": {"name": "B"}, "result": {}},         # any result object is "done" on the page
+    {"fighter_a": {"name": "A"}, "fighter_b": {"name": "B"}, "result": None, "missing": {}},
+])
+def test_the_site_check_counts_only_fights_the_page_draws_as_open(monkeypatch, tmp_path, capsys, fight):
+    code, out = run_stress_with_no_open_fight(monkeypatch, tmp_path, [card(fights=[fight])], capsys)
+    assert code == 0 and "[WARN] t_double_submit skipped" in out, out
+
+
+def test_a_card_left_as_an_empty_unlisted_mark_is_off_the_schedule_as_on_the_page(monkeypatch, tmp_path, capsys):
+    code, out = run_stress_with_no_open_fight(monkeypatch, tmp_path, [card(unlisted={})], capsys)
+    assert code == 0 and "[WARN] t_double_submit skipped" in out, out
+
+
 def test_every_find_an_open_fight_answer_goes_through_open_fight():
     text = STRESS.read_text(encoding="utf-8")
     found = list(re.finditer(r"(?:pg\.js|p\.evaluate)\((FIRST_OPEN_FIGHT_JS|TWO_OPEN_FIGHTS_JS)\)", text))

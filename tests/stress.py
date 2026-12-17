@@ -202,7 +202,7 @@ def open_fights_by_card(data_dir, now=None):
         except (OSError, ValueError):
             continue
         for ev in evs:
-            if not isinstance(ev, dict) or ev.get("status") == "completed" or ev.get("unlisted"):
+            if not isinstance(ev, dict) or ev.get("status") == "completed" or _set_on_the_page(ev.get("unlisted")):
                 continue
             date = str(ev.get("date") or "")
             when = str(ev.get("start") or (date + "T00:00:00Z" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else ""))
@@ -213,8 +213,25 @@ def open_fights_by_card(data_dir, now=None):
                 t = None        # no readable start: the page leaves it open too
             if t is not None and (t - now).total_seconds() < 15 * 60:
                 continue
-            found.append([f for f in ev.get("fights") or [] if isinstance(f, dict) and not f.get("result") and not f.get("missing")])
+            found.append([f for f in ev.get("fights") or [] if _drawn_on_the_page(f)
+                          and not _set_on_the_page(f.get("result")) and not _set_on_the_page(f.get("missing"))])
     return [card for card in found if card]
+
+
+def _set_on_the_page(value):
+    """Whether the page's JavaScript treats a value as "there": an empty {}
+    or [] counts (unlike in Python); None, false, 0 and "" do not."""
+    if isinstance(value, (dict, list)):
+        return True
+    if isinstance(value, float) and value != value:     # NaN
+        return False
+    return bool(value)
+
+
+def _drawn_on_the_page(f):
+    """The page leaves out a bout without both fighters' names (mapEvent)."""
+    return (isinstance(f, dict) and all(isinstance(f.get(side), dict) and _set_on_the_page(f[side].get("name"))
+                                        for side in ("fighter_a", "fighter_b")))
 
 
 def open_fight(found, need=1):
