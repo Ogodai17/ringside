@@ -24,6 +24,7 @@ from bs4 import BeautifulSoup
 
 import fight_identity
 import off_card
+import start_time
 
 HEADERS = {
     "User-Agent": (
@@ -145,6 +146,41 @@ def event_start_from_page(soup: BeautifulSoup) -> str:
             if isinstance(start, str) and any(isinstance(k, str) and k.endswith("Event") for k in kinds):
                 starts.append(start.strip())
     return starts[0] if len({s[:10] for s in starts}) == 1 else ""
+
+
+def card_start_from_page(soup: BeautifulSoup, event_date: str) -> str:
+    """When the first bout of the page starts, as a UTC time
+    ("2026-12-04T11:30:00Z"), or "" when the page doesn't say.
+
+    Two places on an event page give a time:
+      * the structured-data block's "startDate" (see event_start_from_page),
+        in the arena's own time zone: "2026-12-04T18:30:00+07:00";
+      * the heading of each card on the page: a page like "ONE Friday Fights
+        181 & The Inner Circle 41" holds two cards, each under its own
+        heading with its own time (<div data-timestamp="1796391000">, seconds
+        since 1970, UTC): The Inner Circle at 18:30 and ONE Friday Fights at
+        20:30 Bangkok time.
+    The earliest of them is the card's start: picks on every bout of the
+    page close when the first one begins. A time that can't be on the
+    event's day anywhere in the world is not used, and the page then counts
+    as giving no time (picks close at 00:00 UTC on the day, as before)."""
+    found = []
+    stated = start_time.read(event_start_from_page(soup))
+    if stated:
+        found.append(stated)
+    for tag in soup.select(".block-header .title [data-timestamp]"):
+        try:
+            found.append(datetime.fromtimestamp(int(tag["data-timestamp"]), timezone.utc))
+        except (KeyError, ValueError, OverflowError, OSError):
+            continue
+    if not found or not event_date:
+        return ""
+    if not all(start_time.fits_the_day(t, event_date) for t in found):
+        print(f"::warning title=ONE start time not used::the page's start times "
+              f"({', '.join(start_time.stamp(t) for t in found)}) don't all fall on its day {event_date}; "
+              f"picks close at 00:00 UTC on that day instead.")
+        return ""
+    return start_time.stamp(min(found))
 
 
 def detect_event_date(soup: BeautifulSoup, today: date | None = None) -> str:
@@ -642,10 +678,13 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
     # last. From the next day on the date alone decides, as it always did.
     completed = past and (event_is_past(event_date) or all(f["result"] for f in fights))
 
-    return {
+    event = {
         "name": event_name,
         "subtitle": subtitle,
         "date": event_date,
+        # When picks close (start_time.py). Left out when the page gives no
+        # usable time: picks then close at 00:00 UTC on the day.
+        "start": card_start_from_page(soup, event_date),
         "venue": venue,
         "url": url,
         # The last part of the page's address ("one-friday-fights-181"): how
@@ -655,6 +694,9 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
         "fight_count": len(fights),
         "fights": fights,
     }
+    if not event["start"]:
+        del event["start"]
+    return event
 
 
 def flag_from_code(code: str) -> str:
@@ -828,6 +870,8 @@ def merge_read_card(parsed: dict, old: dict, still_listed: bool, phase: str, now
     page_total = len(parsed["fights"])
     page_with_result = sum(1 for f in parsed["fights"] if f.get("result"))
     report = _merge(parsed, old, still_listed)
+    # A card whose start has passed stays closed whatever the page says now.
+    start_time.settle(parsed, old, now, "ONE")
     off_card.after_reading(parsed, report, now, phase, "ONE", page_total, page_with_result, ids_follow_spelling=True)
     parsed["fight_count"] = len(parsed["fights"])
     return parsed
@@ -965,8 +1009,9 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
             # A saved bout the results page doesn't show is kept; from the
             # day after the event it is cancelled when the page clearly
             # shows the card's results (off_card.after_reading).
+            # A finished card keeps the day it was saved with (and so its start).
+            parsed["date"] = ev_date or parsed.get("date")
             ev = merge_read_card(parsed, old, False, off_card.OVER if age > 0 else off_card.DURING, now)
-            ev["date"] = ev_date or ev.get("date")
         else:
             # Page failed or looks totally different — keep what we had.
             print("  -> couldn't re-read the page, keeping saved card", file=sys.stderr)
