@@ -953,27 +953,35 @@ def read_unlisted_card(old: dict, today: date, now: datetime, others_read: bool 
     return old
 
 
-def keep_start_on_the_saved_day(parsed: dict, old: dict) -> None:
+def keep_start_on_the_saved_day(parsed: dict, old: dict, page_day: str | None = None) -> None:
     """A re-read card keeps its saved day (recheck_recent_events), but the
     page's start time was only checked against the page's OWN day. A page
     that now gives another day (moved, or wrong) would bring a start that is
-    days away from the card's day, and reopen picks on a card being fought.
-    So a start that can't be on the saved day is not used: picks close at
-    the saved start or at 00:00 UTC on the saved day, whichever is earlier
-    (closing early is harmless, closing late is not), and a yellow note says
-    so in the run log."""
+    not on the card's day, and reopen picks on a card being fought.
+    page_day: the day the page itself gives now (before the saved day was put
+    back on the card). When it is not the saved day, the page's start is not
+    used at all, even if the hour could still be on the saved day somewhere
+    in the world (a page moved by just one day). The same when the start
+    can't be on the saved day anywhere. Then picks close at the saved start
+    or at 00:00 UTC on the saved day, whichever is earlier (closing early is
+    harmless, closing late is not), and a yellow note says so in the run log."""
     stated = start_time.read(parsed.get("start"))
-    if stated is None or start_time.fits_the_day(stated, parsed.get("date")):
+    if stated is None:
+        return
+    saved_day = str(parsed.get("date") or "")[:10]
+    moved = bool(page_day) and bool(saved_day) and str(page_day)[:10] != saved_day
+    if not moved and start_time.fits_the_day(stated, parsed.get("date")):
         return
     parsed.pop("start", None)
     saved = start_time.read(old.get("start"))
     midnight = start_time.day_start(parsed.get("date"))
     if saved is not None and (midnight is None or saved < midnight):
         parsed["start"] = start_time.stamp(saved)
+    why = (f"the page now gives another day ({str(page_day)[:10]}) and a start ({start_time.stamp(stated)})"
+           if moved else f"the page now gives a start ({start_time.stamp(stated)}) that is not on the card's day")
     print(f"::warning title=ONE start time not used::{parsed.get('name') or old.get('name')} "
-          f"({parsed.get('date')}): the page now gives a start ({start_time.stamp(stated)}) that is not on the "
-          f"card's day; picks close at {parsed.get('start') or '00:00 UTC on that day'} instead. Check the date on "
-          f"{parsed.get('url') or old.get('url') or 'the event page'}.")
+          f"({parsed.get('date')}): {why}; picks close at {parsed.get('start') or '00:00 UTC on that day'} "
+          f"instead. Check the date on {parsed.get('url') or old.get('url') or 'the event page'}.")
 
 
 def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None = None,
@@ -1043,8 +1051,9 @@ def recheck_recent_events(out_file: Path, scraped_urls: set, today: date | None 
             # day after the event it is cancelled when the page clearly
             # shows the card's results (off_card.after_reading).
             # A finished card keeps the day it was saved with (and so its start).
+            page_day = parsed.get("date")
             parsed["date"] = ev_date or parsed.get("date")
-            keep_start_on_the_saved_day(parsed, old)
+            keep_start_on_the_saved_day(parsed, old, page_day)
             ev = merge_read_card(parsed, old, False, off_card.OVER if age > 0 else off_card.DURING, now)
         else:
             # Page failed or looks totally different — keep what we had.

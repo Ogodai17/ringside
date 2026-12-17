@@ -479,12 +479,19 @@ def earliest_start(ev: dict, listed: datetime, comps: list[dict]) -> datetime:
     5 December 2026: the event at 15:00 UTC, its first prelims at 14:50.)
     A bout more than EARLY_BOUT_HOURS before the event is taken for a
     mistake in the feed: that one bout's time is not used (and reported),
-    the other bouts' times still are."""
+    the other bouts' times still are. So is a bout time without a time zone."""
     first = listed
     for c in comps:
         try:
             t = parse_iso(c.get("startDate") or c.get("date") or "")
         except (AttributeError, TypeError, ValueError):
+            continue
+        if t.tzinfo is None:
+            # A time without a time zone could be any hour of a 26-hour
+            # range: it can't tell when the card starts.
+            print(f"::warning title=UFC start time not used::{ev.get('name')}: a bout is listed at "
+                  f"{c.get('startDate') or c.get('date')} with no time zone; that time is not used for when "
+                  f"picks close.")
             continue
         if (listed - t).total_seconds() > EARLY_BOUT_HOURS * 3600:
             print(f"::warning title=UFC start time not used::{ev.get('name')}: a bout is listed at "

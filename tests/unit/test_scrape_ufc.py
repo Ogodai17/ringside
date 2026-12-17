@@ -1508,6 +1508,15 @@ def test_a_bout_listed_far_before_the_card_is_not_used(capsys):
     assert "::warning title=UFC start time not used::" in capsys.readouterr().out
 
 
+def test_a_bout_time_without_a_time_zone_is_not_used(capsys):
+    """A bout time with no time zone could be any hour of a 26-hour range.
+    It is not used for when picks close (and must not stop the UFC run)."""
+    ev = as_scheduled(load_espn("20261212")["events"][0])
+    ev["competitions"][0]["date"] = ev["competitions"][0]["startDate"] = "2026-12-12T20:00"
+    assert su.parse_event(ev)["start"] == "2026-12-12T22:00:00Z"
+    assert "::warning title=UFC start time not used::" in capsys.readouterr().out
+
+
 def test_the_day_stays_espns_day_for_the_event():
     """A first bout just before midnight in New York doesn't move the card's day."""
     ev = as_scheduled(load_espn("20261212")["events"][0])
