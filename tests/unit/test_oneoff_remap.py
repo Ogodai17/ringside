@@ -114,8 +114,9 @@ NOT_REMAPPED = {
 }
 
 
-def history():
-    """Every fight the data history left without a result, up to CHECKED_TO.
+def need_whole_history():
+    """Skip (on a laptop) or fail (on CI) the calling test unless the whole
+    data history up to CHECKED_TO is in this clone.
 
     The first version of the list was made in a shallow clone and missed
     three bouts that were re-keyed before its oldest commit. So this needs
@@ -134,6 +135,11 @@ def history():
         if os.environ.get("CI"):
             pytest.fail(f"{problem} — the remap list must be checked against the whole data history on CI")
         pytest.skip(f"{problem}: can't replay the data history")
+
+
+def history():
+    """Every fight the data history left without a result, up to CHECKED_TO."""
+    need_whole_history()
     return history_replay.replay(history_replay.snapshots_from_git(ROOT, until=CHECKED_TO))
 
 

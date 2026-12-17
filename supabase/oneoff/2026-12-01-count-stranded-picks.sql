@@ -14,11 +14,17 @@
 --                    method/round/distance picks whose finish was never known
 --
 -- Why picks get stuck
---   A pick is tied to its fight by fight_key, which is made from the promotion,
---   the event name and the two fighters' names in A-then-B order. When the
---   scraper respelled a name, listed the two fighters the other way round,
---   swapped an opponent or dropped the bout, the result arrived under a
---   different key (or never), and picks on the old key waited forever.
+--   A pick is tied to its fight by fight_key. Until December 2026 the key
+--   was worked out again on every run from the promotion, the event name and
+--   the two fighters' names in A-then-B order. When the scraper respelled a
+--   name, listed the two fighters the other way round, swapped an opponent
+--   or dropped the bout, the result arrived under a different key (or
+--   never), and picks on the old key waited forever.
+--   Since then each fight keeps the key it was first given (it is saved with
+--   the fight in the data files), so a respelled name or swapped corners no
+--   longer move a fight to another key. A replaced opponent still makes a
+--   new fight with a new key, and a dropped bout still gets no result: the
+--   picks on those are refunded by settle_all()'s expiry sweep.
 --
 -- What to do with the list
 --   1. Run 2026-12-02-remap-renamed-bouts.sql. It moves the picks on bouts

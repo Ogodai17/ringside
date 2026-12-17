@@ -104,7 +104,7 @@ h1,h2,h3,h4 { font-family:'Space Grotesk',system-ui,sans-serif; }
 .event-tab { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:10px 16px; cursor:pointer; min-width:180px; transition:all .15s; flex-shrink:0; }
 .event-tab:hover { border-color:var(--text-muted); }
 .event-tab.active { border-color:var(--accent); background:var(--accent-glow); }
-.event-tab .ev-name { font-family:'Space Grotesk',sans-serif; font-size:14px; font-weight:700; letter-spacing:-0.2px; }
+.event-tab .ev-name { font-family:'Space Grotesk',sans-serif; font-size:14px; font-weight:700; letter-spacing:-0.2px; overflow-wrap:anywhere; }
 .event-tab .ev-date { font-size:11px; color:var(--text-dim); margin-top:2px; }
 .event-tab .ev-venue { font-size:11px; color:var(--text-muted); }
 
@@ -131,7 +131,7 @@ h1,h2,h3,h4 { font-family:'Space Grotesk',system-ui,sans-serif; }
 .fighters-row { display:flex; align-items:center; gap:12px; }
 .fighter { flex:1; display:flex; flex-direction:column; gap:2px; }
 .fighter.right { text-align:right; align-items:flex-end; }
-.fighter-name { font-family:'Space Grotesk',sans-serif; font-size:16px; font-weight:700; letter-spacing:-0.2px; }
+.fighter-name { font-family:'Space Grotesk',sans-serif; font-size:16px; font-weight:700; letter-spacing:-0.2px; overflow-wrap:anywhere; }
 .fighter-record { font-size:12px; color:var(--text-dim); }
 .vs-badge { font-family:'Space Grotesk',sans-serif; font-size:11px; font-weight:700; color:var(--text-muted); background:var(--surface-raised); border-radius:6px; padding:4px 8px; flex-shrink:0; }
 .fight-odds { display:flex; gap:8px; }
@@ -326,21 +326,21 @@ h1,h2,h3,h4 { font-family:'Space Grotesk',system-ui,sans-serif; }
   <header class="header">
     <div class="logo">pick a <span>fight</span></div>
     <div class="header-right"><button id="authBtn" class="auth-btn" onclick="authClick()" style="display:none">Sign in</button>
-    <div class="balance-pill"><div class="coin-icon">🐘</div><span id="balanceDisplay">5,000</span></div></div>
+    <div class="balance-pill"><div class="coin-icon" aria-hidden="true">🐘</div><span id="balanceDisplay" aria-label="Balance in Chang">5,000</span></div></div>
   </header>
-  <nav class="nav">
-    <button class="active" data-tab="fights">Upcoming</button>
-    <button data-tab="mybets">My Picks</button>
-    <button data-tab="stats">My Stats</button>
-    <button data-tab="leagues" id="leaguesTabBtn" style="display:none">Leagues</button>
+  <nav class="nav" role="tablist" aria-label="Sections">
+    <button class="active" data-tab="fights" role="tab" aria-selected="true" aria-controls="tab-fights">Upcoming</button>
+    <button data-tab="mybets" role="tab" aria-selected="false" aria-controls="tab-mybets">My Picks</button>
+    <button data-tab="stats" role="tab" aria-selected="false" aria-controls="tab-stats">My Stats</button>
+    <button data-tab="leagues" id="leaguesTabBtn" style="display:none" role="tab" aria-selected="false" aria-controls="tab-leagues">Leagues</button>
   </nav>
   <div class="connect-bar">
     <span id="connectText">Playing as guest — picks stay on this device</span>
   </div>
-  <div id="ubi-banner" onclick="claimUBI()"><strong>Daily top-up available.</strong> Claim your 300 Chang.</div>
+  <div id="ubi-banner" onclick="claimUBI()" role="button" tabindex="0"><strong>Daily top-up available.</strong> Claim your 300 Chang.</div>
 
   <div id="tab-fights">
-    <div class="event-picker" id="eventPicker"></div>
+    <div class="event-picker" id="eventPicker" role="tablist" aria-label="Events"></div>
     <div class="event-header" id="eventHeader"></div>
     {{AD_TOP}}
     <div id="fight-cards">{{STATIC_FIGHTS}}</div>
@@ -360,12 +360,12 @@ h1,h2,h3,h4 { font-family:'Space Grotesk',system-ui,sans-serif; }
   </div>
 </div>
 
-<div class="bet-slip" id="betSlip">
+<div class="bet-slip" id="betSlip" role="dialog" aria-labelledby="betSlipTitle">
   <div class="bet-slip-inner">
-    <div class="bet-slip-header"><h3>Place Pick</h3><button class="bet-slip-close" onclick="closeBetSlip()">&times;</button></div>
+    <div class="bet-slip-header"><h3 id="betSlipTitle">Place Pick</h3><button class="bet-slip-close" onclick="closeBetSlip()" aria-label="Close">&times;</button></div>
     <div class="bet-slip-pick" id="betSlipPick"></div>
     <div class="stake-row">
-      <input type="number" class="stake-input" id="stakeInput" placeholder="Stake" min="1" oninput="updatePayout()">
+      <input type="number" class="stake-input" id="stakeInput" placeholder="Stake" aria-label="Stake" min="1" oninput="updatePayout()">
       <div class="stake-presets">
         <button class="stake-preset" onclick="setStake(100)">100</button>
         <button class="stake-preset" onclick="setStake(500)">500</button>
@@ -376,17 +376,17 @@ h1,h2,h3,h4 { font-family:'Space Grotesk',system-ui,sans-serif; }
     <button class="place-bet-btn" id="placeBetBtn" onclick="placeBet()" disabled>Place Pick</button>
   </div>
 </div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-bg" id="signinModal" onclick="if(event.target===this)closeModal('signinModal')">
-  <div class="modal">
-    <h3>Sign in to Pick A Fight</h3>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="signinTitle">
+    <h3 id="signinTitle">Sign in to Pick A Fight</h3>
     <p>Keep your picks on every device, climb the leaderboard, and add your scorecards to the fan vote.</p>
     <button class="oauth-btn google" data-provider="google" onclick="signIn('google')">Continue with Google</button>
     <button class="oauth-btn discord" data-provider="discord" onclick="signIn('discord')">Continue with Discord</button>
     <div class="pw-box" data-provider="password">
       <div class="pw-or">or use a username</div>
-      <input id="pwUser" class="modal-input" maxlength="20" autocomplete="username" placeholder="Username" autocapitalize="off" spellcheck="false">
-      <input id="pwPass" class="modal-input" type="password" maxlength="72" autocomplete="current-password" placeholder="Password (8+ characters)" onkeydown="if(event.key==='Enter')pwSubmit('signin')">
+      <input id="pwUser" class="modal-input" maxlength="20" autocomplete="username" placeholder="Username" aria-label="Username" autocapitalize="off" spellcheck="false">
+      <input id="pwPass" class="modal-input" type="password" maxlength="72" autocomplete="current-password" placeholder="Password (8+ characters)" aria-label="Password" onkeydown="if(event.key==='Enter')pwSubmit('signin')">
       <div id="pwCaptcha"></div>
       <div id="pwErr" class="modal-err"></div>
       <div class="pw-actions">
@@ -400,16 +400,16 @@ h1,h2,h3,h4 { font-family:'Space Grotesk',system-ui,sans-serif; }
   </div>
 </div>
 <div class="modal-bg" id="usernameModal">
-  <div class="modal">
-    <h3>Pick your fight name</h3>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="usernameTitle">
+    <h3 id="usernameTitle">Pick your fight name</h3>
     <p>This is what shows on the leaderboard. 3–20 letters, numbers or underscores.</p>
-    <input id="usernameInput" class="modal-input" maxlength="20" autocomplete="off" placeholder="e.g. LegKickLarry" onkeydown="if(event.key==='Enter')saveUsername()">
+    <input id="usernameInput" class="modal-input" maxlength="20" autocomplete="off" placeholder="e.g. LegKickLarry" aria-label="Fight name" onkeydown="if(event.key==='Enter')saveUsername()">
     <div id="usernameErr" class="modal-err"></div>
     <button class="oauth-btn" onclick="saveUsername()">Save name</button>
   </div>
 </div>
 <div class="modal-bg" id="accountModal" onclick="if(event.target===this)closeModal('accountModal')">
-  <div class="modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="accountName">
     <h3 id="accountName">Account</h3>
     <p>Your picks, balance and scorecards are saved to your account.</p>
     <button class="oauth-btn" id="changeNameBtn" onclick="closeModal('accountModal');openModal('usernameModal')">Change name</button>
@@ -442,6 +442,10 @@ loadState();
 function payoutFor(stake, odds){ return Math.floor(stake*odds); }
 /* Scraped text is data, never HTML */
 function esc(v){ return String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+/* For text that may or may not have been through esc() already (fighter
+   names are escaped once when the data file is read, and picks saved in the
+   browser hold them that way): shown the same either way, never as HTML. */
+function txt(v){ return esc(unesc(v)); }
 /* "2026-10-30" -> "Fri, Oct 30" */
 function fmtDate(d){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(d||'')) return d||'';
@@ -467,7 +471,21 @@ function genOdds(a,b){
   const dog=+(4.5-fav*1.05).toFixed(2);  // roughly inverse
   return seed%2===0?[+fav.toFixed(2),dog]:[dog,+fav.toFixed(2)];
 }
+/* A fight's key is saved with the fight in the data file ("key") and never
+   changes, whatever the fighters are called later. This formula is only the
+   fallback for a data file written before keys were saved — it must never be
+   used for a fight that has a key. (scraper/fight_identity.py) */
 function fightKey(ev,f){return 'f'+hashName(`${ev.promotion||'ONE'}|${ev.name}|${f.fighter_a.name}|${f.fighter_b.name}`).toString(36);}
+/* Which fighter a winner pick is on: 'a', 'b', or null when it can't be told.
+   New picks remember the side. Older picks only hold the name as it was shown
+   then; "was" lists a fighter's earlier spellings, so a pick made before a
+   name was corrected still finds its fighter. */
+function pickSide(bet,fight){
+  if(bet.side==='a'||bet.side==='b') return bet.side;
+  const is=(x)=>bet.pick===x.name||(x.was||[]).includes(bet.pick);
+  const a=is(fight.a), b=is(fight.b);
+  return a&&!b?'a':b&&!a?'b':null;
+}
 function mapFight(f,ev){
   const disc = f.discipline==='mt'?'mt':f.discipline==='kb'||f.discipline==='kickboxing'?'kb':f.discipline==='grappling'?'grappling':'mma';
   const isMMA = disc==='mma'||disc==='grappling';
@@ -479,16 +497,28 @@ function mapFight(f,ev){
   const rounds = Array.from({length:maxRd},(_,i)=>`Rd ${i+1}`);
   const methods = isMMA?["KO/TKO","Submission","Decision"]:["KO/TKO","Decision"];
   return {
-    id: fightKey(ev,f),
+    id: (typeof f.key==='string'&&f.key) ? f.key : fightKey(ev,f),
     label: esc(f.label||`Bout ${f.id}`),
     disc,
-    a:{ name:esc(f.fighter_a.name), record:esc(f.fighter_a.record), flag:esc(f.fighter_a.flag) },
-    b:{ name:esc(f.fighter_b.name), record:esc(f.fighter_b.record), flag:esc(f.fighter_b.flag) },
+    a:{ name:esc(f.fighter_a.name), record:esc(f.fighter_a.record), flag:esc(f.fighter_a.flag), was:(Array.isArray(f.fighter_a.was)?f.fighter_a.was:[]).map(esc) },
+    b:{ name:esc(f.fighter_b.name), record:esc(f.fighter_b.record), flag:esc(f.fighter_b.flag), was:(Array.isArray(f.fighter_b.was)?f.fighter_b.was:[]).map(esc) },
     oddsA, oddsB,
     market: f.odds_src==='market',
     methods, rounds,
     distance:["Goes the distance","Doesn't go the distance"],
-    result: f.result||null
+    result: f.result||null,
+    // When the card starts (ms), for the 14 days in which a corrected
+    // result still settles a saved pick again (correctBet). NaN if unknown.
+    startsAt: Date.parse(ev.start || (/^\d{4}-\d{2}-\d{2}$/.test(ev.date||'') ? ev.date+'T00:00:00Z' : '')),
+    // "Off the card for now": the bout is kept in the data file, but the
+    // source has stopped showing it (f.missing) or its whole card (ev.unlisted).
+    // Nothing is refunded yet and it may come back, so it stays on the page —
+    // but it takes no picks meanwhile. (scraper/off_card.py)
+    off: !f.result && (!!f.missing || !!ev.unlisted),
+    // A cancelled bout that is on the card again as a NEW bout (its own key).
+    // The cancelled one stays in the data so a visitor's pick on it is still
+    // refunded, but it isn't listed a second time.
+    hidden: !!f.relisted && !!f.result && f.result.winner==='void'
   };
 }
 function mapEvent(ev,idx){
@@ -503,64 +533,133 @@ function mapEvent(ev,idx){
     start: ev.start||null,
     venue: esc(ev.venue||"TBD"),
     status: ev.status==='completed'?'completed':'upcoming',
+    // A card the source no longer lists at all (scraper/off_card.py)
+    offSchedule: ev.unlisted ? (ev.unlisted.cancelled ? 'cancelled' : 'off the schedule for now') : '',
     promotion,
     fights: fights.map(f=>mapFight(f,raw))
   };
 }
 
 /* ── Auto-resolve bets when results come in ── */
+/* What a guest pick is worth on a result: {result:'won'|'lost'|'void', payout}
+   ('void' = stake back), or null when the result doesn't say enough yet.
+   The same rules as signed-in picks (pick_outcome in supabase/setup.sql),
+   and the one place they live on the site: the first settlement and a
+   correction both use it. */
+function judgeBet(bet, fight, r){
+  const market = bet.type || bet.market;
+  const refund = {result:'void', payout:bet.stake};
+  // Bout cancelled ('void'), or it ended with no winner — a draw or a No
+  // Contest, both written as winner 'draw': every pick is refunded.
+  if(r.winner==='void' || r.winner==='draw') return refund;
+  // UFC data can say "finished in round N" without saying KO vs submission.
+  const isDecision = r.method==='Decision';
+  const isFinish = r.finish===true || (!!r.method && !isDecision && r.method!=='Draw');
+  const known = r.method || r.finish!==undefined && r.finish!==null;
+  if(market!=='winner' && !known) return null;     // not enough info yet
+  if(market==='method' && !r.method) return refund; // finish type unknown: refund
+  let won = false;
+  if(market==='winner'){
+    // Not on either fighter by any name we know: leave it open rather
+    // than call it lost on a guess.
+    const side = pickSide(bet,fight);
+    if(!side) return null;
+    won = r.winner===side;
+  } else if(market==='method'){
+    won = bet.pick===r.method;
+  } else if(market==='round'){
+    won = isFinish && !!r.round && bet.pick===`Rd ${r.round}`;
+  } else if(market==='distance'){
+    won = (bet.pick==='Goes the distance' && isDecision) || (bet.pick==="Doesn't go the distance" && isFinish);
+  }
+  return won ? {result:'won', payout:payoutFor(bet.stake, bet.odds)} : {result:'lost', payout:0};
+}
+/* The parts of a result a pick is judged on — [winner, method, round,
+   finish] — as one string: a saved pick keeps it (bet.judged) to notice
+   when the result is corrected later. A result without "finish" (ONE's)
+   gets it from the method, as the database does (scraper/sync_db.py). */
+function resultSig(r){
+  const fin = r.finish ?? (r.method ? (r.method!=='Decision' && r.method!=='Draw') : null);
+  return JSON.stringify([r.winner??null, r.method??null, r.round??null, fin]);
+}
+/* A saved pick that was settled on a result that has since changed is
+   settled again — the same rules as for signed-in picks (settle_all in
+   supabase/setup.sql):
+   - only within 14 days of the card's start;
+   - never on a cancelled bout, either way round: a pick refunded because
+     the bout was called off stays refunded;
+   - never when something known has gone missing (a method or finish back
+     to empty, or the round of a finish): that's a hiccup, not a correction;
+   - the balance moves by the new payout minus what this pick has really
+     paid so far (bet.paid), never below 0, so a result that flips back and
+     forth can't pay twice.
+   A pick saved before picks remembered their result (no bet.judged) is
+   checked against the result as it is now: if it agrees, the result is
+   remembered and nothing changes; if not, it is settled again, except a
+   method pick whose method is no longer known.
+   Returns true when the pick changed (and needs saving). */
+function correctBet(bet, fight, r){
+  const sig = resultSig(r);
+  if(bet.judged===sig) return false;
+  const DAYS = 14;
+  if(!(Number.isFinite(fight.startsAt) && Date.now() - fight.startsAt <= DAYS*86400000)) return false;
+  // Settled more than a day before this fight's start? Then it was settled on
+  // an earlier fight that had the same key (the same two fighters again on a
+  // later card with the same name): this result is not a correction of it.
+  if(Number.isFinite(bet.settled) && bet.settled < fight.startsAt - 86400000) return false;
+  const market = bet.type || bet.market;
+  let was = null;
+  if(typeof bet.judged==='string'){ try{ was = JSON.parse(bet.judged); }catch(e){ return false; } }
+  if(!Array.isArray(was) && bet.judged!==undefined) return false;
+  if(was){
+    const [w, m, rd, fin] = was, [, mNow, rdNow, finNow] = JSON.parse(sig);
+    if(w==='void' || r.winner==='void') return false;
+    const finishNow = finNow===true || mNow==='KO/TKO' || mNow==='Submission';
+    if(r.winner!=='draw' && ((m!=null && mNow==null) || (fin!=null && finNow==null)
+       || (rd!=null && rdNow==null && finishNow))) return false;
+  } else if(r.winner==='void' && bet.result!=='void'){
+    return false;
+  }
+  const j = judgeBet(bet, fight, r);
+  if(!j) return false;
+  if(j.result===bet.result && j.payout===bet.payout){ bet.judged = sig; return true; }
+  if(!was && market==='method' && !r.method) return false;
+  const paid = Number.isFinite(bet.paid) ? bet.paid : (Number(bet.payout)||0);
+  const before = balance;
+  balance = Math.max(0, balance + j.payout - paid);
+  bet.paid = paid + (balance - before);
+  bet.result = j.result; bet.payout = j.payout; bet.won = j.result==='won';
+  bet.judged = sig; bet.corrected = Date.now();
+  return true;
+}
 function resolveResults(){
   if(user) return;   // the server settles signed-in picks
   let changed = false;
   const all = events.flatMap(ev=>ev.fights);
   bets.forEach(bet=>{
-    if(bet.resolved) return;
     // Picks saved before fight IDs became stable: re-link them by matchup name
     if(typeof bet.fightId==='number'){
+      if(bet.resolved) return;
       const f = all.find(x=>`${x.a.name} vs ${x.b.name}`===bet.label);
       if(!f) return;
       bet.fightId = f.id; changed = true;
     }
     const fight = all.find(f=>f.id===bet.fightId);
     if(!fight || !fight.result) return;
-    const r = fight.result;
-    const market = bet.type || bet.market;
-    // Bout cancelled ('void'), or it ended with no winner — a draw or a No
-    // Contest, both written as winner 'draw': refund every pick, as the
-    // server does for signed-in players (settle_all in supabase/setup.sql).
-    if(r.winner==='void' || r.winner==='draw'){
-      bet.resolved = true; bet.result = 'void'; bet.payout = bet.stake;
-      balance += bet.stake; changed = true; return;
+    if(bet.resolved){
+      if(correctBet(bet, fight, fight.result)) changed = true;
+      return;
     }
-    // UFC data can say "finished in round N" without saying KO vs submission.
-    const isDecision = r.method==='Decision';
-    const isFinish = r.finish===true || (!!r.method && !isDecision && r.method!=='Draw');
-    const known = r.method || r.finish!==undefined && r.finish!==null;
-    if(market!=='winner' && !known) return;          // not enough info yet
-    if(market==='method' && !r.method){              // finish type unknown: refund
-      bet.resolved = true; bet.result = 'void'; bet.payout = bet.stake;
-      balance += bet.stake; changed = true; return;
-    }
-    let won = false;
-    if(market==='winner'){
-      won = (bet.pick===fight.a.name && r.winner==='a') || (bet.pick===fight.b.name && r.winner==='b');
-    } else if(market==='method'){
-      won = bet.pick===r.method;
-    } else if(market==='round'){
-      won = isFinish && !!r.round && bet.pick===`Rd ${r.round}`;
-    } else if(market==='distance'){
-      won = (bet.pick==='Goes the distance' && isDecision) || (bet.pick==="Doesn't go the distance" && isFinish);
-    }
+    const j = judgeBet(bet, fight, fight.result);
+    if(!j) return;
     bet.resolved = true;
-    bet.won = won;
-    bet.result = won ? 'won' : 'lost';
-    if(won){
-      const payout = payoutFor(bet.stake, bet.odds);
-      balance += payout;
-      bet.payout = payout;
-    } else {
-      bet.payout = 0;
-    }
+    bet.won = j.result==='won';
+    bet.result = j.result;
+    bet.payout = j.payout;
+    bet.paid = j.payout;            // what this pick has really added to the balance
+    bet.judged = resultSig(fight.result);
+    bet.settled = Date.now();       // when it was first settled (see correctBet)
+    balance += j.payout;
     changed = true;
   });
   if(changed){ save(); updateBal(); }
@@ -612,35 +711,44 @@ function discLabel(d){return d==='mma'?'MMA':d==='mt'?'Muay Thai':d==='grappling
 
 function renderEventPicker(){
   document.getElementById('eventPicker').innerHTML = events.map((e,i)=>`
-    <div class="event-tab ${i===activeEventIdx?'active':''}" onclick="switchEvent(${i})">
+    <div class="event-tab ${i===activeEventIdx?'active':''}" role="tab" tabindex="0" aria-selected="${i===activeEventIdx}" data-act="event" data-i="${i}">
       <div class="ev-name">${e.promotion&&e.promotion!=='ONE'&&!e.name.startsWith(e.promotion)?'<span class="promo-tag promo-'+e.promotion.toLowerCase()+'">'+e.promotion+'</span> ':''}${e.name}</div>
-      <div class="ev-date">${fmtDate(e.date)}${eventLocked(e)&&e.status!=='completed'?' · started':''}</div>
+      <div class="ev-date">${fmtDate(e.date)}${e.offSchedule?' · '+e.offSchedule:eventLocked(e)&&e.status!=='completed'?' · started':''}</div>
       <div class="ev-venue">${e.venue}</div>
     </div>`).join('');
 }
 
-function switchEvent(i){if(!events[i])return;activeEventIdx=i;renderEventPicker();renderFights();}
+function switchEvent(i){if(!events[i])return;
+  const wasOnTab=!!document.activeElement?.closest?.('#eventPicker');   // keyboard users stay on the tab they chose
+  activeEventIdx=i;renderEventPicker();renderFights();
+  if(wasOnTab) document.querySelector(`#eventPicker [data-i="${i}"]`)?.focus();}
 
 function renderFights(){
   const ev = events[activeEventIdx];
   const promoTag = ev.promotion&&ev.promotion!=='ONE'&&!ev.name.startsWith(ev.promotion)?`<span class="promo-tag promo-${ev.promotion.toLowerCase()}">${ev.promotion}</span> `:'';
-  document.getElementById('eventHeader').innerHTML=`<h2>${promoTag}${ev.name}${ev.subtitle?': '+ev.subtitle:''}</h2><div class="event-meta">${fmtDate(ev.date)} · ${ev.venue}</div><button class="share-btn" onclick="sharePicks()">Share my picks</button>`;
-  document.getElementById('fight-cards').innerHTML = ev.fights.map(f=>{
+  document.getElementById('eventHeader').innerHTML=`<h2>${promoTag}${ev.name}${ev.subtitle?': '+ev.subtitle:''}</h2><div class="event-meta">${fmtDate(ev.date)} · ${ev.venue}${ev.offSchedule?' · '+ev.offSchedule:''}</div><button class="share-btn" onclick="sharePicks()">Share my picks</button>`;
+  // Keys come from the data file: escaped wherever they are written into the page
+  const K = f => esc(f.id);
+  document.getElementById('fight-cards').innerHTML = ev.fights.filter(f=>!f.hidden).map(f=>{
     // Betting closes once the event is over, even if the result hasn't been scraped yet
     const done = !!f.result || eventLocked(ev);
+    // Off the card for now: shown, but no picks (see mapFight). "closed" is
+    // everything that takes no picks; "done" only what is over.
+    const off = f.off && !done, closed = done || off;
     const res = f.result || {};
     const winnerName = res.winner==='a'?f.a.name:res.winner==='b'?f.b.name:'';
-    const resultBadge = !done ? '' : res.winner==='void'
+    const resultBadge = off ? `<div class="result-badge">Off the card for now — no new picks</div>`
+      : !done ? '' : res.winner==='void'
       ? `<div class="result-badge">Bout cancelled — picks refunded</div>`
       : res.winner==='draw'
-      ? `<div class="result-badge">${res.method==='No Contest'?'No Contest':'Draw'}${res.round?' (Rd '+res.round+')':''} — picks refunded</div>`
+      ? `<div class="result-badge">${res.method==='No Contest'?'No Contest':'Draw'}${res.round?' (Rd '+esc(res.round)+')':''} — picks refunded</div>`
       : f.result
-      ? `<div class="result-badge">${winnerName} — ${res.method||'Finish'}${res.round?' (Rd '+res.round+')':''}</div>`
+      ? `<div class="result-badge">${winnerName} — ${esc(res.method||'Finish')}${res.round?' (Rd '+esc(res.round)+')':''}</div>`
       : `<div class="result-badge">Betting closed — awaiting result</div>`;
-    const disabledAttr = done ? 'disabled style="opacity:0.5;pointer-events:none"' : '';
+    const disabledAttr = closed ? 'disabled style="opacity:0.5;pointer-events:none"' : '';
     return `
-    <div class="fight-card ${done?'fight-completed':''}" id="fight-${f.id}">
-      <div class="fight-main" onclick="toggleFight('${f.id}')">
+    <div class="fight-card ${done?'fight-completed':''}" id="fight-${K(f)}">
+      <div class="fight-main" data-act="fight" data-fight="${K(f)}">
         <div class="fight-label">${f.label} <span class="fight-discipline ${discClass(f.disc)}">${discLabel(f.disc)}</span>${fanBadge(f)}</div>
         ${resultBadge}
         <div class="fighters-row">
@@ -655,32 +763,32 @@ function renderFights(){
           </div>
         </div>
         <div class="fight-odds" ${disabledAttr}>
-          <button class="odd-btn" onclick="event.stopPropagation();selectWinner('${f.id}','A')" ${done?'disabled':''}>
+          <button class="odd-btn" data-act="win" data-fight="${K(f)}" data-side="A" ${closed?'disabled':''}>
             <span class="label">${f.a.name}</span>
             <span class="value">${f.oddsA.toFixed(2)}</span>
           </button>
-          <button class="odd-btn" onclick="event.stopPropagation();selectWinner('${f.id}','B')" ${done?'disabled':''}>
+          <button class="odd-btn" data-act="win" data-fight="${K(f)}" data-side="B" ${closed?'disabled':''}>
             <span class="label">${f.b.name}</span>
             <span class="value">${f.oddsB.toFixed(2)}</span>
           </button>
         </div>
-        ${f.market&&!done?'<div class="market-tag" title="Median price across sportsbooks, updated daily. Your pick locks the odds when you place it.">market line</div>':''}
-        ${AFFILIATE_URL?`<div class="affiliate-row"><a class="affiliate-btn" href="${AFFILIATE_URL}" target="_blank" rel="noopener noreferrer nofollow sponsored"><svg viewBox="0 0 24 24"><path d="M10 6V8H5V19H16V14H18V20C18 20.55 17.55 21 17 21H4C3.45 21 3 20.55 3 20V7C3 6.45 3.45 6 4 6H10ZM21 3V11H19V6.41L11.21 14.21L9.79 12.79L17.59 5H13V3H21Z"/></svg>Bet for real</a></div>`:''}
-        ${done?'':'<div class="expand-hint">Tap for more markets</div>'}
+        ${f.market&&!closed?'<div class="market-tag" title="Median price across sportsbooks, updated daily. Your pick locks the odds when you place it.">market line</div>':''}
+        ${AFFILIATE_URL?`<div class="affiliate-row"><a class="affiliate-btn" href="${esc(AFFILIATE_URL)}" target="_blank" rel="noopener noreferrer nofollow sponsored"><svg viewBox="0 0 24 24"><path d="M10 6V8H5V19H16V14H18V20C18 20.55 17.55 21 17 21H4C3.45 21 3 20.55 3 20V7C3 6.45 3.45 6 4 6H10ZM21 3V11H19V6.41L11.21 14.21L9.79 12.79L17.59 5H13V3H21Z"/></svg>Bet for real</a></div>`:''}
+        ${closed?'':`<div class="expand-hint" role="button" tabindex="0" aria-expanded="false" data-act="fight" data-fight="${K(f)}">Tap for more markets</div>`}
       </div>
-      ${done?'':`<div class="fight-markets">
+      ${closed?'':`<div class="fight-markets">
         <div class="market-group"><h4>Method of Victory</h4>
-          <div class="market-options">${f.methods.map(m=>`<button class="market-btn" onclick="event.stopPropagation();selectMarket('${f.id}','method','${m}',${f.methods.length>2?2.8:1.9})">${m}</button>`).join('')}</div>
+          <div class="market-options">${f.methods.map(m=>`<button class="market-btn" data-act="market" data-fight="${K(f)}" data-market="method" data-pick="${esc(m)}" data-odds="${f.methods.length>2?2.8:1.9}">${m}</button>`).join('')}</div>
         </div>
         <div class="market-group"><h4>Round</h4>
-          <div class="market-options">${f.rounds.map(r=>`<button class="market-btn" onclick="event.stopPropagation();selectMarket('${f.id}','round','${r}',${f.rounds.length>=5?5.0:3.5})">${r}</button>`).join('')}</div>
+          <div class="market-options">${f.rounds.map(r=>`<button class="market-btn" data-act="market" data-fight="${K(f)}" data-market="round" data-pick="${esc(r)}" data-odds="${f.rounds.length>=5?5.0:3.5}">${r}</button>`).join('')}</div>
         </div>
         <div class="market-group"><h4>Distance</h4>
-          <div class="market-options">${f.distance.map(d=>`<button class="market-btn" onclick="event.stopPropagation();selectMarket('${f.id}','distance',\`${d}\`,1.9)">${d}</button>`).join('')}</div>
+          <div class="market-options">${f.distance.map(d=>`<button class="market-btn" data-act="market" data-fight="${K(f)}" data-market="distance" data-pick="${esc(d)}" data-odds="1.9">${d}</button>`).join('')}</div>
         </div>
       </div>`}
-      ${done&&res.winner!=='void'?`<div class="sc-wrap" id="scw-${f.id}">${scorecardHtml(f,ev)}</div>`:''}
-      ${DB?`<div class="tk-wrap" id="tk-${f.id}">${takesHtml(f,ev)}</div>`:''}
+      ${done&&res.winner!=='void'?`<div class="sc-wrap" id="scw-${K(f)}">${scorecardHtml(f,ev)}</div>`:''}
+      ${DB?`<div class="tk-wrap" id="tk-${K(f)}">${takesHtml(f,ev)}</div>`:''}
     </div>`;
   }).join('');
   loadCommunity(ev);
@@ -767,23 +875,35 @@ async function initAuth(){
 }
 async function onSession(session){
   user = session?.user || null;
+  // Signing out, or another player signing in, starts onSession again. This
+  // run then stops at its next step, so it never opens the fight-name sheet
+  // or shows anything for a player who is no longer here.
+  const me = user, gone = () => user !== me;
+  // Hot takes were read as the player before (which are "mine", which they
+  // voted on): read them again for whoever is here now.
+  for(const k of Object.keys(takesLoaded)) delete takesLoaded[k];
+  for(const k of Object.keys(takesCache)) delete takesCache[k];
+  for(const k of Object.keys(takeSide)) delete takeSide[k];
   if(user){
     closeModal('signinModal');
     if(!guestStash) guestStash={balance, bets:bets.slice(), lastUBIClaim};
-    try{ await refreshAccount(); }catch(e){ showToast('Could not load your account — try again'); }
+    try{ await refreshAccount(); }catch(e){ if(!gone()) showToast('Could not load your account — try again'); }
+    if(gone()) return;
     if(!profile?.username && isPasswordUser()){
       const name = pwPendingName || user.email.split('@')[0];
-      try{ await rpc('set_username',{p_name:name}); profile={...(profile||{}), username:name}; }catch(e){}
+      try{ await rpc('set_username',{p_name:name}); if(!gone()) profile={...(profile||{}), username:name}; }catch(e){}
+      if(gone()) return;
       pwPendingName=null;
     }
     if(!profile?.username) openModal('usernameModal');
     await carryOverGuestPicks();
+    if(gone()) return;
   } else {
     profile=null;
     if(guestStash){ ({balance, bets, lastUBIClaim} = guestStash); guestStash=null; } else loadState();
   }
   renderAuth(); updateBal(); checkUBI(); renderFights();
-  if(user && profile?.username) await joinPendingLeague();
+  if(user && profile?.username){ await joinPendingLeague(); if(gone()) return; }
   if(document.getElementById('tab-leagues').style.display!=='none') renderLeagues();
   if(document.getElementById('tab-mybets').style.display!=='none') renderMyBets();
   if(document.getElementById('tab-stats').style.display!=='none') renderStats();
@@ -804,9 +924,34 @@ function authClick(){ if(!user) return openModal('signinModal');
   document.getElementById('accountName').textContent = profile?.username || 'Your account';
   document.getElementById('changeNameBtn').style.display = isPasswordUser() ? 'none' : '';
   openModal('accountModal'); }
-function openModal(id){ const m=document.getElementById(id); m.classList.add('open');
-  if(id==='usernameModal'){ const i=document.getElementById('usernameInput'); i.value=profile?.username||''; document.getElementById('usernameErr').textContent=''; setTimeout(()=>i.focus(),50); } }
-function closeModal(id){ document.getElementById(id).classList.remove('open'); }
+/* Sign-in and account sheets: keyboard focus moves into the sheet when it
+   opens, Tab stays inside it, Escape closes it (not the fight-name sheet,
+   which has no close button), and focus goes back where it was. */
+let modalReturn=null;
+const FOCUSABLE='button:not([disabled]),input:not([disabled]),textarea:not([disabled]),a[href],[tabindex="0"]';
+function openModal(id){ const m=document.getElementById(id);
+  const from=document.activeElement;
+  if(!(from && from.closest && from.closest('.modal-bg'))) modalReturn=from;   // opened from another sheet: keep the first place
+  m.classList.add('open');
+  if(id==='usernameModal'){ const i=document.getElementById('usernameInput'); i.value=profile?.username||''; document.getElementById('usernameErr').textContent=''; setTimeout(()=>i.focus(),50); }
+  else if(byKeyboard(from)) setTimeout(()=>{ const first=[...m.querySelectorAll(FOCUSABLE)].find(x=>x.offsetParent!==null); first?.focus(); },50); }
+/* Was this element reached with the keyboard (rather than tapped or clicked)? */
+function byKeyboard(el){ try{ return !!el && el!==document.body && el.matches(':focus-visible'); }catch(e){ return false; } }
+function closeModal(id){ const m=document.getElementById(id); const was=m.classList.contains('open'); m.classList.remove('open');
+  if(was && !document.querySelector('.modal-bg.open')){ const r=modalReturn; modalReturn=null; if(r && r.focus && document.contains(r)) r.focus(); } }
+document.addEventListener('keydown', e=>{
+  const m=document.querySelector('.modal-bg.open');
+  if(m){
+    if(e.key==='Escape' && m.id!=='usernameModal'){ e.preventDefault(); closeModal(m.id); }
+    else if(e.key==='Tab'){ const f=[...m.querySelectorAll(FOCUSABLE)].filter(x=>x.offsetParent!==null); if(!f.length) return;
+      const first=f[0], last=f[f.length-1];
+      if(!m.contains(document.activeElement)){ e.preventDefault(); first.focus(); }
+      else if(e.shiftKey && document.activeElement===first){ e.preventDefault(); last.focus(); }
+      else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); } }
+    return;
+  }
+  if(e.key==='Escape' && document.getElementById('betSlip').classList.contains('visible')){ e.preventDefault(); closeBetSlip(); }
+});
 /* Username + password accounts. Supabase signs these in with an email, so each
    one gets a hidden login address built from the username — never emailed
    (email confirmation is off). The database ties the username to that
@@ -874,18 +1019,36 @@ function serverBetToLocal(r){
            stake:r.stake, payout:r.status==='pending'?payoutFor(r.stake,Number(r.odds)):r.payout,
            result:r.status, resolved:r.status!=='pending', time:Date.parse(r.created_at)||0, server:true };
 }
+/* A signed-in player's picks are read newest first, 500 at a time, until
+   all are in (at most PICK_PAGES pages): reading only the first 500 oldest
+   ones left a busy player's newest — still open — picks off the page. */
+const PICK_PAGE=500, PICK_PAGES=20;
 async function refreshAccount(){
+  const who = user?.id;
   const acc = await rpc('my_account'); const row = Array.isArray(acc)?acc[0]:acc;
+  const rows = [];
+  for(let n=0; n<PICK_PAGES; n++){
+    const {data, error} = await sb.from('picks').select('id,fight_key,market,selection,odds,stake,status,payout,created_at')
+      .order('created_at',{ascending:false}).order('id',{ascending:false}).range(n*PICK_PAGE, (n+1)*PICK_PAGE-1);
+    if(error) throw new Error(error.message);
+    rows.push(...(data||[]));
+    if(!data || data.length<PICK_PAGE) break;
+  }
+  // Signed out, or another player signed in, while this was loading: what
+  // came back belongs to someone who is no longer on the page.
+  if((user?.id) !== who) return;
   profile = { username: row?.username || null };
   balance = Number(row?.balance ?? 0);
-  lastUBIClaim = row?.last_topup ? new Date(row.last_topup+'T12:00:00').toDateString() : null;
-  const {data, error} = await sb.from('picks').select('id,fight_key,market,selection,odds,stake,status,payout,created_at').order('created_at',{ascending:true}).limit(500);
-  if(error) throw new Error(error.message);
-  bets = (data||[]).map(serverBetToLocal);
+  // The server's day is the UTC day (see checkUBI)
+  lastUBIClaim = row?.last_topup ? String(row.last_topup).slice(0,10) : null;
+  // A pick placed meanwhile (another tab or device) moves every row down one
+  // place, so a row can come back on the next page too: keep each pick once.
+  const seen = new Set();
+  bets = rows.filter(r => !seen.has(r.id) && seen.add(r.id)).reverse().map(serverBetToLocal);   // oldest first, as before
 }
 function toServerPick(p){
   const f=findFight(p.fightId); if(!f) return null;
-  if(p.type==='winner') return {market:'winner', selection: p.pick===f.a.name?'a':'b'};
+  if(p.type==='winner'){ const side=pickSide(p,f); return side ? {market:'winner', selection:side} : null; }
   if(p.type==='method') return {market:'method', selection:p.pick};
   if(p.type==='round') return {market:'round', selection:String(p.pick).replace(/\D/g,'')};
   if(p.type==='distance') return {market:'distance', selection: p.pick==='Goes the distance'?'yes':'no'};
@@ -893,13 +1056,20 @@ function toServerPick(p){
 }
 async function placeBetServer(stake){
   if(placing) return; placing=true;
-  const sp=toServerPick(selectedPick), placed=selectedPick.pick;
+  const btn=document.getElementById('placeBetBtn'); btn.disabled=true;   // one tap, one pick, however slow the line
+  const sp=toServerPick(selectedPick), placed=unesc(selectedPick.pick);
+  let r;
   try{
     if(!sp) throw new Error('That pick is no longer available');
-    await rpc('place_pick',{p_fight:selectedPick.fightId, p_market:sp.market, p_selection:sp.selection, p_stake:stake});
-    closeBetSlip(); await refreshAccount(); updateBal(); checkUBI(); showToast(`Placed ${stake} Chang on ${placed}`);
-  }catch(e){ showToast(e.message); }
-  finally{ placing=false; }
+    r = await rpc('place_pick',{p_fight:selectedPick.fightId, p_market:sp.market, p_selection:sp.selection, p_stake:stake});
+  }catch(e){ showToast(e.message); placing=false; updatePayout(); return; }
+  // The pick is placed. The server says the new balance; if re-reading the
+  // picks fails now, the player is still told the pick went in.
+  const row=Array.isArray(r)?r[0]:r; if(Number.isFinite(Number(row?.balance))) balance=Number(row.balance);
+  closeBetSlip(); placing=false;
+  let shown=true; try{ await refreshAccount(); }catch(e){ shown=false; }
+  updateBal(); checkUBI();
+  showToast(shown ? `Placed ${stake} Chang on ${placed}` : `Placed ${stake} Chang on ${placed} — reload to see it in My Picks`);
 }
 async function claimTopupServer(){
   try{ await rpc('claim_topup'); await refreshAccount(); updateBal(); checkUBI(); showToast('Claimed 300 Chang daily top-up'); }
@@ -908,22 +1078,39 @@ async function claimTopupServer(){
 /* First sign-in on this device: move the guest's open picks (on fights that
    haven't started) onto the account. Finished guest history stays on the
    device — it was never verified, so it can't count toward the leaderboard. */
+let carrying=null;   // the move under way, if any
 async function carryOverGuestPicks(){
+  // One move at a time. Signing out and in again while picks are still on
+  // their way starts a second move: it waits here for the first to finish,
+  // so it sees which picks already went and never sends one twice.
+  const before=carrying;
+  const run=(async()=>{ try{ await before; }catch(e){} return moveGuestPicks(); })();
+  carrying=run;
+  try{ return await run; } finally{ if(carrying===run) carrying=null; }
+}
+async function moveGuestPicks(){
   if(!user || !guestStash) return;
+  const me=user, stash=guestStash;
   const flag='paf_moved_'+user.id; try{ if(localStorage.getItem(flag)) return; }catch(e){}
-  const open = guestStash.bets.filter(b=>b.result==='pending' && !b.resolved);
+  const open = stash.bets.filter(b=>b.result==='pending' && !b.resolved);
   let moved=0;
   for(const b of open){
+    if(user!==me) break;               // signed out (or someone else signed in): move no more
     const ev=events.find(e=>e.fights.some(f=>f.id===b.fightId)); const sp=toServerPick(b);
     if(!ev || eventLocked(ev) || !sp || b.stake>balance) continue;
-    try{ await rpc('place_pick',{p_fight:b.fightId, p_market:sp.market, p_selection:sp.selection, p_stake:b.stake}); balance-=b.stake; moved++; b.moved=true; }catch(e){}
+    try{ await rpc('place_pick',{p_fight:b.fightId, p_market:sp.market, p_selection:sp.selection, p_stake:b.stake}); if(user===me) balance-=b.stake; moved++; b.moved=true; }catch(e){}
   }
-  try{ localStorage.setItem(flag,'1'); }catch(e){}
+  if(user===me) try{ localStorage.setItem(flag,'1'); }catch(e){}
   if(moved){
     // the moved picks now live on the account: refund them on the guest side
-    guestStash.balance += open.filter(b=>b.moved).reduce((t,b)=>t+b.stake,0);
-    guestStash.bets = guestStash.bets.filter(b=>!b.moved);
-    try{ localStorage.setItem('ringside_state', JSON.stringify(guestStash)); }catch(e){}
+    // (also when the guest is back on the page, or saved away for someone
+    // else who signed in meanwhile, so no pick is kept twice)
+    // Each place that still holds a moved pick gets its stake back once.
+    const back = list => list.filter(b=>b.moved).reduce((t,b)=>t+b.stake,0);
+    for(const s of new Set([stash, guestStash].filter(Boolean))){ s.balance += back(s.bets); s.bets = s.bets.filter(b=>!b.moved); }
+    if(!user){ balance += back(bets); bets = bets.filter(b=>!b.moved); }
+    try{ localStorage.setItem('ringside_state', JSON.stringify(user ? (guestStash||stash) : {balance, bets, lastUBIClaim})); }catch(e){}
+    if(user!==me) return;
     await refreshAccount();
     showToast(`Moved ${moved} open pick${moved>1?'s':''} to your account`);
   }
@@ -936,7 +1123,7 @@ async function loadLeaderboard(){
     if(!rows || !rows.length){ el.innerHTML='<div class="empty-state">No ranked players yet — sign in and be first.</div>'; return; }
     const me = profile?.username;
     el.innerHTML = `<h3 class="section-title">Leaderboard</h3><div class="leaderboard">${rows.map((r,i)=>`
-      <div class="lb-row ${r.username===me?'me':''}"><div class="lb-rank">${i+1}</div><div class="lb-avatar">${esc(r.username).charAt(0).toUpperCase()}</div>
+      <div class="lb-row ${r.username===me?'me':''}"><div class="lb-rank">${i+1}</div><div class="lb-avatar">${esc(String(r.username??'').charAt(0).toUpperCase())}</div>
       <div class="lb-name">${esc(r.username)}</div><div class="lb-balance">${Number(r.balance).toLocaleString()} Chang</div>
       <div class="lb-record">${Number(r.won)}/${Number(r.settled)}</div></div>`).join('')}</div>
       ${user?'':'<p class="stats-note"><a href="#" onclick="openModal(\'signinModal\');return false">Sign in</a> to get on the board.</p>'}`;
@@ -976,17 +1163,17 @@ async function renderLeagues(){
   if(!activeLeague && myLeagues.length) activeLeague=myLeagues[0].league_id;
   const L = myLeagues.find(l=>l.league_id===activeLeague);
   el.innerHTML = `
-    ${myLeagues.length?`<div class="lg-tabs">${myLeagues.map(l=>`<button class="${l.league_id===activeLeague?'on':''}" onclick="activeLeague='${l.league_id}';renderLeagues()">${esc(l.name)}</button>`).join('')}</div>`:''}
+    ${myLeagues.length?`<div class="lg-tabs">${myLeagues.map(l=>`<button class="${l.league_id===activeLeague?'on':''}" aria-pressed="${l.league_id===activeLeague}" data-act="league" data-league="${esc(l.league_id)}">${esc(l.name)}</button>`).join('')}</div>`:''}
     ${L?`<div class="lg-card">
       <div class="lg-head"><div><div class="lg-name">${esc(L.name)}</div><div class="lg-sub">${Number(L.members)} member${Number(L.members)===1?'':'s'} · code <b>${esc(L.code)}</b></div></div>
-        <button class="share-btn" onclick="shareInvite('${esc(L.code)}')">Invite</button></div>
-      <div class="lg-period"><button class="${leaguePeriod==='week'?'on':''}" onclick="leaguePeriod='week';renderLeagues()">This week</button><button class="${leaguePeriod==='all'?'on':''}" onclick="leaguePeriod='all';renderLeagues()">All time</button></div>
+        <button class="share-btn" data-act="invite" data-code="${esc(L.code)}">Invite</button></div>
+      <div class="lg-period"><button class="${leaguePeriod==='week'?'on':''}" aria-pressed="${leaguePeriod==='week'}" data-act="period" data-period="week">This week</button><button class="${leaguePeriod==='all'?'on':''}" aria-pressed="${leaguePeriod==='all'}" data-act="period" data-period="all">All time</button></div>
       <div id="lg-table" class="leaderboard"><div class="empty-state">Loading…</div></div>
-      <button class="modal-link" onclick="leaveLeague('${L.league_id}')">Leave league</button>
+      <button class="modal-link" data-act="leave" data-league="${esc(L.league_id)}">Leave league</button>
     </div>`:`<div class="lg-card"><p>You're not in a league yet. Start one and send your friends the link, or join with a code.</p></div>`}
     <div class="lg-card lg-forms">
-      <div class="lg-row"><input id="lgName" class="modal-input" maxlength="30" placeholder="New league name"><button class="oauth-btn primary" onclick="createLeague()">Create</button></div>
-      <div class="lg-row"><input id="lgCode" class="modal-input" maxlength="6" placeholder="Invite code" style="text-transform:uppercase"><button class="oauth-btn" onclick="joinLeague()">Join</button></div>
+      <div class="lg-row"><input id="lgName" class="modal-input" maxlength="30" placeholder="New league name" aria-label="New league name"><button class="oauth-btn primary" onclick="createLeague()">Create</button></div>
+      <div class="lg-row"><input id="lgCode" class="modal-input" maxlength="6" placeholder="Invite code" aria-label="Invite code" style="text-transform:uppercase"><button class="oauth-btn" onclick="joinLeague()">Join</button></div>
     </div>`;
   if(L) loadLeagueTable(L.league_id);
 }
@@ -997,7 +1184,7 @@ async function loadLeagueTable(id){
     if(id!==activeLeague) return;
     const me=profile?.username;
     box.innerHTML = rows.map((r,i)=>{ const p=Number(r.profit);
-      return `<div class="lb-row ${r.username===me?'me':''}"><div class="lb-rank">${i+1}</div><div class="lb-avatar">${esc(r.username).charAt(0).toUpperCase()}</div>
+      return `<div class="lb-row ${r.username===me?'me':''}"><div class="lb-rank">${i+1}</div><div class="lb-avatar">${esc(String(r.username??'').charAt(0).toUpperCase())}</div>
       <div class="lb-name">${esc(r.username)}</div><div class="lb-balance ${p>0?'pos':p<0?'neg':''}">${p>0?'+':''}${p.toLocaleString()} Chang</div>
       <div class="lb-record">${Number(r.won)}/${Number(r.settled)}</div></div>`; }).join('')
       + (leaguePeriod==='week'?'<p class="stats-note" style="padding:0 12px 8px">Profit on picks settled since Monday. Resets every week.</p>':'');
@@ -1045,8 +1232,10 @@ function rerenderTakes(id){
   if(f && el) el.innerHTML=takesHtml(f, ev);
 }
 function takesHtml(f, ev){
-  const list=takesCache[f.id]||[], open=takesOpen.has(f.id), locked=eventLocked(ev)||!!f.result;
-  const head=`<button class="sc-toggle tk-toggle" onclick="event.stopPropagation();toggleTakes('${f.id}')">Hot takes${list.length?` (${list.length})`:''}<span>${open?'▲':'▼'}</span></button>`;
+  const list=takesCache[f.id]||[], open=takesOpen.has(f.id), locked=eventLocked(ev)||!!f.result, K=esc(f.id);
+  // Off the card for now (see mapFight): no new takes, as no new picks
+  const off=!locked&&!!f.off;
+  const head=`<button class="sc-toggle tk-toggle" aria-expanded="${open}" data-act="takes" data-fight="${K}">Hot takes${list.length?` (${list.length})`:''}<span>${open?'▲':'▼'}</span></button>`;
   if(!open) return head;
   const side=s=>s==='a'?lastName(f.a.name):lastName(f.b.name);
   const mine=list.find(t=>t.mine);
@@ -1055,19 +1244,20 @@ function takesHtml(f, ev){
     return `<div class="tk-item ${esc(t.status)}"><div class="tk-meta"><b>${esc(t.username)}</b> backs <span class="tk-side ${t.side==='a'?'a':'b'}">${side(t.side)}</span>${chip}</div>
       <div class="tk-body">${esc(t.body)}</div>
       <div class="tk-actions">
-        <button class="tk-vote ${t.voted?'on':''}" ${t.mine||!user?'disabled':''} onclick="event.stopPropagation();voteTake(${Number(t.id)},${!t.voted})">▲ ${Number(t.votes)}</button>
-        ${t.mine&&!locked?`<button class="tk-link" onclick="event.stopPropagation();deleteTake(${Number(t.id)})">Delete</button>`:''}
-        ${!t.mine&&user?`<button class="tk-link" onclick="event.stopPropagation();reportTake(${Number(t.id)})">Report</button>`:''}
+        <button class="tk-vote ${t.voted?'on':''}" ${t.mine||!user?'disabled':''} aria-pressed="${!!t.voted}" aria-label="Upvote (${Number(t.votes)})" data-act="vote" data-take="${Number(t.id)}" data-up="${t.voted?'':'1'}">▲ ${Number(t.votes)}</button>
+        ${t.mine&&!locked?`<button class="tk-link" data-act="delTake" data-take="${Number(t.id)}">Delete</button>`:''}
+        ${!t.mine&&user?`<button class="tk-link" data-act="report" data-take="${Number(t.id)}">Report</button>`:''}
       </div></div>`; }).join('');
   let form='';
   if(locked) form = list.length?'':'<div class="sc-dim">Takes closed when the event started.</div>';
+  else if(off) form = '<div class="sc-dim">Off the card for now — no new takes.</div>';
   else if(!user) form = `<div class="sc-dim"><a href="#" onclick="event.preventDefault();event.stopPropagation();openModal('signinModal')">Sign in</a> to post your take.</div>`;
   else {
     const sel = takeSide[f.id] || mine?.side || '';
-    form = `<div class="tk-form" onclick="event.stopPropagation()">
-      <div class="tk-sides"><button class="sc-btn a ${sel==='a'?'on':''}" onclick="pickTakeSide('${f.id}','a')">${lastName(f.a.name)}</button><button class="sc-btn b ${sel==='b'?'on':''}" onclick="pickTakeSide('${f.id}','b')">${lastName(f.b.name)}</button></div>
-      <textarea id="tkText-${f.id}" maxlength="140" rows="2" placeholder="${mine?'Edit your take…':'Your take in 140 characters'}">${mine?esc(mine.body):''}</textarea>
-      <button class="oauth-btn primary" onclick="postTake('${f.id}')">${mine?'Update take':'Post take'}</button></div>`;
+    form = `<div class="tk-form">
+      <div class="tk-sides"><button class="sc-btn a ${sel==='a'?'on':''}" aria-pressed="${sel==='a'}" data-act="takeSide" data-fight="${K}" data-side="a">${lastName(f.a.name)}</button><button class="sc-btn b ${sel==='b'?'on':''}" aria-pressed="${sel==='b'}" data-act="takeSide" data-fight="${K}" data-side="b">${lastName(f.b.name)}</button></div>
+      <textarea id="tkText-${K}" maxlength="140" rows="2" aria-label="Your take" placeholder="${mine?'Edit your take…':'Your take in 140 characters'}">${mine?esc(mine.body):''}</textarea>
+      <button class="oauth-btn primary" data-act="postTake" data-fight="${K}">${mine?'Update take':'Post take'}</button></div>`;
   }
   return head + `<div class="tk-body-wrap">${items || (locked?'':'<div class="sc-dim">No takes yet. Be the first to call it.</div>')}${form}</div>`;
 }
@@ -1080,6 +1270,7 @@ function pickTakeSide(id, side){
 async function postTake(id){
   const side=takeSide[id] || (takesCache[id]||[]).find(t=>t.mine)?.side;
   const body=(document.getElementById('tkText-'+id)?.value||'').trim();
+  const f=findFight(id); if(f && f.off){ showToast('This bout is off the card for now'); return; }
   if(!side){ showToast("Pick who you're backing first"); return; }
   if(body.length<3){ showToast('Say a little more (3–140 characters)'); return; }
   try{ await rpc('post_take',{p_fight:id, p_side:side, p_body:body}); await loadTakes(events[activeEventIdx], true); showToast('Take posted'); }
@@ -1181,7 +1372,7 @@ function fanBadge(f){
 }
 function pickBtn(f, round, val, label, side){
   const on = (cards[f.id]||{})[round]===val;
-  return `<button class="sc-btn ${side} ${on?'on':''}" onclick="event.stopPropagation();scorePick('${f.id}',${round},'${val}')">${label}</button>`;
+  return `<button class="sc-btn ${side} ${on?'on':''}" aria-pressed="${on}" data-act="score" data-fight="${esc(f.id)}" data-round="${Number(round)}" data-val="${esc(val)}">${label}</button>`;
 }
 function communityRound(f, round){
   const rd = community[f.id]?.rounds?.[round]; if(!rd) return '';
@@ -1193,7 +1384,7 @@ function communityRound(f, round){
 function scorecardHtml(f, ev){
   const open = openCards.has(f.id);
   const mine = myTotals(f, ev);
-  const head = `<button class="sc-toggle" onclick="event.stopPropagation();toggleCard('${f.id}')">${open?'Hide scorecard':(mine?`Your card: ${mine.text}`:'Score this fight')}<span>${open?'▲':'▼'}</span></button>`;
+  const head = `<button class="sc-toggle" aria-expanded="${open}" data-act="card" data-fight="${esc(f.id)}">${open?'Hide scorecard':(mine?`Your card: ${mine.text}`:'Score this fight')}<span>${open?'▲':'▼'}</span></button>`;
   if(!open) return head;
   let rows='';
   if(isWholeFight(ev)){
@@ -1206,7 +1397,7 @@ function scorecardHtml(f, ev){
     for(let r=1;r<=n;r++){
       rows += `<div class="sc-row"><div class="sc-rl">R${r}</div><div class="sc-btns">${ROUND_PICKS.map(([v,l])=>pickBtn(f,r,v,l,v==='even'?'e':v[0])).join('')}</div>${communityRound(f,r)}</div>`;
     }
-    if(f.result && f.result.method!=='Decision' && f.result.round) rows += `<p class="sc-note">Ended in round ${f.result.round} — score the rounds you saw.</p>`;
+    if(f.result && f.result.method!=='Decision' && f.result.round) rows += `<p class="sc-note">Ended in round ${esc(f.result.round)} — score the rounds you saw.</p>`;
   }
   // Official vs you vs fans
   const r=f.result, lines=[];
@@ -1250,7 +1441,14 @@ async function submitPick(id, round, pick){
   try{
     await rpc('submit_score',{p_fight:id, p_round:round, p_pick:pick});
     setTimeout(()=>{ delete loadedFor[id]; loadCommunity(events[activeEventIdx], true); }, 400);
-  }catch(e){ showToast('Saved on this device — fan scores are offline right now'); }
+  }catch(e){
+    // The database says plainly why it turned a card down (the event hasn't
+    // started yet, the bout was cancelled, a round the fight didn't have);
+    // anything else is the connection.
+    const m = e?.message||'';
+    const why = /^(Scorecards open|This bout was cancelled|This fight )/.test(m) ? m[0].toLowerCase()+m.slice(1) : 'fan scores are offline right now';
+    showToast(`Saved on this device — ${why}`);
+  }
 }
 const loadedFor = {};
 async function loadCommunity(ev, force){
@@ -1269,35 +1467,45 @@ async function loadCommunity(ev, force){
     for(const row of (Array.isArray(ver)?ver:[])){ const c=community[row.fight_key]; if(!c) continue; c.verdict[row.winner]=Number(row.n)||0; }
     if(events[activeEventIdx]===ev){
       ids.forEach(rerenderCard);
-      ev.fights.forEach(f=>{ const lab=document.querySelector(`#fight-${f.id} .fight-label`); if(lab){ lab.querySelectorAll('.fan-badge').forEach(b=>b.remove()); lab.insertAdjacentHTML('beforeend', fanBadge(f)); } });
+      ev.fights.forEach(f=>{ const lab=document.getElementById('fight-'+f.id)?.querySelector('.fight-label'); if(lab){ lab.querySelectorAll('.fan-badge').forEach(b=>b.remove()); lab.insertAdjacentHTML('beforeend', fanBadge(f)); } });
     }
   }catch(e){ ids.forEach(id=>delete loadedFor[id]); }
 }
 
-function toggleFight(id){document.getElementById('fight-'+id).classList.toggle('expanded');}
+function toggleFight(id){const c=document.getElementById('fight-'+id); if(!c) return; const on=c.classList.toggle('expanded');
+  c.querySelector('.expand-hint')?.setAttribute('aria-expanded', String(on));}
 
 function findFight(id){for(const ev of events)for(const f of ev.fights)if(f.id===id)return f;return null;}
 
 function selectWinner(fightId,side){
-  const f=findFight(fightId);if(!f)return;
+  const f=findFight(fightId);if(!f||f.off)return;
   const fighter=side==='A'?f.a:f.b;
-  selectedPick={fightId,type:'winner',pick:fighter.name,odds:side==='A'?f.oddsA:f.oddsB,label:`${f.a.name} vs ${f.b.name}`};
+  selectedPick={fightId,type:'winner',pick:fighter.name,side:side==='A'?'a':'b',odds:side==='A'?f.oddsA:f.oddsB,label:`${f.a.name} vs ${f.b.name}`};
   openBetSlip();
 }
 function selectMarket(fightId,type,pick,odds){
-  const f=findFight(fightId);if(!f)return;
+  const f=findFight(fightId);if(!f||f.off)return;
   selectedPick={fightId,type,pick,odds,label:`${f.a.name} vs ${f.b.name}`};
   openBetSlip();
 }
 function openBetSlip(){
   if(!selectedPick)return;
-  document.getElementById('betSlipPick').innerHTML=`<strong>${selectedPick.pick}</strong> · ${selectedPick.type} @ ${selectedPick.odds.toFixed(2)}x<br>${selectedPick.label}`;
+  document.getElementById('betSlipPick').innerHTML=`<strong>${txt(selectedPick.pick)}</strong> · ${esc(selectedPick.type)} @ ${selectedPick.odds.toFixed(2)}x<br>${txt(selectedPick.label)}`;
   document.getElementById('stakeInput').value='';
   document.getElementById('payoutDisplay').textContent='—';
   document.getElementById('placeBetBtn').disabled=true;
-  document.getElementById('betSlip').classList.add('visible');
+  const slip=document.getElementById('betSlip'), from=document.activeElement;
+  if(from && !slip.contains(from)) slipReturn=from;
+  slip.classList.add('visible');
+  // Opened from the keyboard: go straight to the stake. (Not after a tap,
+  // where it would pop up the phone's keyboard.)
+  if(byKeyboard(from)) document.getElementById('stakeInput').focus({preventScroll:true});
 }
-function closeBetSlip(){document.getElementById('betSlip').classList.remove('visible');selectedPick=null;}
+/* Where keyboard focus goes back to when the slip closes: the button that opened it */
+let slipReturn=null;
+function closeBetSlip(){const slip=document.getElementById('betSlip'), had=slip.contains(document.activeElement);
+  slip.classList.remove('visible');selectedPick=null;
+  const r=slipReturn; slipReturn=null; if(had && r && r.focus && document.contains(r)) r.focus({preventScroll:true});}
 function setStake(a,all){document.getElementById('stakeInput').value=all?balance:a;updatePayout();}
 function readStake(){
   const raw = document.getElementById('stakeInput').value.trim();
@@ -1316,15 +1524,19 @@ function placeBet(){
   if(s<=0||s>balance||!selectedPick)return;
   const ev=events.find(e=>e.fights.some(f=>f.id===selectedPick.fightId));
   if(!ev||eventLocked(ev)){closeBetSlip();showToast('Betting is closed for this event');renderFights();return;}
+  // The page may have been open since before the bout left its card. Checked
+  // here for visitors who aren't signed in; the database checks it for the rest.
+  const picked=findFight(selectedPick.fightId);
+  if(!picked||picked.off||picked.result){closeBetSlip();showToast(picked&&picked.off?'This bout is off the card for now':'Betting is closed for this fight');renderFights();return;}
   if(user){ placeBetServer(s); return; }
   balance-=s;
   bets.push({...selectedPick,stake:s,payout:payoutFor(s,selectedPick.odds),result:'pending',time:Date.now()});
-  const placed=selectedPick.pick;  // closeBetSlip() clears selectedPick
+  const placed=unesc(selectedPick.pick);  // closeBetSlip() clears selectedPick; a toast is plain text
   save();updateBal();closeBetSlip();showToast(`Placed ${s} Chang on ${placed}`);checkUBI();
 }
 
 function showTab(t){
-  document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active', b.dataset.tab===t));
+  document.querySelectorAll('.nav button').forEach(b=>{ b.classList.toggle('active', b.dataset.tab===t); b.setAttribute('aria-selected', String(b.dataset.tab===t)); });
   for(const id of ['fights','mybets','stats','leagues']) document.getElementById('tab-'+id).style.display = id===t?'':'none';
   if(t==='mybets')renderMyBets();
   if(t==='stats')renderStats();
@@ -1342,8 +1554,8 @@ function renderMyBets(){
   const l=document.getElementById('my-bets-list');
   if(!bets.length){l.innerHTML='<div class="empty-state">No picks yet. Go make some calls.</div>';return;}
   l.innerHTML=bets.slice().reverse().map(b=>`
-    <div class="bet-history-card"><div class="bet-history-info"><strong>${b.pick}</strong><div class="bet-detail">${esc(b.type||'pick')} · ${b.stake} Chang @ ${Number(b.odds).toFixed(2)}x</div></div>
-    <div class="bet-history-result ${b.result}">${b.result==='pending'?'Pending':b.result==='void'?'Refunded':b.result==='won'?`+${b.payout} Chang`:`-${b.stake} Chang`}</div></div>`).join('');
+    <div class="bet-history-card"><div class="bet-history-info"><strong>${txt(b.pick)}</strong><div class="bet-detail">${esc(b.type||'pick')} · ${b.stake} Chang @ ${Number(b.odds).toFixed(2)}x</div></div>
+    <div class="bet-history-result ${esc(b.result)}">${b.result==='pending'?'Pending':b.result==='void'?'Refunded':b.result==='won'?`+${Number(b.payout)} Chang`:`-${Number(b.stake)} Chang`}</div></div>`).join('');
 }
 /* Honest personal stats (replaces a leaderboard of made-up bot names) */
 function computeStats(){
@@ -1388,7 +1600,7 @@ function renderStats(){
       <div class="mk-row"><span>Settled / pending</span><span>${s.settled} / ${s.pending}</span></div>
       ${s.scored?`<div class="mk-row"><span>Fights you scored</span><span>${s.scored}</span></div>`:''}
       ${s.decided?`<div class="mk-row"><span>Agreed with the judges</span><span>${s.agreed}/${s.decided} decisions</span></div>`:''}
-      ${s.best?`<div class="mk-row"><span>Best hit</span><span>${s.best.pick} +${(s.best.payout-s.best.stake).toLocaleString()} Chang</span></div>`:''}
+      ${s.best?`<div class="mk-row"><span>Best hit</span><span>${txt(s.best.pick)} +${(s.best.payout-s.best.stake).toLocaleString()} Chang</span></div>`:''}
       ${markets}
     </div>
     ${s.total?'':'<div class="empty-state">Make a few picks — your hit rate, streaks and upsets show up here once fights are scored.</div>'}
@@ -1399,10 +1611,48 @@ function renderStats(){
   loadLeaderboard();
 }
 function checkUBI(){
-  const b=document.getElementById('ubi-banner'),today=new Date().toDateString();
+  // Guests: the day on this device. Signed in: the server's day, which is the
+  // UTC day (lastUBIClaim then holds the server's "2026-12-16").
+  const b=document.getElementById('ubi-banner'),today=user?new Date().toISOString().slice(0,10):new Date().toDateString();
   b.style.display=(balance<300&&lastUBIClaim!==today)?'block':'none';
 }
 function claimUBI(){if(user){claimTopupServer();return;}balance+=300;lastUBIClaim=new Date().toDateString();updateBal();save();checkUBI();showToast('Claimed 300 Chang daily top-up');}
+
+/* Every button or row drawn from data says what it does in data-* attributes
+   (data-act="win" data-fight="…" data-side="A"), and this one listener runs
+   it. Names, keys and text from the data files or from other players are
+   never pasted into onclick="…" code, where a quote in a name such as
+   O'Malley would break the button, or worse, run as code. The innermost
+   element with a data-act wins, so a button inside a fight row does not
+   also open or close the row. */
+const ACTIONS = {
+  event: d=>switchEvent(Number(d.i)),
+  fight: d=>toggleFight(d.fight),
+  win: d=>selectWinner(d.fight, d.side),
+  market: d=>selectMarket(d.fight, d.market, d.pick, Number(d.odds)),
+  card: d=>toggleCard(d.fight),
+  score: d=>scorePick(d.fight, Number(d.round), d.val),
+  takes: d=>toggleTakes(d.fight),
+  takeSide: d=>pickTakeSide(d.fight, d.side),
+  postTake: d=>postTake(d.fight),
+  vote: d=>voteTake(Number(d.take), d.up==='1'),
+  delTake: d=>deleteTake(Number(d.take)),
+  report: d=>reportTake(Number(d.take)),
+  league: d=>{ activeLeague=d.league; renderLeagues(); },
+  period: d=>{ leaguePeriod=d.period; renderLeagues(); },
+  invite: d=>shareInvite(d.code),
+  leave: d=>leaveLeague(d.league),
+};
+function actionOf(e){ const el=e.target && e.target.closest ? e.target.closest('[data-act]') : null;
+  return el && !el.disabled && ACTIONS[el.dataset.act] ? el : null; }
+document.addEventListener('click', e=>{ const el=actionOf(e); if(el) ACTIONS[el.dataset.act](el.dataset); });
+// Rows and tabs that are not real buttons answer Enter and Space too
+document.addEventListener('keydown', e=>{
+  if(e.key!=='Enter' && e.key!==' ') return;
+  const el=actionOf(e); if(!el || el!==e.target || /^(BUTTON|A|INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+  e.preventDefault(); ACTIONS[el.dataset.act](el.dataset);
+});
+document.getElementById('ubi-banner').addEventListener('keydown', e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); claimUBI(); } });
 
 loadEvents().then(()=>{ checkUBI(); initAuth(); });
 </script>

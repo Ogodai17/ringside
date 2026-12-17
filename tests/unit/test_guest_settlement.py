@@ -249,10 +249,75 @@ def test_one_disqualification_settles_like_a_finish_of_unknown_type():
 
 # ── the helper itself ───────────────────────────────────────────────────────
 
+# ── a winner pick stays on its fighter when the name on screen changes ──────
+# A guest's winner pick is saved in the browser as the fighter's NAME as it
+# was shown that day. The data files now show the page's current spelling
+# and list the earlier ones in "was", and new picks also remember the side.
+
+RESPELLED = "Enkh-Orgil Baatarkhuu"
+EARLIER = "Enkh Orgil Bataarkhuu"
+
+
+def respelled_card(winner):
+    event, fight = card({"winner": winner, "method": "Decision", "round": 3})
+    fight["fighter_b"] = {"name": RESPELLED, "was": [EARLIER]}
+    return event, fight
+
+
+@pytest.mark.parametrize("winner,want", [("b", "won"), ("a", "lost")])
+def test_a_pick_made_under_an_earlier_spelling_is_still_a_pick_on_that_fighter(winner, want):
+    event, fight = respelled_card(winner)
+    settled = guest.settle(event, fight, [pick("winner", EARLIER, odds=2.31)])
+    assert [b["result"] for b in settled["bets"]] == [want]
+    assert settled["balance"] == START_BALANCE - STAKE + (int(STAKE * 2.31) if want == "won" else 0)
+
+
+def test_a_pick_under_the_current_spelling_settles_as_always():
+    event, fight = respelled_card("b")
+    got = guest.outcomes(guest.settle(event, fight, [pick("winner", RESPELLED), pick("winner", A)]))
+    assert got == {("winner", RESPELLED): "won", ("winner", A): "lost"}
+
+
+def test_a_new_pick_remembers_its_side_and_needs_no_name_at_all():
+    event, fight = card({"winner": "b", "method": "Decision", "round": 3})
+    picks = [{**pick("winner", "a name from long ago"), "side": "b"}, {**pick("winner", "another old name"), "side": "a"}]
+    settled = guest.settle(event, fight, picks)
+    assert [b["result"] for b in settled["bets"]] == ["won", "lost"]
+
+
+def test_a_winner_pick_on_a_name_nobody_has_is_left_open_not_called_lost():
+    """Before, any name that wasn't the winner's lost. A name that is neither
+    fighter's (in any spelling we know) can't be judged: the stake stays put."""
+    event, fight = respelled_card("b")
+    settled = guest.settle(event, fight, [pick("winner", "Somebody Else"), pick("method", "Decision")])
+    assert guest.outcomes(settled) == {("winner", "Somebody Else"): "pending", ("method", "Decision"): "won"}
+
+
+def test_the_site_marks_which_side_a_new_winner_pick_is_on():
+    source = guest.TEMPLATE.read_text(encoding="utf-8")
+    assert "side:side==='A'?'a':'b'" in guest.js_function("selectWinner", source)
+
+
+def test_moving_a_guest_pick_to_an_account_keeps_it_on_its_fighter():
+    """toServerPick() turns a guest's pick into what the database stores
+    ('a' or 'b'). It used to send 'b' for any name that wasn't A's."""
+    event, fight = respelled_card(None)
+    fight["result"] = None
+    key = guest.sync_db.key_of("ONE", event["name"], fight)
+    bets = [{**pick("winner", name), "fightId": key} for name in (A, RESPELLED, EARLIER, "Somebody Else")]
+    bets.append({**pick("winner", "an old name"), "fightId": key, "side": "a"})
+    sent = guest.site_view([event], bets)["server"]
+    assert sent == [{"market": "winner", "selection": "a"}, {"market": "winner", "selection": "b"},
+                    {"market": "winner", "selection": "b"}, None, {"market": "winner", "selection": "a"}]
+
+
 def test_site_functions_are_found_in_the_template():
     source = guest.TEMPLATE.read_text(encoding="utf-8")
     for name in guest.FUNCTIONS:
         text = guest.js_function(name, source)
         assert text.startswith(f"function {name}(") and text.endswith("}")
-    assert "r.winner==='void'" in guest.js_function("resolveResults", source)
+    # the rules moved out of resolveResults() into judgeBet(), which the
+    # first settlement and a correction share
+    assert "r.winner==='void'" in guest.js_function("judgeBet", source)
+    assert "judgeBet(" in guest.js_function("resolveResults", source) and "judgeBet(" in guest.js_function("correctBet", source)
     assert "resolveResults" not in guest.js_function("payoutFor", source)
