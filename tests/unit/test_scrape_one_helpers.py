@@ -239,6 +239,26 @@ def test_both_marked_as_winner_is_not_guessed():
     assert scrape.result_from_marks(A, B, marks) is None
 
 
+@pytest.mark.parametrize("a_text,b_text", [
+    ("WIN TKO (R2) TKO (R2)", "NO CONTEST"),
+    ("NO CONTEST", "WIN TKO (R2) TKO (R2)"),
+    ("NC", "DRAW Majority Draw (R3) MD (R3)"),
+    ("DRAW Majority Draw (R3) MD (R3)", "WIN Unanimous Decision (R3) UD (R3)"),
+])
+def test_stickers_that_disagree_give_no_result(a_text, b_text, capsys):
+    """One side says won, the other No Contest (or draw): not a refund, not
+    a payout. Nothing is written, and the run says so."""
+    assert scrape.result_from_marks(A, B, {"fighter-a": mark(a_text), "fighter-b": mark(b_text)}) is None
+    assert "::warning title=ONE result stickers disagree::" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("a_text,b_text", [("NO CONTEST", "NC"), ("NC", "NO CONTEST NC")])
+def test_two_ways_of_writing_no_contest_agree(a_text, b_text, capsys):
+    marks = {"fighter-a": mark(a_text), "fighter-b": mark(b_text)}
+    assert scrape.result_from_marks(A, B, marks) == {"winner": "draw", "method": "No Contest", "round": None}
+    assert "disagree" not in capsys.readouterr().out
+
+
 def test_draw_sticker():
     marks = {"fighter-a": mark("DRAW Majority Draw (R3) MD (R3)"), "fighter-b": mark("DRAW Majority Draw (R3) MD (R3)")}
     assert scrape.result_from_marks(A, B, marks) == {"winner": "draw", "method": "Draw", "round": 3}

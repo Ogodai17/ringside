@@ -314,6 +314,16 @@ def result_from_marks(fa: dict, fb: dict, marks: dict) -> dict | None:
         return None
     m = ma or mb
     outcome = m["outcome"].replace(" ", "")
+    def kind(mark):
+        o = mark["outcome"].replace(" ", "")
+        return {"NC": "NOCONTEST", "WINNER": "WIN"}.get(o, o)
+    if ma and mb and kind(ma) != kind(mb):
+        # The two stickers disagree (a win on one side, a No Contest on the
+        # other, say): no result rather than a guess. A refund or a payout
+        # can't be taken back; the next run reads the page again.
+        print(f"::warning title=ONE result stickers disagree::{fa.get('name')} v {fb.get('name')}: "
+              f"\"{ma['text'][:40]}\" / \"{mb['text'][:40]}\" — no result written for this bout.")
+        return None
     txt = m["text"].lower()
     rm = re.search(r"\(\s*r(?:ound)?\s*([1-5])\s*\)|\bround\s*([1-5])\b", txt)
     rnd = int(rm.group(1) or rm.group(2)) if rm else None
