@@ -2384,6 +2384,26 @@ def test_a_date_only_fight_opens_its_scorecard_when_its_day_begins(w):
     assert cards(w) == [("fsc5", 1, "even")]
 
 
+def test_a_started_bout_takes_scorecards_even_when_it_is_off_its_card(w):
+    """Deliberately NOT refused (unlike picks and takes): once the event has
+    started, a bout the latest sync didn't stamp still takes scorecards.
+    During a live card the scrapers can mark a bout "missing" after one bad
+    read of the page; refusing then would shut fans out of a fight that is
+    happening. A card on a bout that never took place has no result, so it is
+    never a decision and the Discord "robbery" tag never reads it.
+    SETUP.md says "once its event has started", not "listed"."""
+    w.player(1)
+    w.fight("fsc6", promotion="UFC", event="UFC Off", starts="-1 hour", seen="-2 days")   # off its card
+    w.fight("fsc7", promotion="UFC", event="UFC Off", starts="-1 hour", seen=None)        # never stamped
+    w.fight("fsc8", promotion="UFC", event="UFC Off", starts="-1 hour", seen="now")       # listed
+    for key in ("fsc6", "fsc7", "fsc8"):
+        score(w, 1, key, 1, "a109")
+    assert cards(w) == [("fsc6", 1, "a109"), ("fsc7", 1, "a109"), ("fsc8", 1, "a109")]
+    # before the start, the same off-card bout is refused like any other
+    w.fight("fsc9", promotion="UFC", event="UFC Off 2", starts="+2 days", seen="-2 days")
+    assert "Scorecards open when the event starts" in score_error(w, 1, "fsc9", 1, "a109")
+
+
 def test_a_scorecard_takes_only_the_rounds_the_fight_has(w):
     w.player(1)
     w.fight("fr3", promotion="UFC", event="UFC Rounds", starts="-1 hour")

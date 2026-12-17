@@ -355,9 +355,12 @@ language sql stable as $$
 $$;
 
 -- Scoring opens when the event starts (or the fight has a result), as the
--- site shows it, and only for a fight the sync job has listed. Anything
--- else is refused, so the fan vote (and the Discord feed's "robbery" tag)
--- only counts cards on fights that happened, for rounds they had.
+-- site shows it, never for a cancelled bout, and only for rounds the fight
+-- had. Unlike picks, a started bout that is off its card in the latest sync
+-- still takes cards on purpose: on fight day one bad read of the page can
+-- mark a live bout "missing", and fans watching it must not be shut out. A
+-- bout that never took place gets no result, so its cards never make a
+-- decision look like a robbery in the Discord feed.
 -- 'clear' (taking back your own card for a round) always works.
 drop function if exists public.submit_score(text, int, uuid, text);
 create or replace function public.submit_score(p_fight text, p_round int, p_pick text)
