@@ -127,6 +127,25 @@ def test_main_event_when_the_headline_has_no_dot_after_vs(parse_ufc):
     assert (first["fighter_a"]["name"], first["fighter_b"]["name"]) == ("Israel Adesanya", "Roman Kopylov")
 
 
+@pytest.mark.parametrize("headline", ["Pavlovich vs Pereira", "Pavlovich vs. Pereira", "Pavlovich VS Pereira"])
+def test_the_headline_names_the_main_event_with_or_without_the_dot(headline):
+    """A headline bout that is not ESPN's last-listed one (a card whose main
+    event changed late, say) is still found when there is no dot after vs."""
+    ev = load_espn("20261212")["events"][0]
+    ev["name"] = "UFC 335: " + headline
+    first = su.parse_event(ev)["fights"][0]
+    assert {first["fighter_a"]["name"], first["fighter_b"]["name"]} == {"Sergei Pavlovich", "Alex Pereira"}
+    assert first["main_event"] is True
+
+
+@pytest.mark.parametrize("headline", ["", "Oliveira vs. Lopes vs. Someone", "Vegas Night", "vs. Lopes"])
+def test_a_headline_without_two_names_leaves_the_top_bout_as_the_main_event(headline):
+    ev = load_espn("20261212")["events"][0]
+    ev["name"] = "UFC 335: " + headline if headline else "UFC 335"
+    first = su.parse_event(ev)["fights"][0]
+    assert (first["fighter_a"]["name"], first["fighter_b"]["name"]) == ("Charles Oliveira", "Diego Lopes")
+
+
 @pytest.mark.parametrize("key", CARDS)
 def test_the_card_reads_top_down(parse_ufc, key):
     """ESPN lists a card from the bottom up (early prelims first, main event

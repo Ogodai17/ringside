@@ -471,8 +471,11 @@ def parse_event(ev: dict) -> dict | None:
 
     full = ev.get("name", "UFC Event")
     name, _, subtitle = full.partition(":")
-    # Main event = the bout matching the headline names, else the last-starting bout
-    headline = [w.strip().lower() for w in subtitle.split(" vs. ")] if " vs. " in subtitle else []
+    # Main event = the bout matching the headline names, else the top bout.
+    # ESPN writes the headline both ways: "Oliveira vs. Lopes" and "Adesanya vs Kopylov".
+    headline = [w.strip().lower() for w in re.split(r"\s+vs\.?\s+", subtitle.strip(), flags=re.I)]
+    if len(headline) != 2 or not all(headline):
+        headline = []
     main_idx = 0
     for i, f in enumerate(fights):
         a, b = f["fighter_a"]["name"].lower(), f["fighter_b"]["name"].lower()
