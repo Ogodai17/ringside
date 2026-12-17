@@ -215,3 +215,69 @@ def test_a_card_renamed_while_the_memory_is_unreadable_gets_no_second_page(site,
     homepage = site([RENAMED])
     assert "ufc-fight-night-smith-vs-brown.html" not in pages(site.root)
     assert f'href="previews/{CARD_PAGE}"' in homepage and "Smith vs Brown" in site.page(CARD_PAGE)
+
+
+OTHER = ufc(444, "Other vs Card", "2027-03-01", fight("Zed One", "Zed Two", "kother"))
+
+
+def test_a_card_that_finishes_and_leaves_while_the_memory_is_damaged_keeps_its_results_page(site, capsys):
+    """A damaged memory is never written, so before, the copy of a card that
+    finished meanwhile was never kept. If the card also left the data before
+    the file was restored (two weeks after its date), the first run after
+    the restore turned its page into one that sends visitors on, and the
+    results were never shown. A run with the memory damaged now keeps the
+    copies of finished cards in a file of their own, and the first run after
+    the restore takes them over."""
+    site([CARD, OTHER], today=date(2026, 12, 15))
+    good = site.memory.read_text(encoding="utf-8")
+    site.memory.write_text(good + "x", encoding="utf-8")              # damaged on 17 December
+    site([CARD, OTHER], today=date(2026, 12, 17))
+    held = site.root / "data" / gp.HELD_FILE
+    assert not held.exists()                                           # nothing finished yet
+    site([finished(CARD), OTHER], today=date(2026, 12, 21))           # the card is over
+    assert held.exists()
+    site([OTHER], today=date(2027, 1, 5))                              # and has left the data
+    assert held.exists()
+    assert site.memory.read_text(encoding="utf-8") == good + "x"
+    assert "Upcoming" in site.page(CARD_PAGE)                          # nothing written meanwhile
+
+    site.memory.write_text(good, encoding="utf-8")                     # restored on 6 January
+    capsys.readouterr()
+    site([OTHER], today=date(2027, 1, 6))
+    page = site.page(CARD_PAGE)
+    assert 'http-equiv="refresh"' not in page
+    assert "wins via KO/TKO (Round 2)" in site.page("fights/john-smith-vs-bob-jones-prediction.html")
+    assert json.loads(site.memory.read_text(encoding="utf-8"))["events"]["espn:111"]["last"]["fights"]
+    assert not held.exists()                                           # taken over, so it goes
+    sitemap = (site.root / "sitemap.xml").read_text(encoding="utf-8")
+    assert f"previews/{CARD_PAGE}<" in sitemap
+    site([OTHER], today=date(2027, 1, 7))                              # and stays so
+    assert 'http-equiv="refresh"' not in site.page(CARD_PAGE)
+
+
+def test_a_normal_run_keeps_no_separate_copies(site):
+    site([finished(CARD), OTHER], today=date(2026, 12, 21))
+    assert not (site.root / "data" / gp.HELD_FILE).exists()
+
+
+def test_a_damaged_file_of_copies_is_set_aside_with_a_warning(site, capsys):
+    site([CARD, OTHER], today=date(2026, 12, 15))
+    held = site.root / "data" / gp.HELD_FILE
+    held.write_text("{oops", encoding="utf-8")
+    capsys.readouterr()
+    site([CARD, OTHER], today=date(2026, 12, 16))
+    out = capsys.readouterr().out
+    assert gp.HELD_FILE in out and "::warning" in out
+    assert not held.exists()
+
+
+def test_the_run_tells_the_workflow_that_the_memory_is_damaged(site, monkeypatch, tmp_path):
+    """So the last step of the daily run can turn it red (GitHub emails the
+    owner); a yellow note alone is easy to miss for two weeks."""
+    out = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    site([CARD])
+    assert not out.exists() or "memory-unreadable" not in out.read_text(encoding="utf-8")
+    site.memory.write_text("{", encoding="utf-8")
+    site([CARD])
+    assert f"result={gp.MEMORY_DAMAGED}\n" in out.read_text(encoding="utf-8")

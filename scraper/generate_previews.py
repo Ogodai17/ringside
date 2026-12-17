@@ -277,6 +277,20 @@ PAGES_HELP = ("Written by scraper/generate_previews.py on every run - do not edi
               "where the card comes from (one:<onefc.com page> or espn:<ESPN event number>), 'fights' under the "
               "bout's fight key. More in SETUP.md under 'Preview pages'.")
 
+# While PAGES_FILE is damaged it is never written (see load_pages). The
+# copies of cards that finish meanwhile are kept in this file instead, so
+# that a card which also leaves the data before the file is restored still
+# has its results page afterwards. The first run after the restore takes
+# them over into PAGES_FILE and deletes this file.
+HELD_FILE = "preview_pages_held.json"
+HELD_HELP = ("Written by scraper/generate_previews.py only while preview_pages.json is damaged - do not edit by "
+             "hand. Copies of the cards that finished meanwhile, filed like the 'events' of preview_pages.json. "
+             "The first run after preview_pages.json is restored takes them over and deletes this file.")
+
+# What the previews step tells the daily workflow (its "result") when the
+# page memory is damaged, so the run's last step turns the run red.
+MEMORY_DAMAGED = "memory-unreadable"
+
 # The two kinds of address an event's link can have. Both are written out
 # in full on purpose: an address in any other shape is NOT guessed at (see
 # event_source).
@@ -432,6 +446,52 @@ def _copy_problem(last) -> str:
             if not isinstance(fighter, dict) or not isinstance(fighter.get("name"), str):
                 return f"has a bout {n} without a fighter's name"
     return ""
+
+
+def load_held(path) -> dict:
+    """The copies kept in HELD_FILE: {event source: copy of the finished
+    card}. Missing: none. Damaged: none, with a warning (the file is only a
+    helper; the last good version is in its history on GitHub)."""
+    path = Path(path)
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        got = data.get("events") if isinstance(data, dict) else None
+        if not isinstance(got, dict):
+            raise ValueError('no "events" object')
+        for src, last in got.items():
+            problem = _copy_problem(last)
+            if problem:
+                raise ValueError(f'the copy of "{src}" {problem}')
+        return {str(k): v for k, v in got.items()}
+    except (OSError, ValueError) as e:
+        print(f"::warning title=Preview copies unreadable::{path.name} could not be read ({e}) and is set aside. "
+              f"A card that finished while preview_pages.json was damaged, and has left the data since, may "
+              f"lose its results page. Its last good version is in the file's history on GitHub.")
+        return {"unreadable": True}
+
+
+def save_held(path, held: dict) -> None:
+    path = Path(path)
+    text = json.dumps({"_help": HELD_HELP, "events": held}, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+    if not path.exists() or path.read_text(encoding="utf-8") != text:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def tell_workflow(result: str) -> None:
+    """Hand `result` to GitHub Actions as this step's "result" (the same
+    way scraper/git_save.py does). Anywhere else nothing is written."""
+    import os
+    path = os.environ.get("GITHUB_OUTPUT")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"result={result}\n")
+    except OSError as e:
+        print(f"::warning title=Could not report the previews' result::{e}")
 
 
 def _safe_page(page: str) -> bool:
@@ -969,6 +1029,15 @@ def main():
     # The memory file is damaged: write no page and leave everything that
     # is there alone (see load_pages).
     frozen = bool(memory.get("unreadable"))
+    held_path = pages_path.parent / HELD_FILE
+    if frozen:
+        tell_workflow(MEMORY_DAMAGED)
+    else:
+        # The memory is fine (again): take over the copies kept while it was
+        # damaged, for cards that have a page (the file is deleted at the end).
+        for src, last in load_held(held_path).items():
+            if isinstance(last, dict) and src in memory["events"]:
+                memory["events"][src] = {**memory["events"][src], "last": last}
     plan = plan_pages(events, memory)
     remembered = {"events": dict(memory["events"]), "fights": dict(memory["fights"])}
 
@@ -1088,6 +1157,15 @@ def main():
         if (out_dir / entry["page"]).is_file():
             index_links.append({"title": entry.get("title") or "Fight card", "filename": entry["page"], "fights": None,
                                 "status": "upcoming", "date": entry.get("date", "")})
+
+    if frozen:
+        # Keep the copies of finished cards where a damaged memory cannot
+        # lose them (see HELD_FILE). A damaged file of copies is left alone.
+        held = load_held(held_path)
+        if not held.get("unreadable"):
+            held.update({src: e["last"] for src, e in remembered["events"].items() if "last" in e})
+            if held:
+                save_held(held_path, held)
 
     # Matchup pages of bouts that are no longer in their card's data (rare):
     # left exactly as they are, and still listed in the sitemap.
@@ -1258,6 +1336,8 @@ h1 {{ font-size:28px; margin:0 0 8px; }}
         return
 
     save_pages(pages_path, remembered)
+    if held_path.exists():
+        held_path.unlink()          # taken over above (or set aside if damaged)
     print(f"\n✓ Generated {len(index_links)} event pages, {len(matchup_links)} matchup pages + index in {out_dir}/")
 
 

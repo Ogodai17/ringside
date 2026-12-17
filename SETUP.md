@@ -685,21 +685,28 @@ result) keeps working:
   weeks after its date (or two weeks after it disappeared, for a card
   without a date), its page and its matchup pages become small pages that
   send visitors on to the list of all previews, and leave the sitemap.
-- A yellow note **"Preview page memory unreadable"** means
-  `data/preview_pages.json` was damaged (edited by hand, say). The daily run
-  then leaves that file exactly as it is, writes no preview page at all, and
+- A red run with the error **"Preview page memory damaged"** (and a yellow
+  note **"Preview page memory unreadable"** in the previews step) means
+  `data/preview_pages.json` was damaged (edited by hand, say). Everything
+  else in the run still works: the data is saved, picks are settled and
+  Discord posts as usual. The daily run then leaves that file exactly as it
+  is, writes no preview page at all, and
   leaves every preview page that is already there, the list of previews and
   `sitemap.xml` alone too. So meanwhile results do not show on the preview
   pages, a new card gets no preview page yet, and the homepage and Discord
   posts link the list of all previews instead of a card's own page (a
-  Discord post made then keeps that link). The note comes back on every run
-  until the file is fixed. To fix it
+  Discord post made then keeps that link). The run is red and the note comes
+  back on every run until the file is fixed. Meanwhile the copies of cards
+  that finish are kept in `data/preview_pages_held.json` (do not edit or
+  delete it; it goes by itself after the restore). To fix it
   on GitHub: open `data/preview_pages.json` → **History**, open the last
   version before the damage → **Raw**, select all and copy. Then go back to
   the file, click the pencil (Edit), select all, paste, and **Commit
   changes**. (The daily runs do not change the file while it is damaged, so
-  that version is still the right one.) The next run carries on from there
-  and brings every page up to date.
+  that version is still the right one.) The next run carries on from there:
+  it brings every page up to date, gives the new cards their pages, and
+  takes the kept copies over. Restore it soon all the same: until then no
+  result and no new card shows on the preview pages.
 
 **Once, by hand: tell Google about the site**
 

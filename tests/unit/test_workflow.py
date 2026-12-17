@@ -84,11 +84,13 @@ def condition(expr, github, outcomes, results=None):
     return bool(eval(py, {"__builtins__": {}}))            # noqa: S307 — only our own workflow file
 
 
-def walk(steps, event, schedule=None, failing=(), save_result=None):
+def walk(steps, event, schedule=None, failing=(), save_result=None, previews_result=None):
     """Which steps run, and does the run end red? `failing` names the steps
     whose command exits with an error. `save_result` is what
     scraper/git_save.py reports from the "Save data and pages" step (ok,
-    not-pushed or clash); left out, it follows from whether that step fails."""
+    not-pushed or clash); left out, it follows from whether that step fails.
+    `previews_result` is what scraper/generate_previews.py reports (only
+    "memory-unreadable", or nothing)."""
     github = {"event_name": event, "schedule": schedule}
     outcomes, results, ran, stopped = {}, {}, [], False
     for s in steps:
@@ -101,6 +103,8 @@ def walk(steps, event, schedule=None, failing=(), save_result=None):
             outcome = "failure" if s["short"] in failing or s["short"] == "flag" else "success"
             if outcome == "failure" and not s.get("continue-on-error"):
                 stopped = True                              # the job stops here and the run is red
+            if s["short"] == "previews" and previews_result is not None:
+                results["previews"] = previews_result
             if s["short"] == "save":
                 results["save"] = save_result if save_result is not None else ("not-pushed" if outcome == "failure" else "ok")
         if s.get("id"):
@@ -414,6 +418,22 @@ def test_the_discord_memory_is_saved_even_when_the_post_step_reports_a_problem(s
 def test_these_failures_stop_nothing_but_turn_the_run_red(steps, step):
     ran, red = walk(steps, "schedule", DAILY, failing={step})
     assert ran == EVERYTHING + ["flag"] and red
+
+
+def test_a_damaged_preview_memory_stops_nothing_but_turns_the_run_red(steps):
+    """The previews step still works with data/preview_pages.json damaged
+    (it writes no preview page), so the data is saved, picks are settled and
+    Discord posts as usual; the last step turns the run red so that GitHub
+    emails the owner, who then restores the file."""
+    import generate_previews
+    assert generate_previews.MEMORY_DAMAGED == "memory-unreadable"
+    ran, red = walk(steps, "schedule", DAILY, previews_result=generate_previews.MEMORY_DAMAGED)
+    assert ran == EVERYTHING + ["flag"] and red
+    by = {s["short"]: s for s in steps}
+    assert by["previews"]["id"] == "previews" and not by["previews"].get("continue-on-error")
+    assert "Preview page memory damaged" in by["flag"]["run"] and "SETUP.md" in by["flag"]["run"]
+    ran, red = walk(steps, "push", previews_result=generate_previews.MEMORY_DAMAGED)
+    assert "save" in ran and "sync" in ran and red
 
 
 @pytest.mark.parametrize("step", ["market", "awake"])

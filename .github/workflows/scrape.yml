@@ -104,7 +104,11 @@ jobs:
       - name: Build pages from site_config.json
         run: python scraper/build_pages.py
 
+      # If data/preview_pages.json is damaged this step still works (it writes
+      # no preview page) and says so as its result, "memory-unreadable"; the
+      # last step then turns the run red, after everything else has run.
       - name: Generate fight previews + sitemap (all promotions, one pass)
+        id: previews
         run: python scraper/generate_previews.py --data data/events.json data/ufc_events.json --out previews
 
       # Save the fresh data and pages first, so the site is up to date before
@@ -216,18 +220,22 @@ jobs:
           python tests/stress.py .
 
       # Turn the run red (GitHub emails you) if a scraper, a save, the
-      # database sync, the Discord feed or the site test failed — after
-      # everything that could be saved has been saved.
+      # database sync, the Discord feed or the site test failed, or the
+      # preview page memory is damaged — after everything that could be
+      # saved has been saved.
       - name: Flag scraper failures
-        if: steps.one.outcome == 'failure' || steps.ufc.outcome == 'failure' || steps.save.outcome == 'failure' || steps.sync.outcome == 'failure' || steps.feedtest.outcome == 'failure' || steps.feed.outcome == 'failure' || steps.savefeed.outcome == 'failure' || steps.sitetest.outcome == 'failure'
+        if: steps.previews.outputs.result == 'memory-unreadable' || steps.one.outcome == 'failure' || steps.ufc.outcome == 'failure' || steps.save.outcome == 'failure' || steps.sync.outcome == 'failure' || steps.feedtest.outcome == 'failure' || steps.feed.outcome == 'failure' || steps.savefeed.outcome == 'failure' || steps.sitetest.outcome == 'failure'
         run: |
           if [ "${{ steps.save.outputs.result }}" = "clash" ]; then
             echo "::warning title=Picks not settled in this run::While this run was working, main got its own change to a data file or page this run also wrote. Nothing was saved, the database was not synced and picks were not settled, so that nothing is paid out on data the site will never show. Nothing to do: the next run starts from main's version and does all of it."
           elif [ "${{ steps.save.outcome }}" = "failure" ]; then
             echo "::warning title=Picks not settled in this run::The data and pages could not be saved, so the database was not synced and picks were not settled, so that nothing is paid out or refunded on data the site may never show. Nothing to do: the next run that saves does all of it. If you see this on every run, picks are not being settled — ask for help."
           fi
+          if [ "${{ steps.previews.outputs.result }}" = "memory-unreadable" ]; then
+            echo "::error title=Preview page memory damaged::data/preview_pages.json is damaged. Until it is restored no preview page is written or updated, and the homepage and Discord link the list of all previews. Restore it from its history on GitHub (SETUP.md, under Preview pages)."
+          fi
           if [ "${{ steps.savefeed.outcome }}" = "failure" ]; then
             echo "::warning title=Discord posts may repeat once::The Discord feed's memory could not be saved. Whatever this run posted to Discord, the feed could not write down that it did, so the next run posts the same cards and results once more. Nothing to do: it stops after that one repeat."
           fi
-          echo "::error::Failure — ONE scraper: ${{ steps.one.outcome }}, UFC scraper: ${{ steps.ufc.outcome }}, saving data and pages: ${{ steps.save.outcome }}, database sync: ${{ steps.sync.outcome }}, Discord feed test: ${{ steps.feedtest.outcome }}, Discord post: ${{ steps.feed.outcome }}, saving the Discord memory: ${{ steps.savefeed.outcome }}, site test: ${{ steps.sitetest.outcome }}. Check the step logs above."
+          echo "::error::Failure — preview page memory: ${{ steps.previews.outputs.result || 'fine' }}, ONE scraper: ${{ steps.one.outcome }}, UFC scraper: ${{ steps.ufc.outcome }}, saving data and pages: ${{ steps.save.outcome }}, database sync: ${{ steps.sync.outcome }}, Discord feed test: ${{ steps.feedtest.outcome }}, Discord post: ${{ steps.feed.outcome }}, saving the Discord memory: ${{ steps.savefeed.outcome }}, site test: ${{ steps.sitetest.outcome }}. Check the step logs above."
           exit 1
