@@ -91,8 +91,8 @@ def test_a_time_without_a_time_zone_is_not_used(stated):
 def test_a_heading_time_on_another_day_is_not_used(capsys):
     html = load_one_html("one-friday-fights-181").replace(
         'data-timestamp="1796391000"', 'data-timestamp="%d"' % int(at("2026-12-09T13:30").timestamp()))
-    assert scrape.card_start_from_page(soup(html), "2026-12-04") == ""
-    assert "::warning title=ONE start time not used::" in capsys.readouterr().out
+    assert scrape.card_start_from_page(soup(html), "2026-12-04", "https://www.onefc.com/events/x/") == ""
+    assert "::warning title=ONE start time not used::https://www.onefc.com/events/x/:" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("with_start,starts_at", [(True, "2026-12-18T11:30:00Z"), (False, "2026-12-18T00:00:00Z")])

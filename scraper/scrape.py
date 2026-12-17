@@ -148,7 +148,7 @@ def event_start_from_page(soup: BeautifulSoup) -> str:
     return starts[0] if len({s[:10] for s in starts}) == 1 else ""
 
 
-def card_start_from_page(soup: BeautifulSoup, event_date: str) -> str:
+def card_start_from_page(soup: BeautifulSoup, event_date: str, url: str = "") -> str:
     """When the first bout of the page starts, as a UTC time
     ("2026-12-04T11:30:00Z"), or "" when the page doesn't say.
 
@@ -176,7 +176,7 @@ def card_start_from_page(soup: BeautifulSoup, event_date: str) -> str:
     if not found or not event_date:
         return ""
     if not all(start_time.fits_the_day(t, event_date) for t in found):
-        print(f"::warning title=ONE start time not used::the page's start times "
+        print(f"::warning title=ONE start time not used::{url or 'an event page'}: the page's start times "
               f"({', '.join(start_time.stamp(t) for t in found)}) don't all fall on its day {event_date}; "
               f"picks close at 00:00 UTC on that day instead.")
         return ""
@@ -694,7 +694,7 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
         "date": event_date,
         # When picks close (start_time.py). Left out when the page gives no
         # usable time: picks then close at 00:00 UTC on the day.
-        "start": card_start_from_page(soup, event_date),
+        "start": card_start_from_page(soup, event_date, url),
         "venue": venue,
         "url": url,
         # The last part of the page's address ("one-friday-fights-181"): how
