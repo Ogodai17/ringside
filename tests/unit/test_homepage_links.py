@@ -94,15 +94,18 @@ def test_a_card_that_was_called_off_is_not_advertised_and_no_link_is_dead(build)
     assert "ONE Gone Night" not in html and len(items(html)) == 1
 
 
-def test_a_matchup_page_that_existed_is_removed_and_the_homepage_stops_linking_to_it(build):
+def test_a_matchup_page_that_existed_stays_and_the_homepage_stops_linking_to_it(build):
     """The sequence that left the dead link: the card is listed (its matchup
-    pages are written), then it goes off the schedule (they are deleted)."""
+    pages are written), then it goes off the schedule. The homepage stops
+    advertising the bout. (The page itself used to be deleted; since the
+    previews keep every published address, it stays and says the bout is
+    off the card for now — see test_preview_pages_stay.py.)"""
     listed = card("ONE Gone Night", "2099-01-02", fight("Mm Nn", "Oo Pp"), fight("Qq Rr", "Ss Tt"))
     html, folder = build([listed, ON])
     page = "previews/fights/" + gp.matchup_slug(listed["fights"][0]) + ".html"
     assert page in links(html) and (folder / page).is_file()
     html, folder = build([{**listed, "unlisted": dict(MARK)}, ON])
-    assert not (folder / page).exists()
+    assert "Off the card for now" in (folder / page).read_text(encoding="utf-8")
     assert page not in links(html) and dead(html, folder) == []
 
 

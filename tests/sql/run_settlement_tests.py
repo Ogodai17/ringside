@@ -101,14 +101,15 @@ class Db:
         assert done.returncode != 0, f"expected an error, got: {done.stdout.strip()!r}"
         return done.stderr
 
-    def rows(self, query: str) -> list[dict]:
-        """One SELECT -> list of dicts (through json, so numbers stay numbers)."""
-        out = self.run(f"\\pset tuples_only on\n\\pset format unaligned\n"
+    def rows(self, query: str, before: str = "") -> list[dict]:
+        """One SELECT -> list of dicts (through json, so numbers stay numbers).
+        `before`: statements to run first, such as "set role anon;"."""
+        out = self.run(f"\\pset tuples_only on\n\\pset format unaligned\n{before}\n"
                        f"select coalesce(json_agg(_r), '[]'::json) from ({query}) _r;")
         return json.loads(out)
 
-    def value(self, query: str):
-        rows = self.rows(query)
+    def value(self, query: str, before: str = ""):
+        rows = self.rows(query, before)
         assert len(rows) == 1 and len(rows[0]) == 1, rows
         return next(iter(rows[0].values()))
 
@@ -312,7 +313,10 @@ def test_setup_adds_the_column_to_a_database_from_before_it_existed(w):
                                   "public.pick_outcome('winner', 'a', 'a', null, null, null)",
                                   "public.pick_payout('won', 100, 2.0)",
                                   "public.take_grade('a', 'a')",
-                                  f"public.move_balance('{uid(1)}', 1000000)"])
+                                  f"public.move_balance('{uid(1)}', 1000000)",
+                                  "public.fight_closed(f) from public.fights f",
+                                  "public.fan_score_counts(f, 1) from public.fights f",
+                                  "public.settled_on_this_fight(null::public.picks, f) from public.fights f"])
 def test_players_cannot_run_settlement(w, role, call):
     w.fight("fgrant1")
     assert "permission denied for function" in w.db.error(f"set role {role};\nselect {call};")
@@ -334,6 +338,32 @@ def test_no_function_is_open_to_players_by_accident(w):
                  "post_take", "delete_take", "vote_take", "report_take"}
     assert callable_by["anon"] == public_read
     assert callable_by["authenticated"] == public_read | signed_in
+
+
+def test_players_can_read_only_these_tables_and_columns(w):
+    """Everything the public key (anon) and a signed-in player
+    (authenticated) can do to a table directly, column by column. Row level
+    security narrows accounts and picks further to the player's own rows.
+    Everything else goes through the functions. Supabase gives both roles
+    every privilege on a new table unless setup.sql takes it away, so a
+    table added without a revoke shows up here."""
+    granted = {}
+    for r in w.db.rows("select grantee, table_name, column_name, privilege_type from information_schema.column_privileges"
+                       " where table_schema = 'public' and grantee in ('anon', 'authenticated', 'PUBLIC')"):
+        granted.setdefault((r["grantee"], r["privilege_type"], r["table_name"]), set()).add(r["column_name"])
+    columns = {t: {r["column_name"] for r in w.db.rows("select column_name from information_schema.columns"
+                                                       f" where table_schema = 'public' and table_name = '{t}'")}
+               for t in ("fights", "accounts", "picks")}
+    assert granted == {
+        ("anon", "SELECT", "fights"): columns["fights"],
+        ("authenticated", "SELECT", "fights"): columns["fights"],
+        ("authenticated", "SELECT", "accounts"): columns["accounts"],
+        ("authenticated", "SELECT", "picks"): columns["picks"],
+        ("anon", "SELECT", "profiles"): {"username"},
+        ("authenticated", "SELECT", "profiles"): {"username"},
+    }
+    assert w.db.rows("select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace"
+                     " where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity") == []
 
 
 def test_service_role_can_settle_and_players_cannot_write_tables(w):
@@ -387,7 +417,6 @@ def test_no_new_picks_on_a_bout_that_left_its_card(w):
 @pytest.mark.parametrize("mine,others,why", [
     ("-5 days", "-5 days", "the sync job isn't running: nothing is newer, so nothing has left"),
     ("-5 days", None, "the others were never stamped"),
-    (None, "now", "never stamped (a row from before the column, or a sync that doesn't stamp)"),
     (None, None, "nothing is stamped yet: the database was upgraded before the sync job"),
     ("now", "-1 day", "it is the newest itself"),
 ])
@@ -2179,7 +2208,7 @@ OLD_COLUMNS = ("drop trigger if exists fights_stamp on public.fights;\n"
                "alter table public.fights drop column result_changed_at, drop column result_from;\n"
                "alter table public.picks drop column settled_by, drop column judged_winner, drop column judged_method,"
                " drop column judged_round, drop column judged_finish, drop column credited, drop column corrected_at;\n"
-               "alter table public.takes drop column graded_winner;\n")
+               "alter table public.takes drop column graded_winner, drop column graded_at;\n")
 
 
 def test_setup_upgrades_a_database_from_before_corrections(w):
@@ -2301,6 +2330,449 @@ def test_the_sync_jobs_upsert_works_on_a_database_from_before_corrections(w):
     w.db.run(OLD_COLUMNS)
     sent_by_sync(w, "fold9", result_winner="a", result_method="Decision", result_round=3, result_finish=False)
     assert result_on(w, "fold9") == ("a", "Decision", 3, False)
+
+
+# ── player functions: the gaps a hand-made API call could use ──────────────
+#
+# Everything below is called the way the site calls it (supabase-js rpc =
+# a signed-in player running the function), but with arguments the site
+# never sends: anyone can send them, the key is in the page source.
+
+def as_player(n: int) -> str:
+    return f"set test.uid = '{uid(n)}';\nset role authenticated;\n"
+
+
+def score(w, n, key, rnd, pick):
+    return w.db.run(as_player(n) + f"select public.submit_score({lit(key)}, {rnd}, {lit(pick)});")
+
+
+def score_error(w, n, key, rnd, pick):
+    return w.db.error(as_player(n) + f"select public.submit_score({lit(key)}, {rnd}, {lit(pick)});")
+
+
+def cards(w):
+    return [tuple(r.values()) for r in w.db.rows("select fight_key, round, pick from public.fan_scores order by 1, 2, 3")]
+
+
+def test_a_scorecard_needs_a_fight_that_is_listed_started_and_not_cancelled(w):
+    w.player(1)
+    w.fight("fsc1", promotion="UFC", event="UFC Test", starts="+2 days")           # upcoming
+    w.fight("fsc2", promotion="UFC", event="UFC Test 2", starts="-1 hour")         # under way, no result yet
+    w.fight("fsc3", promotion="UFC", event="UFC Test 3", starts="-1 day", winner="void")
+    w.fight("fsc4", promotion="UFC", event="UFC Test 4", starts=None, starts_at_known=False, winner="a",
+            method="Decision", rnd=3, finish=False)                                 # no date, but a result
+    assert "unknown fight" in score_error(w, 1, "fnosuch1", 1, "a109")
+    assert "Scorecards open when the event starts" in score_error(w, 1, "fsc1", 1, "a109")
+    assert "This bout was cancelled" in score_error(w, 1, "fsc3", 1, "a109")
+    assert "invalid round score" in score_error(w, 1, "fsc2", 1, None)
+    assert cards(w) == []
+    score(w, 1, "fsc2", 1, "a109")
+    score(w, 1, "fsc4", 3, "b108")
+    assert cards(w) == [("fsc2", 1, "a109"), ("fsc4", 3, "b108")]
+    # taking your own card back always works, even where scoring would not
+    score(w, 1, "fsc2", 1, "clear")
+    score(w, 1, "fnosuch1", 1, "clear")
+    assert cards(w) == [("fsc4", 3, "b108")]
+
+
+def test_a_date_only_fight_opens_its_scorecard_when_its_day_begins(w):
+    w.player(1)
+    w.fight("fsc5", promotion="UFC", event="UFC Date", starts="+3 days", starts_at_known=False)
+    assert "Scorecards open when the event starts" in score_error(w, 1, "fsc5", 1, "even")
+    w.db.run("update public.fights set event_date = current_date where fight_key = 'fsc5';")
+    score(w, 1, "fsc5", 1, "even")
+    assert cards(w) == [("fsc5", 1, "even")]
+
+
+def test_a_started_bout_takes_scorecards_even_when_it_is_off_its_card(w):
+    """Deliberately NOT refused (unlike picks and takes): once the event has
+    started, a bout the latest sync didn't stamp still takes scorecards.
+    During a live card the scrapers can mark a bout "missing" after one bad
+    read of the page; refusing then would shut fans out of a fight that is
+    happening. A card on a bout that never took place has no result, so it is
+    never a decision and the Discord "robbery" tag never reads it.
+    SETUP.md says "once its event has started", not "listed"."""
+    w.player(1)
+    w.fight("fsc6", promotion="UFC", event="UFC Off", starts="-1 hour", seen="-2 days")   # off its card
+    w.fight("fsc7", promotion="UFC", event="UFC Off", starts="-1 hour", seen=None)        # never stamped
+    w.fight("fsc8", promotion="UFC", event="UFC Off", starts="-1 hour", seen="now")       # listed
+    for key in ("fsc6", "fsc7", "fsc8"):
+        score(w, 1, key, 1, "a109")
+    assert cards(w) == [("fsc6", 1, "a109"), ("fsc7", 1, "a109"), ("fsc8", 1, "a109")]
+    # before the start, the same off-card bout is refused like any other
+    w.fight("fsc9", promotion="UFC", event="UFC Off 2", starts="+2 days", seen="-2 days")
+    assert "Scorecards open when the event starts" in score_error(w, 1, "fsc9", 1, "a109")
+
+
+def test_a_scorecard_takes_only_the_rounds_the_fight_has(w):
+    w.player(1)
+    w.fight("fr3", promotion="UFC", event="UFC Rounds", starts="-1 hour")
+    w.fight("fr5", promotion="UFC", event="UFC Rounds 5", starts="-1 hour", rounds=5)
+    w.fight("frko", promotion="UFC", event="UFC Rounds KO", starts="-1 day", rounds=5,
+            winner="a", method="KO/TKO", rnd=2, finish=True)
+    w.fight("frdec", promotion="UFC", event="UFC Rounds Dec", starts="-1 day", winner="b", method="Decision", rnd=3, finish=False)
+    w.fight("fone", starts="-1 hour")                                                # ONE: scored as a whole
+    assert "This fight has no round 4" in score_error(w, 1, "fr3", 4, "a109")
+    assert "invalid verdict" in score_error(w, 1, "fr3", 0, "x")
+    assert "This fight has no round 0" in score_error(w, 1, "fr3", 0, "a2")
+    assert "This fight has no round 3" in score_error(w, 1, "frko", 3, "a109")
+    assert "scored as a whole" in score_error(w, 1, "fone", 1, "a109")
+    assert "invalid round" in score_error(w, 1, "fr5", 6, "a109")
+    assert cards(w) == []
+    for key, rnd, pick in (("fr3", 3, "a109"), ("fr5", 5, "b109"), ("frko", 2, "a108"), ("frdec", 3, "even"),
+                           ("fone", 0, "b2")):
+        score(w, 1, key, rnd, pick)
+    assert cards(w) == [("fone", 0, "b2"), ("fr3", 3, "a109"), ("fr5", 5, "b109"), ("frdec", 3, "even"),
+                        ("frko", 2, "a108")]
+
+
+def test_the_fan_vote_counts_only_cards_that_could_be_made_now(w):
+    """Cards saved before these checks (or for a round a later result shows
+    the fight never reached) stay in the table but are not counted."""
+    for n in (1, 2, 3):
+        w.player(n)
+    w.fight("fvko", promotion="UFC", event="UFC Vote", starts="-1 day", winner="a", method="KO/TKO", rnd=1, finish=True)
+    w.fight("fvdec", promotion="UFC", event="UFC Vote 2", starts="-1 day", winner="a", method="Decision", rnd=3, finish=False)
+    w.fight("fvoid", promotion="UFC", event="UFC Vote 3", starts="-1 day", winner="void")
+    w.fight("fvone", starts="-1 day", winner="b", method="Decision", rnd=3, finish=False)
+    rows = []
+    for n in (1, 2, 3):
+        rows += [("fvko", 1, n, "b109"), ("fvko", 2, n, "b109"), ("fvko", 3, n, "b109"),     # 2 and 3 never happened
+                 ("fvdec", 0, n, "b3"),                                                      # a verdict on a UFC fight
+                 ("fvdec", 1, n, "a109"), ("fvdec", 2, n, "a109"), ("fvdec", 4, n, "b108"),  # no round 4
+                 ("fvoid", 1, n, "b109"), ("fvoid", 2, n, "b109"),
+                 ("fvone", 0, n, "a3"), ("fvone", 1, n, "b109"), ("fvone", 2, n, "b109"),    # ONE: rounds don't count
+                 ("fnosuch2", 1, n, "a109"), ("fnosuch2", 2, n, "a109")]
+    w.db.run("insert into public.fan_scores (fight_key, round, user_id, pick) values "
+             + ", ".join(f"({lit(k)}, {r}, '{uid(n)}', {lit(p)})" for k, r, n, p in rows) + ";")
+    keys = "array['fvko', 'fvdec', 'fvoid', 'fvone', 'fnosuch2']"
+    verdicts = w.db.rows(f"select * from public.fan_verdicts({keys}) order by 1, 2", "set role anon;")
+    assert verdicts == [{"fight_key": "fvdec", "winner": "a", "n": 3}, {"fight_key": "fvone", "winner": "a", "n": 3}]
+    summary = w.db.rows(f"select * from public.score_summary({keys}) order by 1, 2, 3", "set role anon;")
+    assert summary == [{"fight_key": "fvdec", "round": 1, "pick": "a109", "n": 3},
+                       {"fight_key": "fvdec", "round": 2, "pick": "a109", "n": 3},
+                       {"fight_key": "fvko", "round": 1, "pick": "b109", "n": 3},
+                       {"fight_key": "fvone", "round": 0, "pick": "a3", "n": 3}]
+    assert w.db.value("select count(*) from public.fan_scores") == len(rows)            # nothing deleted
+
+
+def test_a_card_saved_before_the_start_still_counts(w):
+    """Deliberately counted: fan_score_counts() leaves out only cards on a
+    cancelled bout and for rounds the fight didn't have. Such early cards can
+    only be from before this version (submit_score now refuses them). A
+    clock check in the reader would hide them only until the start, which
+    is also when the site first shows the fan vote, so it would change
+    nothing; a check on when the card was saved would lean on start times,
+    which move. SETUP.md says only the first two stop counting."""
+    w.player(1)
+    w.fight("fpre", promotion="UFC", event="UFC Early", starts="+2 days")
+    w.db.run(f"insert into public.fan_scores (fight_key, round, user_id, pick) values ('fpre', 1, '{uid(1)}', 'b108');")
+    summary = lambda: w.db.rows("select * from public.score_summary(array['fpre'])", "set role anon;")
+    assert summary() == [{"fight_key": "fpre", "round": 1, "pick": "b108", "n": 1}]
+    w.db.run("update public.fights set starts_at = now() - interval '1 hour', event_date = current_date"
+             " where fight_key = 'fpre';")
+    assert summary() == [{"fight_key": "fpre", "round": 1, "pick": "b108", "n": 1}]
+
+
+def post(n, key, side="a", body="he wins this"):
+    return as_player(n) + f"select public.post_take({lit(key)}, {lit(side)}, {lit(body)});"
+
+
+def test_a_take_cannot_be_deleted_once_the_event_starts(w):
+    """Before: delete_take worked as long as the take was 'open' — after the
+    fight, until grade_takes() ran — so a wrong take could be deleted."""
+    w.player(1, username="taker")
+    w.fight("ftk1", promotion="UFC", event="UFC Takes", starts="+2 hours")
+    w.db.run(post(1, "ftk1"))
+    t = w.db.value("select id from public.takes")
+    w.db.run("update public.fights set starts_at = now() - interval '1 hour' where fight_key = 'ftk1';")
+    assert "Takes can't be deleted once the event starts" in w.db.error(as_player(1) + f"select public.delete_take({t});")
+    w.db.run("update public.fights set result_winner = 'b', result_method = 'Decision', result_round = 3,"
+             " result_finish = false where fight_key = 'ftk1';")       # the result is in, not graded yet
+    assert "Takes can't be deleted once the event starts" in w.db.error(as_player(1) + f"select public.delete_take({t});")
+    assert w.take_status(t) == "open"
+    w.settle()
+    assert w.take_status(t) == "aged_badly"
+
+
+def test_a_take_can_be_deleted_before_the_event_and_only_by_its_author(w):
+    w.player(1, username="taker")
+    w.player(2, username="other")
+    w.fight("ftk2", promotion="UFC", event="UFC Takes 2", starts="+2 days")
+    w.db.run(post(1, "ftk2"))
+    t = w.db.value("select id from public.takes")
+    assert "Take not found" in w.db.error(as_player(2) + f"select public.delete_take({t});")
+    assert "Take not found" in w.db.error(as_player(1) + "select public.delete_take(987654);")
+    w.db.run(as_player(1) + f"select public.delete_take({t});")
+    assert w.db.value("select count(*) from public.takes") == 0
+
+
+def test_a_take_that_was_voided_cannot_be_deleted_either(w):
+    """A fight with no date never "starts", but once the safety net has
+    voided its takes (no result came) they are settled history too."""
+    w.player(1, username="taker")
+    w.fight("ftk7", promotion="UFC", event="UFC Takes 7", starts=None, starts_at_known=False, seen="-11 days")
+    t = w.take(1, "ftk7", made="-12 days")
+    w.settle()
+    assert w.take_status(t) == "void"
+    assert "Takes can't be deleted once the event starts" in w.db.error(as_player(1) + f"select public.delete_take({t});")
+    assert w.db.value("select count(*) from public.takes") == 1
+
+
+@pytest.mark.parametrize("starts,starts_at_known,seen,winner,message", [
+    ("-1 hour", True, "now", None, "Takes close when the event starts"),
+    ("+2 days", True, "now", "void", "Takes close when the event starts"),              # cancelled
+    ("now", False, "now", None, "Takes close when the event starts"),                   # only a date: today
+    ("+2 days", True, "-1 day", None, "This bout is no longer on the card"),
+    ("+2 days", True, None, None, "This bout is no longer on the card"),                 # never stamped
+])
+def test_no_takes_on_a_bout_that_is_closed_or_off_its_card(w, starts, starts_at_known, seen, winner, message):
+    w.player(1, username="taker")
+    w.fight("ftk3", promotion="UFC", event="UFC Takes 3", starts=starts, starts_at_known=starts_at_known,
+            seen=seen, winner=winner)
+    w.fight("ftk4", promotion="UFC", event="UFC Takes 3", starts="+2 days", seen="now")
+    assert message in w.db.error(post(1, "ftk3"))
+    assert w.db.value("select count(*) from public.takes") == 0
+    w.db.run(post(1, "ftk4"))                                                             # the listed one is open
+    assert w.db.value("select count(*) from public.takes") == 1
+
+
+def test_a_take_needs_a_side_and_words(w):
+    w.player(1, username="taker")
+    w.fight("ftk5", promotion="UFC", event="UFC Takes 5", starts="+2 days")
+    assert "Pick a side" in w.db.error(post(1, "ftk5", side=None))
+    assert "Takes are 3-140 characters" in w.db.error(post(1, "ftk5", body=None))
+    assert w.db.value("select count(*) from public.takes") == 0
+
+
+def test_votes_and_reports_need_a_real_take_by_someone_else(w):
+    w.player(1, username="taker")
+    w.player(2, username="voter")
+    w.fight("ftk6", promotion="UFC", event="UFC Takes 6", starts="+2 days")
+    w.db.run(post(1, "ftk6"))
+    t = w.db.value("select id from public.takes")
+    assert "You cannot vote on your own take" in w.db.error(as_player(1) + f"select public.vote_take({t}, true);")
+    assert "You cannot report your own take" in w.db.error(as_player(1) + f"select public.report_take({t});")
+    assert "Take not found" in w.db.error(as_player(2) + "select public.vote_take(987654, true);")
+    assert "Take not found" in w.db.error(as_player(2) + "select public.report_take(987654);")
+    w.db.run(as_player(2) + f"select public.vote_take({t}, true);\nselect public.report_take({t});")
+    assert (w.db.value("select count(*) from public.take_votes"), w.db.value("select count(*) from public.take_reports")) == (1, 1)
+
+
+# ── usernames and password logins ──────────────────────────────────────────
+
+PW = "@users.pickafight.now"
+
+
+def account(w, n, email):
+    w.db.run(f"insert into auth.users (id, email) values ('{uid(n)}', {lit(email)});")
+
+
+def set_name(w, n, name):
+    return w.db.run(as_player(n) + f"select public.set_username({lit(name)});")
+
+
+def names(w):
+    return {r["id"]: r["username"] for r in w.db.rows("select id, username from public.profiles")}
+
+
+def test_a_name_that_is_another_accounts_password_login_cannot_be_taken(w):
+    """A password account saves its username on its first sign-in. Before,
+    anyone else could take that name in the meantime (set_username looked
+    only at saved usernames), and the password account could then never
+    have a username at all: it may only use its login name."""
+    account(w, 1, "bob" + PW)                    # signed up, hasn't saved its username yet
+    account(w, 2, "someone@gmail.com")           # a Google / Discord account
+    for name in ("bob", "BOB", "Bob"):
+        assert "That username is taken" in w.db.error(as_player(2) + f"select public.set_username({lit(name)});")
+    assert names(w) == {}
+    set_name(w, 1, "Bob")                        # the password account gets it
+    set_name(w, 2, "bobby")
+    assert names(w) == {uid(1): "Bob", uid(2): "bobby"}
+    assert w.db.value("select public.username_available('bob')", "set role anon;") is False
+
+
+def test_a_password_account_has_only_its_login_name_and_nobody_else_has_it(w):
+    """Why signing in to the wrong account can't happen: the sign-in form
+    turns the name typed into the hidden login address (name@users...) and
+    the password is checked against THAT account; the saved username plays
+    no part. And the database keeps the two in step: a password account can
+    only be called by its login name, and no other account can be called
+    that — whatever order things happen in."""
+    account(w, 1, "carol" + PW)
+    account(w, 2, "dave" + PW)
+    account(w, 3, "erin@example.com")
+    set_name(w, 1, "carol")
+    for n, name, message in ((1, "dave", "Password accounts keep the username they signed up with"),
+                             (1, "carol2", "Password accounts keep the username they signed up with"),
+                             (3, "carol", "That username is taken"),
+                             (3, "dave", "That username is taken"),
+                             (2, "carol", "Password accounts keep the username they signed up with"),
+                             (3, "a.b", "Usernames are 3-20 letters"),
+                             (3, None, "Usernames are 3-20 letters")):
+        assert message in w.db.error(as_player(n) + f"select public.set_username({lit(name)});"), (n, name)
+    set_name(w, 3, "erin")
+    set_name(w, 3, "erin_2")                    # a Google / Discord account may rename
+    set_name(w, 2, "DAVE")
+    logins = {r["id"]: r["login"] for r in w.db.rows(
+        f"select id, split_part(email, '@', 1) as login from auth.users where email like '%{PW}'")}
+    for user_id, name in names(w).items():
+        assert user_id not in logins or name.lower() == logins[user_id], (user_id, name)
+        assert all(name.lower() != login or other == user_id for other, login in logins.items()), (user_id, name)
+    assert names(w) == {uid(1): "carol", uid(2): "DAVE", uid(3): "erin_2"}
+
+
+def test_two_players_asking_for_one_name_at_once_get_a_plain_answer(w):
+    """The second waits for the first one's new row and is then told the
+    name is taken, not the database's own 'duplicate key' message."""
+    import time
+    account(w, 1, "fay@example.com")
+    account(w, 2, "gus@example.com")
+    psql = ["psql", "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1", "-d", w.db.url]
+    first = subprocess.Popen(psql, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    first.stdin.write(f"set application_name = 'paf_first';\nset test.uid = '{uid(1)}';\nset role authenticated;\n"
+                      "begin;\nselect public.set_username('Fighter');\n")
+    first.stdin.flush()
+
+    def state_of(app):
+        return w.db.rows(f"select state, wait_event_type from pg_stat_activity where application_name = '{app}'")
+
+    for _ in range(200):
+        if state_of("paf_first") == [{"state": "idle in transaction", "wait_event_type": "Client"}]:
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail(f"first never saved its name: {state_of('paf_first')}")
+    second = subprocess.Popen(psql + ["-c", "set application_name = 'paf_second'", "-c", f"set test.uid = '{uid(2)}'",
+                                      "-c", "set role authenticated", "-c", "select public.set_username('fighter')"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for _ in range(200):
+        if state_of("paf_second") and state_of("paf_second")[0]["wait_event_type"] == "Lock":
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail(f"second did not wait for the first: {state_of('paf_second')}")
+    first.communicate("commit;\n", timeout=30)
+    _, err2 = second.communicate(timeout=30)
+    assert second.returncode != 0 and "That username is taken" in err2 and "duplicate key" not in err2, err2
+    assert names(w) == {uid(1): "Fighter"}
+
+
+def test_the_public_sees_usernames_but_not_the_accounts_behind_them(w):
+    w.player(1, username="hidden_id")
+    for role in ("anon", "authenticated"):
+        assert w.db.rows("select username from public.profiles", f"set role {role};") == [{"username": "hidden_id"}]
+        assert "permission denied" in w.db.error(f"set role {role};\nselect id from public.profiles;")
+        assert "permission denied" in w.db.error(f"set role {role};\nselect created_at from public.profiles;")
+    assert list(w.db.rows("select * from public.leaderboard(5)", "set role anon;")[0]) == ["username", "balance", "won", "settled"]
+
+
+# ── place_pick: a bout the sync job has never stamped ──────────────────────
+
+def test_no_picks_on_a_bout_the_sync_job_has_never_stamped(w):
+    """A bout that was already off its card the first time it was synced is
+    sent without the "seen" stamp, so its row never had one. Before, such a
+    row took picks through a hand-made call (the site shows it closed)."""
+    w.player(1, balance=1000)
+    w.fight("fnever1", starts="+3 days", seen=None)
+    w.fight("fstay9", starts="+3 days", seen="now")
+    assert "This bout is no longer on the card" in w.db.error(place(w, 1, "fnever1"))
+    assert w.balance(1) == 1000
+    sent_by_sync(w, "fnever1", last_seen_at=w.at("now"))                 # back on its card: open again
+    w.db.run(place(w, 1, "fnever1"))
+    assert w.balance(1) == 900
+
+
+# ── a key that comes back on a later card (a rematch) ──────────────────────
+
+def test_a_key_that_comes_back_on_a_later_card_is_only_closed_never_settled_again(w):
+    """The same two fighters on a later "UFC Fight Night", after the first
+    card left the data files, can get the first bout's key again. The sync
+    job then moves the row to the new date and keeps the first result. That
+    must only close betting (no pick can be made on the rematch) — the
+    rematch's result must never settle the first fight's picks again, nor
+    the paste's list call them settled on another result."""
+    for n in (1, 2):
+        w.player(n, balance=900)
+    w.fight("frem1", promotion="UFC", event="UFC Fight Night", starts="-40 days", seen="-26 days",
+            winner="a", method="Decision", rnd=3, finish=False)
+    on_a = w.pick(1, "frem1", "winner", "a", stake=100, odds=2.00, made="-41 days")
+    on_b = w.pick(2, "frem1", "winner", "b", stake=100, odds=2.00, made="-41 days")
+    w.db.run("update public.picks set status = 'won', payout = 200, settled_at = now() - interval '39 days',"
+             f" settled_by = 'result', credited = 200, judged_winner = 'a', judged_method = 'Decision',"
+             f" judged_round = 3, judged_finish = false where id = {on_a};\n"
+             "update public.picks set status = 'lost', payout = 0, settled_at = now() - interval '39 days',"
+             f" settled_by = 'result', credited = 0, judged_winner = 'a', judged_method = 'Decision',"
+             f" judged_round = 3, judged_finish = false where id = {on_b};\n"
+             f"update public.accounts set balance = 1100 where user_id = '{uid(1)}';")
+    w.fight("fother", promotion="UFC", event="UFC Fight Night", starts="+5 days")
+    # the rematch is listed under the old key: new date, stamped, result kept
+    sent_by_sync(w, "frem1", starts_at=w.at("+5 days"), last_seen_at=w.at("now"))
+    w.db.run("update public.fights set event_date = (starts_at at time zone 'UTC')::date where fight_key = 'frem1';")
+    assert "Betting is closed for this fight" in w.db.error(place(w, 2, "frem1"))
+    before = w.everything()
+    assert w.settle() == 0
+    assert w.everything() == before
+    # the rematch happens, and this time b wins: written onto the same row
+    sent_by_sync(w, "frem1", starts_at=w.at("-1 day"))
+    correct(w, "frem1", ago="-13 hours", winner="b", method="KO/TKO", rnd=1, finish=True)
+    assert w.settle() == 0
+    assert (w.state(on_a), w.state(on_b), w.balance(1), w.balance(2)) == (won(200), LOST, 1100, 900)
+    assert log(w) == []
+    assert w.db.rows("select p.id from public.picks p join public.fights f using (fight_key)"
+                     " where public.settled_on_another_result(p, f)") == []
+
+
+def test_a_take_from_the_first_fight_is_not_graded_again_by_the_rematch(w):
+    """The same rematch for Hot Takes: graded on the first fight (a won),
+    the rematch under the same key (b wins) must not turn it around."""
+    w.player(1, username="taker")
+    w.player(2, username="other")
+    w.fight("frem2", promotion="UFC", event="UFC Fight Night", starts="-40 days", seen="-26 days")
+    on_a, on_b = w.take(1, "frem2", "a", made="-42 days"), w.take(2, "frem2", "b", made="-42 days")
+    correct(w, "frem2", ago=None, winner="a", method="Decision", rnd=3, finish=False)
+    w.settle()
+    w.db.run("update public.takes set graded_at = now() - interval '39 days';")      # graded the day after
+    assert [w.take_status(t) for t in (on_a, on_b)] == ["aged_well", "aged_badly"]
+    w.fight("fother2", promotion="UFC", event="UFC Fight Night", starts="-1 day")
+    sent_by_sync(w, "frem2", starts_at=w.at("-1 day"), last_seen_at=w.at("now"))
+    correct(w, "frem2", ago="-13 hours", winner="b", method="KO/TKO", rnd=1, finish=True)
+    w.settle()
+    assert [w.take_status(t) for t in (on_a, on_b)] == ["aged_well", "aged_badly"]
+    assert w.db.value("select count(*) from public.takes where graded_winner = 'a'") == 2
+
+
+def test_takes_graded_before_this_version_are_still_graded_again_on_a_correction(w):
+    """A database from before graded_at: the paste dates the takes already
+    graded to the paste itself, so an ordinary correction still reaches
+    them, and pasting again changes nothing."""
+    w.player(1)
+    w.fight("ftg1", starts="-2 days", winner="b", method="Decision", rnd=3, finish=False)
+    t = w.take(1, "ftg1", "a")
+    w.settle()
+    assert w.take_status(t) == "aged_badly"
+    w.db.run("alter table public.takes drop column graded_at;")
+    w.db.file(SETUP_SQL)
+    stamped = w.db.value(f"select graded_at from public.takes where id = {t}")
+    assert stamped is not None
+    w.db.file(SETUP_SQL)
+    assert w.db.value(f"select graded_at from public.takes where id = {t}") == stamped
+    correct(w, "ftg1", winner="a", method="Decision", rnd=3, finish=False)
+    w.settle()
+    assert w.take_status(t) == "aged_well"
+    assert w.db.value(f"select graded_at from public.takes where id = {t}") == stamped   # the first grade's time
+
+
+def test_a_correction_still_reaches_a_pick_settled_on_the_same_fight(w):
+    """settled_on_this_fight() only leaves out a row whose start moved past
+    the settlement: an ordinary correction is untouched by it."""
+    w.player(1, balance=900)
+    w.fight("fsame", starts="-2 days", winner="b", method="Decision", rnd=3, finish=False)
+    p = w.pick(1, "fsame", "winner", "a", stake=100, odds=2.00)
+    w.settle()
+    correct(w, "fsame", winner="a", method="Decision", rnd=3, finish=False)
+    assert w.settle() == 1
+    assert (w.state(p), w.balance(1)) == (won(200), 1100)
 
 
 if __name__ == "__main__":

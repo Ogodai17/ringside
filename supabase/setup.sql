@@ -141,7 +141,10 @@ alter table public.fan_scores enable row level security;
 
 revoke all on public.profiles, public.accounts, public.fights, public.picks, public.fan_scores
   from anon, authenticated;
-grant select on public.profiles to anon, authenticated;     -- usernames are public
+-- Usernames are public — only the name: not the account id behind it, nor
+-- when it was made. (Nothing on the site reads this table directly; the
+-- leaderboard, leagues and Hot Takes go through the functions below.)
+grant select (username) on public.profiles to anon, authenticated;
 grant select on public.fights   to anon, authenticated;     -- fight list is public
 grant select on public.accounts to authenticated;           -- own row only (policy below)
 grant select on public.picks    to authenticated;           -- own rows only (policy below)
@@ -186,7 +189,7 @@ language plpgsql security definer set search_path = public as $$
 declare login text;
 begin
   if auth.uid() is null then raise exception 'sign in first'; end if;
-  if p_name !~ '^[A-Za-z0-9_]{3,20}$' then
+  if p_name is null or p_name !~ '^[A-Za-z0-9_]{3,20}$' then
     raise exception 'Usernames are 3-20 letters, numbers or underscores';
   end if;
   login := password_login_name();
@@ -196,9 +199,23 @@ begin
   if exists (select 1 from profiles where lower(username) = lower(p_name) and id <> auth.uid()) then
     raise exception 'That username is taken';
   end if;
+  -- A name that is ANOTHER account's password login is taken too, even if
+  -- that account hasn't saved its username yet (it does so on its first
+  -- sign-in). Otherwise someone could take it first, and that password
+  -- account could never have its own name. (Signing in is never affected:
+  -- the sign-in form turns the name into the hidden login address and the
+  -- password decides; the username shown here plays no part in it.)
+  if exists (select 1 from auth.users u
+             where lower(u.email) = lower(p_name) || '@users.pickafight.now' and u.id <> auth.uid()) then
+    raise exception 'That username is taken';
+  end if;
   insert into profiles (id, username) values (auth.uid(), p_name)
   on conflict (id) do update set username = excluded.username;
   return p_name;
+exception when unique_violation then
+  -- two players asking for the same name at the same moment: the second one
+  -- gets the plain answer, not the database's own message
+  raise exception 'That username is taken';
 end $$;
 
 -- Sign-up form check before creating a password account. Also counts names
@@ -233,6 +250,35 @@ begin
   raise exception 'invalid pick';
 end $$;
 
+-- Is a fight still open for picks and Hot Takes? Empty (null) = open.
+-- Otherwise why not:
+--   'closed'    it has a result (a cancelled bout too), or it has started:
+--               its start time has passed, or — with only a date — that
+--               date has begun (midnight UTC), as on the site.
+--   'off_card'  the sync job has stopped finding it (dropped from its card,
+--               or listed again under another key): nothing placed on it
+--               now could be settled, only refunded when the card starts —
+--               a free place to park Chang. "Stopped finding" = a later sync
+--               stamped other bouts and not this one. A bout the sync job
+--               has never stamped counts as the oldest stamp of all: once
+--               any bout carries a stamp, the sync job stamps every bout
+--               that is on its card, so a never-stamped one is not on its
+--               card (for example a bout that was already off its card the
+--               first time it was synced). Compared with the newest stamp,
+--               not the clock, so a sync that isn't running closes nothing,
+--               and before the first stamped sync nothing is off the card.
+-- place_pick, post_take, delete_take and submit_score all ask this, so the
+-- rules can't drift apart.
+create or replace function public.fight_closed(f public.fights)
+returns text
+language sql stable set search_path = public as $$
+  select case
+    when f.result_winner is not null or (f.starts_at is not null and now() >= f.starts_at)
+         or (f.starts_at is null and f.event_date is not null and current_date >= f.event_date) then 'closed'
+    when coalesce(f.last_seen_at, '-infinity') < (select max(g.last_seen_at) from fights g) then 'off_card'
+  end;
+$$;
+
 create or replace function public.place_pick(p_fight text, p_market text, p_selection text, p_stake integer)
 returns table (pick_id bigint, balance integer, odds numeric)
 language plpgsql security definer set search_path = public as $$
@@ -241,17 +287,10 @@ begin
   if auth.uid() is null then raise exception 'sign in first'; end if;
   select * into f from fights where fight_key = p_fight;
   if not found then raise exception 'unknown fight'; end if;
-  if f.result_winner is not null or (f.starts_at is not null and now() >= f.starts_at)
-     or (f.starts_at is null and f.event_date is not null and current_date >= f.event_date) then
+  if fight_closed(f) = 'closed' then
     raise exception 'Betting is closed for this fight';
   end if;
-  -- A bout the sync job has stopped finding (dropped from its card, or listed
-  -- again under another key) takes no new picks: nothing placed on it now
-  -- could be settled, only refunded when the card starts — a free place to
-  -- park Chang. "Stopped finding" = a later sync stamped other bouts and not
-  -- this one. Compared with the newest stamp, not the clock, so a sync that
-  -- isn't running closes nothing; a bout never stamped is left open.
-  if f.last_seen_at < (select max(g.last_seen_at) from fights g) then
+  if fight_closed(f) = 'off_card' then
     raise exception 'This bout is no longer on the card';
   end if;
   if p_stake is null or p_stake < 1 then raise exception 'invalid stake'; end if;
@@ -299,16 +338,41 @@ $$;
 -- ───────────────────────── People's Scorecard ─────────────────────────
 -- Round picks: a108 a109 even b109 b108. Verdict (round 0): a1 a2 a3 b1 b2 b3
 -- (close / clear / dominant) or draw. 'clear' removes your pick.
+-- Which cards count for a fight, the same way the site offers them: a ONE
+-- fight is scored as a whole (round 0 only); any other fight round by round,
+-- from 1 to its scheduled rounds — and only up to the round it ended in when
+-- it was stopped early (any result with a round that isn't a decision). A
+-- cancelled bout has nothing to score.
+create or replace function public.fan_score_counts(f public.fights, p_round integer)
+returns boolean
+language sql stable as $$
+  select coalesce(f.result_winner is distinct from 'void'
+    and case when f.promotion = 'ONE' then p_round = 0
+             else p_round between 1 and case when f.result_round is not null
+                                                  and f.result_method is distinct from 'Decision'
+                                             then least(f.result_round, f.rounds) else f.rounds end
+        end, false);
+$$;
+
+-- Scoring opens when the event starts (or the fight has a result), as the
+-- site shows it, never for a cancelled bout, and only for rounds the fight
+-- had. Unlike picks, a started bout that is off its card in the latest sync
+-- still takes cards on purpose: on fight day one bad read of the page can
+-- mark a live bout "missing", and fans watching it must not be shut out. A
+-- bout that never took place gets no result, so its cards never make a
+-- decision look like a robbery in the Discord feed.
+-- 'clear' (taking back your own card for a round) always works.
 drop function if exists public.submit_score(text, int, uuid, text);
 create or replace function public.submit_score(p_fight text, p_round int, p_pick text)
 returns void
 language plpgsql security definer set search_path = public as $$
+declare f fights;
 begin
   if auth.uid() is null then raise exception 'sign in first'; end if;
   if p_round = 0 then
-    if p_pick not in ('a1','a2','a3','b1','b2','b3','draw','clear') then raise exception 'invalid verdict'; end if;
+    if p_pick is null or p_pick not in ('a1','a2','a3','b1','b2','b3','draw','clear') then raise exception 'invalid verdict'; end if;
   elsif p_round between 1 and 5 then
-    if p_pick not in ('a108','a109','even','b109','b108','clear') then raise exception 'invalid round score'; end if;
+    if p_pick is null or p_pick not in ('a108','a109','even','b109','b108','clear') then raise exception 'invalid round score'; end if;
   else
     raise exception 'invalid round';
   end if;
@@ -316,16 +380,29 @@ begin
     delete from fan_scores where fight_key = p_fight and round = p_round and user_id = auth.uid();
     return;
   end if;
+  select * into f from fights where fight_key = p_fight;
+  if not found then raise exception 'unknown fight'; end if;
+  if f.result_winner = 'void' then raise exception 'This bout was cancelled, so there is nothing to score'; end if;
+  if fight_closed(f) is distinct from 'closed' then raise exception 'Scorecards open when the event starts'; end if;
+  if not fan_score_counts(f, p_round) then
+    raise exception '%', case when f.promotion = 'ONE' then 'This fight is scored as a whole, not round by round'
+                              else 'This fight has no round ' || p_round end;
+  end if;
   insert into fan_scores (fight_key, round, user_id, pick) values (p_fight, p_round, auth.uid(), p_pick)
   on conflict (fight_key, round, user_id) do update set pick = excluded.pick, updated_at = now();
 end $$;
 
+-- The two fan-vote readers count only cards that fan_score_counts() accepts,
+-- so cards on a cancelled bout, or for a round the fight didn't have (also
+-- one a later result shows it never reached), are left out, whenever they
+-- were saved. Cards saved before the start (only possible before this
+-- version) still count. Nothing is deleted.
 create or replace function public.score_summary(p_fights text[])
 returns table (fight_key text, round smallint, pick text, n bigint)
 language sql stable security definer set search_path = public as $$
   select s.fight_key, s.round, s.pick, count(*)
-  from fan_scores s
-  where s.fight_key = any (p_fights[1:100])
+  from fan_scores s join fights f on f.fight_key = s.fight_key
+  where s.fight_key = any (p_fights[1:100]) and fan_score_counts(f, s.round)
   group by 1, 2, 3;
 $$;
 
@@ -340,8 +417,8 @@ language sql stable security definer set search_path = public as $$
                       when 'a109' then 9  when 'a108' then 8 end) filter (where s.round > 0) as pb,
       count(*) filter (where s.round > 0) as rounds_scored,
       max(s.pick) filter (where s.round = 0) as verdict
-    from fan_scores s
-    where s.fight_key = any (p_fights[1:100])
+    from fan_scores s join fights f on f.fight_key = s.fight_key
+    where s.fight_key = any (p_fights[1:100]) and fan_score_counts(f, s.round)
     group by 1, 2
   )
   select fight_key,
@@ -497,6 +574,24 @@ language sql stable as $$
   select correction_window(f) and coalesce(f.result_changed_at <= now() - interval '12 hours', false);
 $$;
 
+-- Was this pick settled on THIS fight, the one the row describes now? A
+-- pick is settled after its fight has started, so it was — unless the row's
+-- start has since moved more than a day past the moment the pick was
+-- settled. That happens when the same two fighters meet again on a later
+-- card with the same name (every UFC Fight Night is called "UFC Fight
+-- Night") after the first card has left the data files: the rematch can
+-- then be given the old bout's key, the sync job moves the row to the new
+-- date, and the row keeps the first fight's result (so place_pick says
+-- "Betting is closed" — no pick can be made on the rematch). When the
+-- rematch's result is written, that is NOT a correction of the first
+-- fight: the picks settled on the first fight stay as they are.
+create or replace function public.settled_on_this_fight(p public.picks, f public.fights)
+returns boolean
+language sql stable as $$
+  select coalesce(p.settled_at >= coalesce(f.starts_at, f.event_date::timestamp at time zone 'UTC') - interval '1 day',
+                  false);
+$$;
+
 -- What a pick is worth on a result: 'won', 'lost', 'void' (refund) or null
 -- (the result doesn't say enough yet). The ONE place these rules live: the
 -- first settlement and every correction both use it.
@@ -636,6 +731,9 @@ create trigger settlement_log_append_only before update on public.settlement_log
 --     that later becomes 'void', leaves the picks as they are and writes a
 --     'not_corrected' row (and a notice) once — the scrapers refuse to turn
 --     a cancelled bout into a live one, so this is not expected to happen.
+--   * only picks settled on the fight the row describes now
+--     (settled_on_this_fight): a rematch that was given the same key is a
+--     different fight, and its result never touches the first fight's picks.
 --   * the fight's result now differs from the one the pick was settled on
 --     and changed within 14 days of the start (correction_window). If the
 --     correction pays the player out (more than was really added for this
@@ -721,6 +819,7 @@ begin
       and (f.result_winner, f.result_method, f.result_round, f.result_finish)
           is distinct from (p.judged_winner, p.judged_method, p.judged_round, p.judged_finish)
       and correction_window(f)
+      and settled_on_this_fight(p, f)
     for update of p
   loop
     if k.w = 'void' or k.jw = 'void' then
@@ -910,6 +1009,10 @@ create table if not exists public.takes (
 -- corrected result can grade it again. Empty on open takes and on takes
 -- voided because no result ever came.
 alter table public.takes add column if not exists graded_winner text;
+-- When a take was FIRST graded (a later re-grade doesn't move it), the same
+-- way picks keep settled_at: a re-grade only reaches takes graded on the
+-- fight the row describes now (see grade_takes).
+alter table public.takes add column if not exists graded_at timestamptz;
 create table if not exists public.take_votes (
   take_id bigint not null references public.takes (id) on delete cascade,
   user_id uuid not null references auth.users (id) on delete cascade,
@@ -934,11 +1037,16 @@ begin
   if not exists (select 1 from profiles where id = auth.uid()) then raise exception 'Pick a username first'; end if;
   select * into f from fights where fight_key = p_fight;
   if not found then raise exception 'unknown fight'; end if;
-  if f.result_winner is not null or (f.starts_at is not null and now() >= f.starts_at) then
+  -- the same rule as picks (fight_closed): a result, a start time that has
+  -- passed, or with only a date, that date has begun
+  if fight_closed(f) = 'closed' then
     raise exception 'Takes close when the event starts';
   end if;
-  if p_side not in ('a', 'b') then raise exception 'Pick a side'; end if;
-  p_body := btrim(regexp_replace(p_body, '\s+', ' ', 'g'));
+  if fight_closed(f) = 'off_card' then
+    raise exception 'This bout is no longer on the card';
+  end if;
+  if p_side is null or p_side not in ('a', 'b') then raise exception 'Pick a side'; end if;
+  p_body := btrim(regexp_replace(coalesce(p_body, ''), '\s+', ' ', 'g'));
   if char_length(p_body) not between 3 and 140 then raise exception 'Takes are 3-140 characters'; end if;
   if p_body ~* '(https?://|www\.)' then raise exception 'No links in takes'; end if;
   insert into takes (user_id, fight_key, side, body) values (auth.uid(), p_fight, p_side, p_body)
@@ -948,17 +1056,31 @@ begin
   return new_id;
 end $$;
 
+-- A take can be deleted only while it could still be posted: once the event
+-- starts it stays, right or wrong (otherwise a player could delete a take
+-- that turned out wrong in the hours before grade_takes() runs, and keep a
+-- clean record).
 create or replace function public.delete_take(p_take bigint)
 returns void
-language sql security definer set search_path = public as $$
-  delete from takes where id = p_take and user_id = auth.uid() and status = 'open';
-$$;
+language plpgsql security definer set search_path = public as $$
+declare t takes; f fights;
+begin
+  if auth.uid() is null then raise exception 'sign in first'; end if;
+  select * into t from takes where id = p_take and user_id = auth.uid();
+  if not found then raise exception 'Take not found'; end if;
+  select * into f from fights where fight_key = t.fight_key;
+  if t.status <> 'open' or fight_closed(f) = 'closed' then
+    raise exception 'Takes can''t be deleted once the event starts';
+  end if;
+  delete from takes where id = t.id;
+end $$;
 
 create or replace function public.vote_take(p_take bigint, p_up boolean)
 returns void
 language plpgsql security definer set search_path = public as $$
 begin
   if auth.uid() is null then raise exception 'sign in first'; end if;
+  if not exists (select 1 from takes where id = p_take) then raise exception 'Take not found'; end if;
   if exists (select 1 from takes where id = p_take and user_id = auth.uid()) then raise exception 'You cannot vote on your own take'; end if;
   if p_up then insert into take_votes values (p_take, auth.uid()) on conflict do nothing;
   else delete from take_votes where take_id = p_take and user_id = auth.uid(); end if;
@@ -969,6 +1091,8 @@ returns void
 language plpgsql security definer set search_path = public as $$
 begin
   if auth.uid() is null then raise exception 'sign in first'; end if;
+  if not exists (select 1 from takes where id = p_take) then raise exception 'Take not found'; end if;
+  if exists (select 1 from takes where id = p_take and user_id = auth.uid()) then raise exception 'You cannot report your own take'; end if;
   insert into take_reports values (p_take, auth.uid()) on conflict do nothing;
 end $$;
 
@@ -1000,12 +1124,16 @@ $$;
 -- if it came within 14 days of the start (correction_ready); a cancelled
 -- bout ('void') on either side changes nothing. Takes carry no Chang, so
 -- there is nothing to take back and nothing gained by waiting either way.
+-- Like picks (settled_on_this_fight), only a take graded on the fight the
+-- row describes now is graded again: a rematch that was given the same key
+-- (the row's start moved to a later card) is a different fight.
 create or replace function public.grade_takes()
 returns integer
 language plpgsql security definer set search_path = public as $$
 declare first_time integer; again integer;
 begin
-  update takes t set status = take_grade(t.side, f.result_winner), graded_winner = f.result_winner
+  update takes t set status = take_grade(t.side, f.result_winner), graded_winner = f.result_winner,
+                     graded_at = now()
   from fights f
   where f.fight_key = t.fight_key and t.status = 'open' and f.result_winner is not null;
   get diagnostics first_time = row_count;
@@ -1014,7 +1142,9 @@ begin
   where f.fight_key = t.fight_key and t.status <> 'open' and t.graded_winner is not null
     and f.result_winner is not null and f.result_winner is distinct from t.graded_winner
     and 'void' not in (f.result_winner, t.graded_winner)
-    and correction_ready(f);
+    and correction_ready(f)
+    and coalesce(t.graded_at >= coalesce(f.starts_at, f.event_date::timestamp at time zone 'UTC') - interval '1 day',
+                 false);
   get diagnostics again = row_count;
   return first_time + again;
 end $$;
@@ -1033,6 +1163,7 @@ returns boolean
 language sql stable set search_path = public as $$
   select coalesce(
     p.status in ('won', 'lost', 'void') and f.result_winner is not null and f.result_winner <> 'void'
+    and settled_on_this_fight(p, f)
     and (p.market = 'winner' or f.result_winner = 'draw' or f.result_method = 'Draw'
          or (f.result_method is not null and f.result_finish is not null
              and (f.result_round is not null or f.result_finish is false)))
@@ -1086,6 +1217,12 @@ update takes t set graded_winner = f.result_winner
  where f.fight_key = t.fight_key and t.graded_winner is null and f.result_winner is not null
    and ((t.status in ('aged_well', 'aged_badly') and take_grade(t.side, f.result_winner) = t.status)
         or (t.status = 'void' and f.result_winner in ('draw', 'void')));
+-- Takes graded before graded_at existed: graded "now" (when this file is
+-- pasted). Their fights have all started, so a later correction still
+-- grades them again; a rematch that moves the row's start past today
+-- does not.
+update takes set graded_at = now()
+ where graded_at is null and graded_winner is not null and status <> 'open';
 -- A listing that got its result from its flipped twin before this version:
 -- the copy follows the twin from now on. Only where the two agree now.
 update fights o set result_from = t.fight_key
@@ -1121,7 +1258,9 @@ revoke all on function public.fights_stamp(), public.correction_ready(public.fig
   public.correction_window(public.fights),
   public.pick_outcome(text, text, text, text, smallint, boolean), public.pick_payout(text, integer, numeric),
   public.move_balance(uuid, bigint), public.settlement_log_is_append_only(), public.take_grade(text, text),
-  public.settled_on_another_result(public.picks, public.fights)
+  public.settled_on_another_result(public.picks, public.fights),
+  public.fight_closed(public.fights), public.fan_score_counts(public.fights, integer),
+  public.settled_on_this_fight(public.picks, public.fights)
   from public, anon, authenticated;
 grant execute on function public.fight_takes(text[]) to anon, authenticated;
 grant execute on function public.create_league(text), public.join_league(text), public.leave_league(uuid),

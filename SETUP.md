@@ -497,6 +497,108 @@ or ESPN's results for its day.
   that left the list could not be looked up in this run (its page didn't
   load, or no page could be read at all). Nothing was counted against it.
 
+**Closing gaps in what players can ask the database (paste `setup.sql` once more)**
+
+The site only ever asks the database for sensible things, but anyone can
+send it requests by hand: the key the site uses is in the page source. This
+version makes the database itself refuse what the site would never ask.
+Paste `supabase/setup.sql` once more (SQL Editor → New query → Run). There
+is no one-off file and no `select settle_all();` this time, nothing is
+deleted and no balance changes. (Not done the steps above yet? Do those
+first, in their order; their `setup.sql` step is this paste.)
+
+What changes:
+
+- **Fan scorecards** are taken only once the event has started (a bout
+  that drops off a card after the start can still be scored: on fight day
+  one bad read of a page must not shut fans out of a live fight), never
+  for a cancelled bout, and only for rounds the fight had (a ONE fight is
+  scored as a whole; a fight stopped in round 2 has no round 3). Cards
+  saved earlier on a cancelled bout, or for a round the fight didn't
+  have, stay in the table but no longer count in the fan vote or the
+  Discord feed's "robbery" tag. A card saved before its event started
+  (possible before this version) still counts. On the site a turned-down card says why ("Saved on
+  this device — scorecards open when the event starts").
+- **Hot Takes** can't be deleted once the event has started (before, a take
+  that turned out wrong could be deleted in the hours before it was
+  graded). Posting a take follows the same rules as a pick: closed at the
+  start (or, with only a date, when that day begins), and not on a bout
+  that is off its card. You can't report your own take.
+- **Usernames:** a name that is another account's username-and-password
+  login can't be taken, even before that account has saved it. Signing in
+  was never at risk: the sign-in form turns the name into the hidden login
+  address and the password decides; the shown username plays no part.
+- **Picks** are refused on a bout the sync job has never found on its card
+  (the site already showed it closed).
+- **A rematch under an old key:** if the same two fighters meet again on a
+  later card with the same name (two "UFC Fight Night"s) after the first
+  card has left the data files, the rematch can get the first bout's key.
+  Before this version the rematch's result would have settled the first
+  fight's picks *again* (and graded its Hot Takes again). Now those picks
+  and takes stay as they were. The rematch
+  itself takes no picks on the site's database ("Betting is closed") —
+  guests can still pick it.
+- **Usernames are public, account ids no longer:** the public key could read
+  every account's id and sign-up time from the usernames table; now only
+  the usernames.
+
+To check, once, that no username taken before this version is another
+account's password login (usually it shows nothing), run:
+
+```sql
+select p.username, u.email as password_login_of_another_account
+  from public.profiles p
+  join auth.users u on lower(u.email) = lower(p.username) || '@users.pickafight.now'
+ where u.id <> p.id;
+```
+
+If it lists a name, the password account with that login can't save a
+username until the other player picks a different one; nothing else is
+affected, and you can ask that player to rename.
+
+---
+
+# When picks on a card close
+
+Picks on a card close when its first bout starts. Nothing to do by hand;
+this is what the site does and what the yellow notes mean.
+
+- **ONE cards** now close at the start time printed on the event's own
+  page on onefc.com, not at 00:00 UTC on the day as before. A Friday Fights
+  card in Bangkok closes at 11:30 UTC (18:30 there) instead of 00:00 UTC, so
+  picks stay open most of fight day. A page with two cards on it ("ONE
+  Friday Fights 181 & The Inner Circle 41") closes at the start of the
+  earlier card. A page that gives no time closes at 00:00 UTC, as before.
+- **UFC cards** close at the earliest start ESPN gives for the card or any
+  of its bouts. A bout listed more than 6 hours before the card is taken
+  for a mistake in ESPN's feed and its time is left out ("UFC start time
+  not used", yellow). The "card is over" rules (a bout with no winner after
+  12 hours, bouts missing from a finished card) still count from ESPN's
+  time for the card, not from an earlier first bout.
+- **Once a card has closed it stays closed**, whatever the page says later.
+  Only a card moved to another day gets its new time.
+- The same moment is sent to the database, where it also decides when
+  scorecards open and starts the 14 days for corrected results and the
+  10-day refund rule. A card that had already started when this came in
+  keeps the moment it closed at, so nothing changes for cards already fought.
+- **"ONE start time moved"** or **"UFC start time moved"** (yellow, in the
+  daily run): the source has changed a card's start by more than 3 hours.
+  The new time is used. Check the event page: if the time there is later
+  than the real first bout, people could pick a bout that has already begun.
+- **"ONE start time not used"**: the page's times don't fit its date, so
+  the card closes at 00:00 UTC on its day. The same note comes when a card
+  that is no longer on onefc.com's events list (this usually happens on
+  fight day) is read again and its page now shows another day, even just
+  one day later or earlier: the card keeps its saved day, the page's time
+  is not used, and the card closes at 00:00 UTC on its saved day (or at its
+  saved start, if that was earlier). Check the date on the event page.
+  A card still on the events list whose page moves to another day is taken
+  as postponed: it gets the new day and the new time, with no note, and
+  picks on it open again until then.
+- **"ONE page read the old way"**: the event page had no bout blocks, so
+  its bouts were paired by the order of the fighter links. Compare the card
+  on the site with onefc.com; the page layout has probably changed.
+
 ---
 
 # When the daily run says "Not saved"
@@ -538,3 +640,105 @@ is nothing to do and no way to take the repeat back; it happens once and
 then stops. A yellow note "Discord posts may repeat once" marks such a run.
 
 The job never force-pushes, so it cannot remove anyone's commits from `main`.
+
+---
+
+# Preview pages and search engines
+
+Every daily run writes, besides the app page:
+
+- `previews/<card>.html` — one page per card, with every bout;
+- `previews/fights/<fighter>-vs-<fighter>-prediction.html` — a page for
+  the main event and the co-main event of each upcoming card;
+- `previews/index.html` — the list of all previews;
+- `sitemap.xml` and `robots.txt` — for search engines.
+
+Nothing here needs doing by hand day to day.
+
+**A page keeps its address for good (nothing to do by hand)**
+
+A page gets its address the first time it is written, from the card's title
+(or the two fighters' names), and keeps it from then on — also when the card
+is renamed (a new opponent in the headline, a subtitle added) or a name is
+spelled differently. The addresses are remembered in
+`data/preview_pages.json`, which the daily run saves with the data. Do not
+edit or delete that file. If it is ever lost, the cards that are in the data
+files get the address their title gives them again (the same one, unless
+they were renamed). No page is deleted, but a page can be written over: an
+older card's page whose title a new card has too (a rematch, say) then
+shows the new card. So if it is lost, restore it from its history the same
+way as a damaged one (below) rather than letting the run start afresh.
+
+Two cards with the same title get one page each: the second one's address
+has its date added (`ufc-fight-night-2027-01-16.html`).
+
+**Pages stay after the card**
+
+A link to a preview page that was shared once (on Discord, in a search
+result) keeps working:
+
+- When a card is over, its pages stay and show the results. A bout that was
+  cancelled keeps its page, which says "Bout cancelled"; a bout off the card
+  for now says so.
+- A card that was called off says "Cancelled", one the source no longer
+  lists says "Off the schedule for now".
+- Two weeks after its date a card leaves the data file. Its pages stay, built
+  from a copy of the finished card kept in `data/preview_pages.json` (that
+  file grows by a few kilobytes per card — about a megabyte a year).
+- A card that disappears from the data before it is over is left exactly as
+  it was, and the run shows a yellow note **"Preview page left as it was"**
+  once. If the card comes back, nothing happened. If it is still gone two
+  weeks after its date (or two weeks after it disappeared, for a card
+  without a date), its page and its matchup pages become small pages that
+  send visitors on to the list of all previews, and leave the sitemap.
+- A red run with the error **"Preview page memory damaged"** (and a yellow
+  note **"Preview page memory unreadable"** in the previews step) means
+  `data/preview_pages.json` was damaged (edited by hand, say). Everything
+  else in the run still works: the data is saved, picks are settled and
+  Discord posts as usual. The daily run then leaves that file exactly as it
+  is, writes no preview page at all, and
+  leaves every preview page that is already there, the list of previews and
+  `sitemap.xml` alone too. So meanwhile results do not show on the preview
+  pages, a new card gets no preview page yet, and the homepage and Discord
+  posts link the list of all previews instead of a card's own page (a
+  Discord post made then keeps that link). The run is red and the note comes
+  back on every run until the file is fixed. Meanwhile the copies of cards
+  that finish are kept in `data/preview_pages_held.json` (do not edit or
+  delete it; it goes by itself after the restore). To fix it
+  on GitHub: open `data/preview_pages.json` → **History**, open the last
+  version before the damage → **Raw**, select all and copy. Then go back to
+  the file, click the pencil (Edit), select all, paste, and **Commit
+  changes**. (The daily runs do not change the file while it is damaged, so
+  that version is still the right one.) The next run carries on from there:
+  it brings every page up to date, gives the new cards their pages, and
+  takes the kept copies over. Restore it soon all the same: until then no
+  result and no new card shows on the preview pages.
+
+**Once, by hand: tell Google about the site**
+
+1. Open https://search.google.com/search-console and sign in with the Google
+   account you want to own the site's search data.
+2. **Add property → Domain**, type `pickafight.now`. Google shows a TXT
+   record; add it in your domain's DNS settings (where you bought the
+   domain) and press **Verify**. It can take an hour to be seen.
+3. In the new property: **Sitemaps** → enter `sitemap.xml` → **Submit**.
+   Google reads it again by itself from then on; `robots.txt` also points
+   to it, so other search engines find it too.
+4. Optional: https://www.bing.com/webmasters → **Import from Google Search
+   Console** does the same for Bing.
+
+**Once, by hand: check the GitHub Pages settings**
+
+In the repository: **Settings → Pages**. "Custom domain" must say
+`pickafight.now` (the run also writes it into the `CNAME` file), and
+**Enforce HTTPS** must be ticked, so every page is reached at its one
+`https://pickafight.now/...` address. If people may type
+`www.pickafight.now`, add a DNS record at your domain: `www` as a CNAME to
+`<your GitHub user name>.github.io` — GitHub then sends www visitors to the
+plain address.
+
+**If you change `site_url` in `site_config.json`**
+
+Every page, its canonical address, the sitemap and `robots.txt` follow on the
+next run. Search engines treat the new domain as a new site: add it in
+Search Console as above and submit its sitemap.

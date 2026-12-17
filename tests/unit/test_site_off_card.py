@@ -140,7 +140,7 @@ process.stdout.write(JSON.stringify({out, balance}));
 
 def place(ev, ids):
     source = guest_side.TEMPLATE.read_text(encoding="utf-8")
-    names = ("payoutFor", "esc", "hashName", "genOdds", "fightKey", "pickSide", "mapFight", "findFight", "eventLocked",
+    names = ("payoutFor", "esc", "unesc", "hashName", "genOdds", "fightKey", "pickSide", "mapFight", "findFight", "eventLocked",
              "selectWinner", "selectMarket", "placeBet")
     script = _PLACE_DRIVER % "\n".join(guest_side.js_function(name, source) for name in names)
     return guest_side.run_node(script, {"events": [ev], "ids": ids})
