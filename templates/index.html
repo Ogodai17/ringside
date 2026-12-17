@@ -507,6 +507,9 @@ function mapFight(f,ev){
     methods, rounds,
     distance:["Goes the distance","Doesn't go the distance"],
     result: f.result||null,
+    // When the card starts (ms), for the 14 days in which a corrected
+    // result still settles a saved pick again (correctBet). NaN if unknown.
+    startsAt: Date.parse(ev.start || (/^\d{4}-\d{2}-\d{2}$/.test(ev.date||'') ? ev.date+'T00:00:00Z' : '')),
     // "Off the card for now": the bout is kept in the data file, but the
     // source has stopped showing it (f.missing) or its whole card (ev.unlisted).
     // Nothing is refunded yet and it may come back, so it stays on the page —
@@ -538,62 +541,125 @@ function mapEvent(ev,idx){
 }
 
 /* ── Auto-resolve bets when results come in ── */
+/* What a guest pick is worth on a result: {result:'won'|'lost'|'void', payout}
+   ('void' = stake back), or null when the result doesn't say enough yet.
+   The same rules as signed-in picks (pick_outcome in supabase/setup.sql),
+   and the one place they live on the site: the first settlement and a
+   correction both use it. */
+function judgeBet(bet, fight, r){
+  const market = bet.type || bet.market;
+  const refund = {result:'void', payout:bet.stake};
+  // Bout cancelled ('void'), or it ended with no winner — a draw or a No
+  // Contest, both written as winner 'draw': every pick is refunded.
+  if(r.winner==='void' || r.winner==='draw') return refund;
+  // UFC data can say "finished in round N" without saying KO vs submission.
+  const isDecision = r.method==='Decision';
+  const isFinish = r.finish===true || (!!r.method && !isDecision && r.method!=='Draw');
+  const known = r.method || r.finish!==undefined && r.finish!==null;
+  if(market!=='winner' && !known) return null;     // not enough info yet
+  if(market==='method' && !r.method) return refund; // finish type unknown: refund
+  let won = false;
+  if(market==='winner'){
+    // Not on either fighter by any name we know: leave it open rather
+    // than call it lost on a guess.
+    const side = pickSide(bet,fight);
+    if(!side) return null;
+    won = r.winner===side;
+  } else if(market==='method'){
+    won = bet.pick===r.method;
+  } else if(market==='round'){
+    won = isFinish && !!r.round && bet.pick===`Rd ${r.round}`;
+  } else if(market==='distance'){
+    won = (bet.pick==='Goes the distance' && isDecision) || (bet.pick==="Doesn't go the distance" && isFinish);
+  }
+  return won ? {result:'won', payout:payoutFor(bet.stake, bet.odds)} : {result:'lost', payout:0};
+}
+/* The parts of a result a pick is judged on — [winner, method, round,
+   finish] — as one string: a saved pick keeps it (bet.judged) to notice
+   when the result is corrected later. A result without "finish" (ONE's)
+   gets it from the method, as the database does (scraper/sync_db.py). */
+function resultSig(r){
+  const fin = r.finish ?? (r.method ? (r.method!=='Decision' && r.method!=='Draw') : null);
+  return JSON.stringify([r.winner??null, r.method??null, r.round??null, fin]);
+}
+/* A saved pick that was settled on a result that has since changed is
+   settled again — the same rules as for signed-in picks (settle_all in
+   supabase/setup.sql):
+   - only within 14 days of the card's start;
+   - never on a cancelled bout, either way round: a pick refunded because
+     the bout was called off stays refunded;
+   - never when something known has gone missing (a method or finish back
+     to empty, or the round of a finish): that's a hiccup, not a correction;
+   - the balance moves by the new payout minus what this pick has really
+     paid so far (bet.paid), never below 0, so a result that flips back and
+     forth can't pay twice.
+   A pick saved before picks remembered their result (no bet.judged) is
+   checked against the result as it is now: if it agrees, the result is
+   remembered and nothing changes; if not, it is settled again, except a
+   method pick whose method is no longer known.
+   Returns true when the pick changed (and needs saving). */
+function correctBet(bet, fight, r){
+  const sig = resultSig(r);
+  if(bet.judged===sig) return false;
+  const DAYS = 14;
+  if(!(Number.isFinite(fight.startsAt) && Date.now() - fight.startsAt <= DAYS*86400000)) return false;
+  // Settled more than a day before this fight's start? Then it was settled on
+  // an earlier fight that had the same key (the same two fighters again on a
+  // later card with the same name): this result is not a correction of it.
+  if(Number.isFinite(bet.settled) && bet.settled < fight.startsAt - 86400000) return false;
+  const market = bet.type || bet.market;
+  let was = null;
+  if(typeof bet.judged==='string'){ try{ was = JSON.parse(bet.judged); }catch(e){ return false; } }
+  if(!Array.isArray(was) && bet.judged!==undefined) return false;
+  if(was){
+    const [w, m, rd, fin] = was, [, mNow, rdNow, finNow] = JSON.parse(sig);
+    if(w==='void' || r.winner==='void') return false;
+    const finishNow = finNow===true || mNow==='KO/TKO' || mNow==='Submission';
+    if(r.winner!=='draw' && ((m!=null && mNow==null) || (fin!=null && finNow==null)
+       || (rd!=null && rdNow==null && finishNow))) return false;
+  } else if(r.winner==='void' && bet.result!=='void'){
+    return false;
+  }
+  const j = judgeBet(bet, fight, r);
+  if(!j) return false;
+  if(j.result===bet.result && j.payout===bet.payout){ bet.judged = sig; return true; }
+  if(!was && market==='method' && !r.method) return false;
+  const paid = Number.isFinite(bet.paid) ? bet.paid : (Number(bet.payout)||0);
+  const before = balance;
+  balance = Math.max(0, balance + j.payout - paid);
+  bet.paid = paid + (balance - before);
+  bet.result = j.result; bet.payout = j.payout; bet.won = j.result==='won';
+  bet.judged = sig; bet.corrected = Date.now();
+  return true;
+}
 function resolveResults(){
   if(user) return;   // the server settles signed-in picks
   let changed = false;
   const all = events.flatMap(ev=>ev.fights);
   bets.forEach(bet=>{
-    if(bet.resolved) return;
     // Picks saved before fight IDs became stable: re-link them by matchup name
     if(typeof bet.fightId==='number'){
+      if(bet.resolved) return;
       const f = all.find(x=>`${x.a.name} vs ${x.b.name}`===bet.label);
       if(!f) return;
       bet.fightId = f.id; changed = true;
     }
     const fight = all.find(f=>f.id===bet.fightId);
     if(!fight || !fight.result) return;
-    const r = fight.result;
-    const market = bet.type || bet.market;
-    // Bout cancelled ('void'), or it ended with no winner — a draw or a No
-    // Contest, both written as winner 'draw': refund every pick, as the
-    // server does for signed-in players (settle_all in supabase/setup.sql).
-    if(r.winner==='void' || r.winner==='draw'){
-      bet.resolved = true; bet.result = 'void'; bet.payout = bet.stake;
-      balance += bet.stake; changed = true; return;
+    if(bet.resolved){
+      if(correctBet(bet, fight, fight.result)) changed = true;
+      return;
     }
-    // UFC data can say "finished in round N" without saying KO vs submission.
-    const isDecision = r.method==='Decision';
-    const isFinish = r.finish===true || (!!r.method && !isDecision && r.method!=='Draw');
-    const known = r.method || r.finish!==undefined && r.finish!==null;
-    if(market!=='winner' && !known) return;          // not enough info yet
-    if(market==='method' && !r.method){              // finish type unknown: refund
-      bet.resolved = true; bet.result = 'void'; bet.payout = bet.stake;
-      balance += bet.stake; changed = true; return;
-    }
-    let won = false;
-    if(market==='winner'){
-      // Not on either fighter by any name we know: leave it open rather
-      // than call it lost on a guess.
-      const side = pickSide(bet,fight);
-      if(!side) return;
-      won = r.winner===side;
-    } else if(market==='method'){
-      won = bet.pick===r.method;
-    } else if(market==='round'){
-      won = isFinish && !!r.round && bet.pick===`Rd ${r.round}`;
-    } else if(market==='distance'){
-      won = (bet.pick==='Goes the distance' && isDecision) || (bet.pick==="Doesn't go the distance" && isFinish);
-    }
+    const j = judgeBet(bet, fight, fight.result);
+    if(!j) return;
     bet.resolved = true;
-    bet.won = won;
-    bet.result = won ? 'won' : 'lost';
-    if(won){
-      const payout = payoutFor(bet.stake, bet.odds);
-      balance += payout;
-      bet.payout = payout;
-    } else {
-      bet.payout = 0;
-    }
+    bet.won = j.result==='won';
+    bet.result = j.result;
+    bet.payout = j.payout;
+    bet.paid = j.payout;            // what this pick has really added to the balance
+    bet.judged = resultSig(fight.result);
+    bet.settled = Date.now();       // when it was first settled (see correctBet)
+    balance += j.payout;
     changed = true;
   });
   if(changed){ save(); updateBal(); }
@@ -1364,7 +1430,14 @@ async function submitPick(id, round, pick){
   try{
     await rpc('submit_score',{p_fight:id, p_round:round, p_pick:pick});
     setTimeout(()=>{ delete loadedFor[id]; loadCommunity(events[activeEventIdx], true); }, 400);
-  }catch(e){ showToast('Saved on this device — fan scores are offline right now'); }
+  }catch(e){
+    // The database says plainly why it turned a card down (the event hasn't
+    // started yet, the bout was cancelled, a round the fight didn't have);
+    // anything else is the connection.
+    const m = e?.message||'';
+    const why = /^(Scorecards open|This bout was cancelled|This fight )/.test(m) ? m[0].toLowerCase()+m.slice(1) : 'fan scores are offline right now';
+    showToast(`Saved on this device — ${why}`);
+  }
 }
 const loadedFor = {};
 async function loadCommunity(ev, force){

@@ -103,7 +103,8 @@ never need to edit this file, but you can read it:
   webhooks have it. If one server's webhook fails, only that server gets the
   post on the next run; the servers that already have it get nothing twice.
 - An event is filed under where it comes from (its onefc.com page or its ESPN
-  number), so it is not announced again when it is renamed. If the feed
+  number), so it is not announced again when it is renamed. When onefc.com or
+  ESPN moves a card to a new address, it stays filed under the first one. If the feed
   can't read that from the event's link (no link, or a link written in a
   new way), it files the event under its title and day instead. The worst
   that can do is announce a renamed event once more; it never hides one.
@@ -205,6 +206,115 @@ normal payouts keep working on the old setup.
 - A bout that has left its card takes no new picks ("This bout is no longer
   on the card").
 
+**When a result is corrected (paste `setup.sql` once more)**
+
+Sources put results right now and then: a winner swapped (ONE Friday Fights
+180, Caliskan v Onodera, was first written the wrong way round), a method or
+round corrected, a win overturned to a No Contest, or a method that was
+unknown filled in later. Picks used to be settled once, on the first result,
+and never again. From this version on they are settled again.
+
+*First:* if you have not yet done the safety-net steps above (the two
+one-off files, **then** `setup.sql`, then `select settle_all();`), do those,
+in that order. Their `setup.sql` step is this paste, so don't paste it
+again; just look at what it shows at the end (see the next paragraph). Pasting
+`setup.sql` before the one-off files refunds picks the repair was meant to
+move, and a refund can't be undone. If GitHub Actions shows a yellow note
+naming the one-off files, that note is the one to follow.
+
+*What you do, once (safety-net steps already done):* paste the current [`supabase/setup.sql`](supabase/setup.sql)
+into Supabase → **SQL Editor → New query → Run**, and look at what the editor
+shows at the end. Usually "Success. No rows returned": then that's all (no
+`select settle_all();` needed). If it shows a list of picks, read "Picks
+settled before a correction" below. Do it as soon as this version is on
+`main`, ideally before its first daily run: the first runs fill in the method
+for ten UFC bouts of the last two weeks whose method was unknown (UFC Fight
+Night of 5 December and UFC 335), and only a change the database sees
+*after* the paste is settled again. Until you paste it, every sync shows a
+yellow "Database setup is out of date" note; everything else keeps working
+as before.
+
+*What players see when a result is corrected:*
+
+- Each pick on that fight comes to show what it is worth on the new result:
+  a "won" pick that was wrong becomes "lost" and its winnings are taken back;
+  a "lost" pick that was right becomes "won" and is paid; a refund on a draw
+  or No Contest that turns out to have a winner is settled as won or lost
+  (and the other way round).
+- **Taking winnings back happens at once**, in the same run that brings the
+  corrected result to the site. If it waited, a player could see the new
+  result on the site and spend the winnings on another pick first, where
+  they could no longer be taken back.
+- **Paying out waits** until the new result has stood for **12 hours**, so
+  it is normally the next day's run that pays. Until then the pick shows
+  "lost" next to a result that says it was right. If the source gets it
+  wrong and puts it right again the same day, the winnings taken back are
+  paid back the same way, 12 hours later: exactly what was taken.
+- Only within **14 days** of the fight. After that, a pick stays as it is.
+- Winnings are taken back only as far as the player's balance goes — never
+  below 0. What couldn't be taken back is written down (see below) and not
+  chased. If the result later flips back, the player is paid only what was
+  really taken, so no one is paid twice.
+- Never touched: a pick refunded by the safety net because no result came
+  (refunds are final), and anything on a bout the scrapers cancelled.
+  Nothing happens either when a result loses something it knew (a method
+  that goes back to "unknown"): that is a hiccup in the source, not a
+  correction.
+- The leaderboard's won/settled counts, the profile stats and streaks
+  follow the corrected picks. League tables count a pick in the week it was
+  *first* settled, so a correction can change last week's numbers, not this
+  week's. A player whose balance drops below 300 can claim the daily top-up,
+  as always.
+- Hot Takes are graded again the same way (aged well ↔ aged badly).
+- Visitors who aren't signed in get the same in their own browser, the next
+  time they open the site within the 14 days (without the 12-hour wait —
+  their balance lives only in their browser).
+- Discord does not post the change. The GitHub Actions run shows a blue
+  note "ONE result corrected" / "UFC result corrected" naming the bout and
+  both results, so you can tell players if it matters.
+
+*To see why a balance is what it is:* every settlement, refund and
+correction is a row in the `settlement_log` table (Supabase → **Table
+Editor**, or SQL: `select * from settlement_log where fight_key = 'f2jpxib'
+order by at;` — FF180, once you have run the one-off below; for any other
+fight, put its key from `data/events.json` / `data/ufc_events.json`).
+`balance_change` is what the balance really moved by; `shortfall` is
+winnings a correction could not take back. Players can't see this table. The
+log starts with this version: a pick settled before it shows only what
+happened to it since.
+
+**Picks settled before a correction (once, if the paste lists any)**
+
+Before this version a pick was settled once and never again, so a result
+corrected *before* you paste this version left its picks settled the wrong
+way. The known case is ONE Friday Fights 180, Caliskan v Onodera (key
+`f2jpxib`, 27 November): first written as a win for Onodera, put right as a
+win for Caliskan on 30 November. The Onodera picks were paid, the Caliskan
+picks lost. The database will **not** settle these again by itself: it only
+acts on a change it sees itself, within 14 days of the fight, and this one
+is older. Nothing moves money until you decide to.
+
+So the paste of `setup.sql` ends by **listing** such picks: the fight, the
+result now, the pick, what it was settled as (`settled_as`, `payout`) and
+what it should be (`should_be`). Only certain cases are listed (a real
+result that says everything the pick needs); a cancelled bout or a result
+that has lost its method is left alone.
+
+If the list is not empty and you want those picks put right, run
+[`supabase/oneoff/2026-12-16-resettle-picks-settled-before-a-correction.sql`](supabase/oneoff/2026-12-16-resettle-picks-settled-before-a-correction.sql)
+(SQL Editor → New query → Run). It settles exactly the listed picks on the
+result as it is now, the way a correction does: a player who should have won
+is paid; a player paid by mistake has the winnings taken back, only as far
+as the balance goes (never below 0; the rest is written down as
+`shortfall`). Every change is a row in `settlement_log`, and the file shows
+one line per pick it changed. Hot Takes on those fights are graded again
+too. **Paying out and taking back can't be undone**, so read the list
+first. Running the file twice changes nothing more, and pasting `setup.sql`
+again afterwards shows an empty list.
+
+If you'd rather leave them, do nothing: the list just shows again each time
+you paste `setup.sql`.
+
 **Fights keep their key (nothing to do by hand)**
 
 Every pick is stored against its fight's *key*, a short code like `fqc937o`.
@@ -240,7 +350,10 @@ data files the key the database already has for it.
 - A yellow note "card found under a new address" means onefc.com (or ESPN)
   now has a card at a different address than the one it was saved from. The
   card was recognised by its day and its bouts instead, and every bout keeps
-  its key. Nothing to do, as long as it really is the same card.
+  its key. The card also keeps the address it was first saved under (as
+  "first_source_id" in the data file), so the Discord feed knows it is the
+  card it already announced and does not post it again. Nothing to do, as
+  long as it really is the same card.
 - A yellow note "fight key already in use" means a new bout would have got
   the key of another fight and was given a different one. **One or two of
   them** are as it should be (the same two fighters meeting again on a card
@@ -275,9 +388,11 @@ when a newly announced card pushed it out of the first four.) Now:
   reader needs a look.
 - A finished card stays in the file for 14 days after its date, whatever
   the source lists (a UFC card used to leave as soon as two newer ones had
-  finished). As long as one of its bouts has no result, it is read again on
-  every run, so a late result or a correction still arrives and is paid
-  out. After 14 days it leaves the file; by then the safety net has
+  finished). It is read again on every run for those 14 days, also once
+  every bout has its result, so a late result or a correction still
+  arrives and is paid out (see "When a result is corrected"). That costs
+  one or two extra page requests per run. After 14 days it leaves the
+  file; by then the safety net has
   refunded anything still open. ESPN's two latest finished cards stay on
   the site however old they are, as before.
 - A card that hasn't started and that the source no longer lists: see the
@@ -382,6 +497,65 @@ or ESPN's results for its day.
   that left the list could not be looked up in this run (its page didn't
   load, or no page could be read at all). Nothing was counted against it.
 
+**Closing gaps in what players can ask the database (paste `setup.sql` once more)**
+
+The site only ever asks the database for sensible things, but anyone can
+send it requests by hand: the key the site uses is in the page source. This
+version makes the database itself refuse what the site would never ask.
+Paste `supabase/setup.sql` once more (SQL Editor → New query → Run). There
+is no one-off file and no `select settle_all();` this time, nothing is
+deleted and no balance changes. (Not done the steps above yet? Do those
+first, in their order; their `setup.sql` step is this paste.)
+
+What changes:
+
+- **Fan scorecards** are taken only once the event has started (a bout
+  that drops off a card after the start can still be scored: on fight day
+  one bad read of a page must not shut fans out of a live fight), never
+  for a cancelled bout, and only for rounds the fight had (a ONE fight is
+  scored as a whole; a fight stopped in round 2 has no round 3). Cards
+  saved earlier on a cancelled bout, or for a round the fight didn't
+  have, stay in the table but no longer count in the fan vote or the
+  Discord feed's "robbery" tag. A card saved before its event started
+  (possible before this version) still counts. On the site a turned-down card says why ("Saved on
+  this device — scorecards open when the event starts").
+- **Hot Takes** can't be deleted once the event has started (before, a take
+  that turned out wrong could be deleted in the hours before it was
+  graded). Posting a take follows the same rules as a pick: closed at the
+  start (or, with only a date, when that day begins), and not on a bout
+  that is off its card. You can't report your own take.
+- **Usernames:** a name that is another account's username-and-password
+  login can't be taken, even before that account has saved it. Signing in
+  was never at risk: the sign-in form turns the name into the hidden login
+  address and the password decides; the shown username plays no part.
+- **Picks** are refused on a bout the sync job has never found on its card
+  (the site already showed it closed).
+- **A rematch under an old key:** if the same two fighters meet again on a
+  later card with the same name (two "UFC Fight Night"s) after the first
+  card has left the data files, the rematch can get the first bout's key.
+  Before this version the rematch's result would have settled the first
+  fight's picks *again* (and graded its Hot Takes again). Now those picks
+  and takes stay as they were. The rematch
+  itself takes no picks on the site's database ("Betting is closed") —
+  guests can still pick it.
+- **Usernames are public, account ids no longer:** the public key could read
+  every account's id and sign-up time from the usernames table; now only
+  the usernames.
+
+To check, once, that no username taken before this version is another
+account's password login (usually it shows nothing), run:
+
+```sql
+select p.username, u.email as password_login_of_another_account
+  from public.profiles p
+  join auth.users u on lower(u.email) = lower(p.username) || '@users.pickafight.now'
+ where u.id <> p.id;
+```
+
+If it lists a name, the password account with that login can't save a
+username until the other player picks a different one; nothing else is
+affected, and you can ask that player to rename.
+
 ---
 
 # When the daily run says "Not saved"
@@ -395,16 +569,19 @@ again, up to four times. Two things can still stop it, and the run then
 turns red:
 
 - **"Not saved — could not push"**: GitHub could not be reached, or `main`
-  kept changing. Nothing to do; the next run builds the files again. The
-  rest of the run still happened with the fresh data: the database was
-  synced and picks were settled. Only the Discord post waits for the next
-  run that saves cleanly, so that a results post never links to a site that
-  does not show the results yet.
+  kept changing. Nothing to do; the next run builds the files again. This
+  run does **not** sync the database, settle picks or post to Discord: the
+  next run starts from the older files on `main`, and a payout or refund
+  made from data that never reached the site can't be taken back (a bout
+  this run cancelled and refunded could be back on the site the next day,
+  still open). A yellow note "Picks not settled in this run" says so. The
+  next run that saves cleanly does all of it. If you see it on every run,
+  picks are not being settled in the meantime — ask for help.
 - **"Not saved — the branch has a different version"**: while the run was
   working, one of the very files it writes (a data file, a built page) was
   changed on `main` by someone else. The run does not overwrite that change
   and does not try to blend the two versions. Its own version will never be
-  on the site, so in this one case it also does **not** sync the database,
+  on the site, so it does **not** sync the database,
   settle picks or post to Discord: a payout or a refund can't be taken
   back, and it should not be made from data the site never shows. A yellow
   note "Picks not settled in this run" says so. Nothing to do; the next run

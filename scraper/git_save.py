@@ -43,8 +43,8 @@ Exit code: 0 = saved, or there was nothing to save.
            2 = the branch has a different version of the same file (NOT saved).
 
 Inside GitHub Actions the same answer is also handed to the workflow as the
-step's "result" (ok / not-pushed / clash), so a later step can tell the two
-kinds of "not saved" apart: after a clash the workflow does not sync the
+step's "result" (ok / not-pushed / clash), so the last step can tell the two
+kinds of "not saved" apart. After either one the workflow does not sync the
 database (see .github/workflows/scrape.yml).
 """
 

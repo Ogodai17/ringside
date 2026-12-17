@@ -620,8 +620,8 @@ def main():
     #   * a finished card stays for 14 days after its start, however many
     #     newer cards have finished since (with --max-completed 2 a card used
     #     to leave after two more — UFC 334 left with Medić v Holland still
-    #     without a result). It is read again for as long as one of its bouts
-    #     has no result;
+    #     without a result). It is read again on every run for those 14 days,
+    #     so a late result or a corrected one reaches the file;
     #   * a card that hasn't started and is gone from ESPN's calendar is kept
     #     and looked for on the scoreboard of its day. Found there: nothing
     #     happened. ESPN answers and it is not there: counted, and after
@@ -645,10 +645,13 @@ def main():
         if start <= now:
             if (now - start).total_seconds() > off_card.KEEP_DAYS * 86400:
                 continue    # more than 14 days old: leaves the file
-            if all(f.get("result") for f in old.get("fights") or []):
-                results.append(old)     # every bout has its result; kept as saved
-                continue
-            print(f"\n  [kept, a bout still has no result] {title} ({old.get('date')})")
+            # Read again on every run while it is in the file, also once every
+            # bout has its result: ESPN corrects results now and then, and the
+            # database settles picks again on a correction that comes within
+            # 14 days of the fight. Usually the last --max-completed cards
+            # above cover those 14 days; this costs one request more per run
+            # only when there were more cards in that time.
+            print(f"\n  [finished in the last 14 days, read again] {title} ({old.get('date')})")
             parsed, _found, _answered = read_card(entry)
             if parsed:
                 read += 1

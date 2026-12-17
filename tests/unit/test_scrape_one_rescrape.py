@@ -433,26 +433,28 @@ def with_results(ev):
 
 
 def test_recheck_windows(tmp_path, pages, one_today):
-    """Re-read for 4 days; after that keep as saved until 14 days — once
-    every bout has its result — then drop; events the upcoming list already
-    covered this run are skipped."""
+    """Every finished card is read again on every run for 14 days — also
+    once every bout has its result, so a result the page corrects still
+    reaches the file (it used to be 4 days); then it is dropped. Events the
+    upcoming list already covered this run are skipped."""
     listed = saved_card("onefightnight50")
     fresh = saved_card("one-friday-fights-182", status="completed")   # 3 days old on the 14th
     settled = with_results(saved_card("one-friday-fights-181", status="completed"))  # 10 days old
     ancient = saved_card("one-samurai-6", status="completed", date="2026-11-29")  # 15 days old
-    asked = pages({fresh["url"]: load_one_html("one-friday-fights-182")})
+    asked = pages({fresh["url"]: load_one_html("one-friday-fights-182"),
+                   settled["url"]: load_one_html("one-friday-fights-181")})
     one_today("2026-12-14")
     out = write_saved(tmp_path, listed, fresh, settled, ancient)
     kept = scrape.recheck_recent_events(out, scraped_urls={listed["url"]})
     assert [e["name"] for e in kept] == [fresh["name"], settled["name"]]
-    assert asked == [fresh["url"]]                 # only the recent one is fetched
-    assert kept[1] == stamped(settled)             # older one is passed through, each bout with its key
+    assert asked == [fresh["url"], settled["url"]]  # both recent ones are read; the 15-day-old one is not
+    assert keys(kept[1]) == keys(stamped(settled))  # each bout keeps its key
 
 
 def test_recheck_keeps_reading_an_older_card_while_a_bout_has_no_result(tmp_path, pages, one_today):
     """FF181 ten days on, one bout still without a result (a late result, or
-    one the page corrected): its page is read again, although it is past the
-    four days — and the result arrives. From then on it is kept as saved."""
+    one the page corrected): its page is read again and the result arrives.
+    The card is read again on the next run too (14 days in all)."""
     slug = "one-friday-fights-181"
     saved = with_results(saved_card(slug, status="completed"))
     saved["fights"][4]["result"] = None
@@ -466,7 +468,29 @@ def test_recheck_keeps_reading_an_older_card_while_a_bout_has_no_result(tmp_path
     assert keys(ev) == keys(stamped(saved))
     out.write_text(json.dumps({"events": [ev]}), encoding="utf-8")
     assert scrape.recheck_recent_events(out, scraped_urls=set()) == [ev]
-    assert asked == [saved["url"]]                 # not asked a second time
+    assert asked == [saved["url"]] * 2
+
+
+def test_a_result_the_page_corrects_on_day_ten_reaches_the_file(tmp_path, pages, one_today, capsys):
+    """The FF180 case, on FF181: the saved file says one fighter won, the
+    page now says the other. The page's result replaces the saved one, and
+    the run's log names the bout and both results so the owner can tell
+    players (Discord does not post it again)."""
+    slug = "one-friday-fights-181"
+    pages({ONE_URL.format(slug=slug): load_one_html(slug)})
+    one_today("2026-12-14")
+    out = write_saved(tmp_path, saved_card(slug, status="completed"))
+    saved = scrape.recheck_recent_events(out, scraped_urls=set())[0]      # every result as the page has it
+    real = truth_result(slug, 4)
+    saved["fights"][4]["result"]["winner"] = "b" if real[0] == "a" else "a"
+    out.write_text(json.dumps({"events": [saved]}), encoding="utf-8")
+    capsys.readouterr()
+    ev = scrape.recheck_recent_events(out, scraped_urls=set())[0]
+    got = ev["fights"][4]["result"]
+    assert (got["winner"], got["method"], got["round"]) == real
+    out = capsys.readouterr().out
+    notice = [line for line in out.splitlines() if line.startswith("::notice title=ONE result corrected::")]
+    assert len(notice) == 1 and ev["fights"][4]["key"] in notice[0]
 
 
 def test_recheck_with_no_saved_file_returns_nothing(tmp_path):
@@ -508,7 +532,7 @@ def test_main_writes_listed_events_then_recent_finished_ones(tmp_path, monkeypat
         ("ONE Friday Fights 181 & The Inner Circle 41", "completed", 13),
     ]
     assert sum(1 for f in out["events"][2]["fights"] if f["result"]) == 14
-    assert ONE_URL.format(slug="one-friday-fights-181") not in asked   # 10 days old, every result in: not re-read
+    assert ONE_URL.format(slug="one-friday-fights-181") in asked       # 10 days old, every result in: still read (14 days)
     # every bout in the file has a key, and no two share one (the database
     # takes the whole file in one go and refuses a key that comes twice)
     all_keys = [k for e in out["events"] for k in keys(e)]

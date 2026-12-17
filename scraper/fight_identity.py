@@ -429,6 +429,22 @@ def _carry(f: dict, s: dict, keep_main_event: bool) -> None:
         f["result"] = old_r
 
 
+def keep_first_id(fresh_ev: dict, saved_ev: dict) -> None:
+    """Remember the id a card was FIRST saved under, when the source has
+    since moved it to another one (a new onefc.com address, a new ESPN
+    number — see find_moved_event). The card itself goes on under its new
+    id ("source_id", which is how the next run finds it again); the first
+    one is kept as "first_source_id" and never changes after that, however
+    often the card moves. The Discord feed files the card under it
+    (discord_feed.event_source), so a card that moves is not announced a
+    second time. A card that never moved has no "first_source_id"."""
+    first = _text(saved_ev.get("first_source_id")) or event_id(saved_ev)
+    if first and first != event_id(fresh_ev):
+        fresh_ev["first_source_id"] = first
+    else:
+        fresh_ev.pop("first_source_id", None)
+
+
 def merge_card(fresh_ev: dict, saved_ev: dict, ids_follow_spelling: bool) -> dict:
     """Bring what the saved card knows into the freshly read card of the
     same event. Changes fresh_ev's bouts in place:
@@ -448,7 +464,10 @@ def merge_card(fresh_ev: dict, saved_ev: dict, ids_follow_spelling: bool) -> dic
       {"pairs":  [(fresh fight, saved fight, how, flipped), …]  — see match_bouts,
        "new":    fresh fights that are no saved bout,
        "unseen": saved fights that are on no fresh bout,
-       "renamed": [(old name, new name), …] fighters whose name changed}"""
+       "renamed": [(old name, new name), …] fighters whose name changed,
+       "corrected": [(fresh fight, saved result, new result), …] bouts whose
+                    saved result the source has changed (see _result_changed)}"""
+    keep_first_id(fresh_ev, saved_ev)
     fresh = [f for f in fresh_ev.get("fights") or [] if isinstance(f, dict)]
     saved = [s for s in saved_ev.get("fights") or [] if isinstance(s, dict)]
     # A saved bout that was cancelled is finished business: its picks were
@@ -468,15 +487,42 @@ def merge_card(fresh_ev: dict, saved_ev: dict, ids_follow_spelling: bool) -> dic
         pairs.sort(key=lambda p: next(i for i, f in enumerate(fresh) if f is p[0]))
         unseen.sort(key=lambda s: next(i for i, x in enumerate(saved) if x is s))
     page_names_main_event = any(f.get("main_event") for f in fresh)
-    renamed = []
+    renamed, corrected = [], []
     for f, s, _how, flipped in pairs:
         if flipped:
             mirror(f)
         renamed += [(_name(s.get(side)), _name(f.get(side))) for side in SIDES
                     if _name(s.get(side)) and _name(f.get(side)) and _name(s.get(side)) != _name(f.get(side))]
         _carry(f, s, keep_main_event=not page_names_main_event)
+        if _result_changed(s.get("result"), f.get("result")):
+            corrected.append((f, s["result"], f["result"]))
     paired = {id(f) for f, _s, _how, _flipped in pairs}
-    return {"pairs": pairs, "new": [f for f in fresh if id(f) not in paired], "unseen": unseen, "renamed": renamed}
+    return {"pairs": pairs, "new": [f for f in fresh if id(f) not in paired], "unseen": unseen, "renamed": renamed,
+            "corrected": corrected}
+
+
+_RESULT_FIELDS = ("winner", "method", "round", "finish")
+
+
+def _result_changed(old, new) -> bool:
+    """Did a saved result (not a cancellation) give way to a different one?
+    After the merge the fresh result is always what the page says — a saved
+    result is only kept when the page has none, or when it was a
+    cancellation (_carry) — so this is a source putting its result right."""
+    if not (isinstance(old, dict) and isinstance(new, dict)) or old.get("winner") in (None, "void"):
+        return False
+    return any(old.get(k) != new.get(k) for k in _RESULT_FIELDS)
+
+
+def describe_result(fight: dict, r: dict) -> str:
+    """'Efe Caliskan won by KO/TKO in round 2' — for the run's log."""
+    w = r.get("winner")
+    if w == "draw":
+        text = r.get("method") or "draw"
+    else:
+        text = f"{_name(fight.get('fighter_a' if w == 'a' else 'fighter_b')) or w} won"
+        text += f" by {r['method']}" if r.get("method") else " (finish type unknown)" if r.get("finish") else ""
+    return text + (f" in round {r['round']}" if r.get("round") else "")
 
 
 def _is_void(fight: dict) -> bool:
@@ -502,6 +548,17 @@ def say_what_changed(report: dict, promotion: str, event_name: str) -> None:
                   f"made before the change are on the wrong fight.")
     for old, new in report["renamed"]:
         print(f"  [name changed on the page] {event_name}: \"{old}\" is now \"{new}\" (same fight, same key)")
+    # A result the source put right. The data file takes the new one; the
+    # database settles the picks on it again (settle_all in setup.sql) and
+    # visitors' browsers do the same for their own picks. Discord has
+    # already posted the card's results and does not post again, so the
+    # owner is told here, to tell players if it matters.
+    for f, old_r, new_r in report.get("corrected", []):
+        print(f"::notice title={promotion} result corrected::{event_name}: {vs(f)} ({f.get('key')}) was "
+              f"\"{describe_result(f, old_r)}\", now \"{describe_result(f, new_r)}\". Picks already settled on it are "
+              f"settled again (if that is within 14 days of the fight): winnings are taken back in this run, payouts "
+              f"wait until the new result has stood for 12 hours. "
+              f"Discord does not post the change — tell players if it matters.")
     # One fighter stays and the other is replaced: say so, it explains a new key.
     for s in report["unseen"]:
         for f in report["new"]:

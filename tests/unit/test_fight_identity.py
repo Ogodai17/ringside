@@ -788,3 +788,55 @@ def test_what_changed_is_said_in_the_log(capsys):
     assert '[corners swapped on the page]' in out and '"Panpayak Jitmuangnon v Lamnamoonlek TDed99"' in out
     assert '[name changed on the page]' in out and '"Moses Mokharidx" is now "Moses Mokhari"' in out
     assert '[opponent changed]' in out and "Lutfullo Sohibnazarov" in out
+
+
+# ── a result the source corrects ────────────────────────────────────────────
+
+CALISKAN, ONODERA = one("Efe Caliskan", "efe-caliskan"), one("Fuga Onodera", "fuga-onodera")
+
+
+@pytest.mark.parametrize("saved_r,fresh_r,reported", [
+    ({"winner": "b", "method": "KO/TKO", "round": 2}, {"winner": "a", "method": "KO/TKO", "round": 2}, True),
+    ({"winner": "a", "method": None, "round": 2, "finish": True}, {"winner": "a", "method": "KO/TKO", "round": 2, "finish": True}, True),
+    ({"winner": "a", "method": "KO/TKO", "round": 2}, {"winner": "draw", "method": "No Contest", "round": 2}, True),
+    ({"winner": "a", "method": "KO/TKO", "round": 2}, {"winner": "a", "method": "KO/TKO", "round": 2}, False),
+    ({"winner": "a", "method": "KO/TKO", "round": 2}, None, False),                       # page lost it: saved one kept
+    ({"winner": "void", "method": "Cancelled"}, {"winner": "a", "method": "KO/TKO", "round": 1}, False),   # cancelled stays
+    (None, {"winner": "a", "method": "KO/TKO", "round": 1}, False),                       # a first result is no correction
+])
+def test_merge_reports_a_result_the_source_changed(saved_r, fresh_r, reported):
+    saved = saved_card(bout(CALISKAN, ONODERA, result=saved_r))
+    fresh = card(bout(CALISKAN, ONODERA, result=fresh_r))
+    report = fid.merge_card(fresh, saved, ids_follow_spelling=True)
+    if reported:
+        assert report["corrected"] == [(fresh["fights"][0], saved_r, fresh_r)]
+        assert fresh["fights"][0]["result"] == fresh_r
+    else:
+        assert report["corrected"] == []
+
+
+def test_a_correction_on_a_bout_listed_the_other_way_round_is_compared_corner_for_corner():
+    """The page swapped the corners AND the result says the other fighter:
+    mirrored back, it is the same result — nothing was corrected."""
+    saved = saved_card(bout(CALISKAN, ONODERA, result={"winner": "a", "method": "KO/TKO", "round": 2}))
+    fresh = card(bout(ONODERA, CALISKAN, result={"winner": "b", "method": "KO/TKO", "round": 2}))
+    assert fid.merge_card(fresh, saved, ids_follow_spelling=True)["corrected"] == []
+
+
+def test_the_run_log_names_the_bout_and_both_results(capsys):
+    saved = saved_card(bout(CALISKAN, ONODERA, result={"winner": "b", "method": "KO/TKO", "round": 2}))
+    fresh = card(bout(CALISKAN, ONODERA, result={"winner": "a", "method": "KO/TKO", "round": 2}))
+    fid.say_what_changed(fid.merge_card(fresh, saved, ids_follow_spelling=True), "ONE", EVENT)
+    out = capsys.readouterr().out
+    assert out.startswith(f"::notice title=ONE result corrected::{EVENT}: Efe Caliskan v Fuga Onodera (")
+    assert '"Fuga Onodera won by KO/TKO in round 2", now "Efe Caliskan won by KO/TKO in round 2"' in out
+
+
+@pytest.mark.parametrize("r,text", [
+    ({"winner": "a", "method": "Decision"}, "Efe Caliskan won by Decision"),
+    ({"winner": "b", "method": None, "round": 1, "finish": True}, "Fuga Onodera won (finish type unknown) in round 1"),
+    ({"winner": "draw", "method": "No Contest", "round": 2}, "No Contest in round 2"),
+    ({"winner": "draw"}, "draw"),
+])
+def test_describe_result(r, text):
+    assert fid.describe_result(bout(CALISKAN, ONODERA), r) == text

@@ -316,5 +316,8 @@ def test_site_functions_are_found_in_the_template():
     for name in guest.FUNCTIONS:
         text = guest.js_function(name, source)
         assert text.startswith(f"function {name}(") and text.endswith("}")
-    assert "r.winner==='void'" in guest.js_function("resolveResults", source)
+    # the rules moved out of resolveResults() into judgeBet(), which the
+    # first settlement and a correction share
+    assert "r.winner==='void'" in guest.js_function("judgeBet", source)
+    assert "judgeBet(" in guest.js_function("resolveResults", source) and "judgeBet(" in guest.js_function("correctBet", source)
     assert "resolveResults" not in guest.js_function("payoutFor", source)
