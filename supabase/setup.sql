@@ -141,7 +141,10 @@ alter table public.fan_scores enable row level security;
 
 revoke all on public.profiles, public.accounts, public.fights, public.picks, public.fan_scores
   from anon, authenticated;
-grant select on public.profiles to anon, authenticated;     -- usernames are public
+-- Usernames are public — only the name: not the account id behind it, nor
+-- when it was made. (Nothing on the site reads this table directly; the
+-- leaderboard, leagues and Hot Takes go through the functions below.)
+grant select (username) on public.profiles to anon, authenticated;
 grant select on public.fights   to anon, authenticated;     -- fight list is public
 grant select on public.accounts to authenticated;           -- own row only (policy below)
 grant select on public.picks    to authenticated;           -- own rows only (policy below)
@@ -186,7 +189,7 @@ language plpgsql security definer set search_path = public as $$
 declare login text;
 begin
   if auth.uid() is null then raise exception 'sign in first'; end if;
-  if p_name !~ '^[A-Za-z0-9_]{3,20}$' then
+  if p_name is null or p_name !~ '^[A-Za-z0-9_]{3,20}$' then
     raise exception 'Usernames are 3-20 letters, numbers or underscores';
   end if;
   login := password_login_name();
@@ -196,9 +199,23 @@ begin
   if exists (select 1 from profiles where lower(username) = lower(p_name) and id <> auth.uid()) then
     raise exception 'That username is taken';
   end if;
+  -- A name that is ANOTHER account's password login is taken too, even if
+  -- that account hasn't saved its username yet (it does so on its first
+  -- sign-in). Otherwise someone could take it first, and that password
+  -- account could never have its own name. (Signing in is never affected:
+  -- the sign-in form turns the name into the hidden login address and the
+  -- password decides; the username shown here plays no part in it.)
+  if exists (select 1 from auth.users u
+             where lower(u.email) = lower(p_name) || '@users.pickafight.now' and u.id <> auth.uid()) then
+    raise exception 'That username is taken';
+  end if;
   insert into profiles (id, username) values (auth.uid(), p_name)
   on conflict (id) do update set username = excluded.username;
   return p_name;
+exception when unique_violation then
+  -- two players asking for the same name at the same moment: the second one
+  -- gets the plain answer, not the database's own message
+  raise exception 'That username is taken';
 end $$;
 
 -- Sign-up form check before creating a password account. Also counts names

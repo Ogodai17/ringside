@@ -339,6 +339,32 @@ def test_no_function_is_open_to_players_by_accident(w):
     assert callable_by["authenticated"] == public_read | signed_in
 
 
+def test_players_can_read_only_these_tables_and_columns(w):
+    """Everything the public key (anon) and a signed-in player
+    (authenticated) can do to a table directly, column by column. Row level
+    security narrows accounts and picks further to the player's own rows.
+    Everything else goes through the functions. Supabase gives both roles
+    every privilege on a new table unless setup.sql takes it away, so a
+    table added without a revoke shows up here."""
+    granted = {}
+    for r in w.db.rows("select grantee, table_name, column_name, privilege_type from information_schema.column_privileges"
+                       " where table_schema = 'public' and grantee in ('anon', 'authenticated', 'PUBLIC')"):
+        granted.setdefault((r["grantee"], r["privilege_type"], r["table_name"]), set()).add(r["column_name"])
+    columns = {t: {r["column_name"] for r in w.db.rows("select column_name from information_schema.columns"
+                                                       f" where table_schema = 'public' and table_name = '{t}'")}
+               for t in ("fights", "accounts", "picks")}
+    assert granted == {
+        ("anon", "SELECT", "fights"): columns["fights"],
+        ("authenticated", "SELECT", "fights"): columns["fights"],
+        ("authenticated", "SELECT", "accounts"): columns["accounts"],
+        ("authenticated", "SELECT", "picks"): columns["picks"],
+        ("anon", "SELECT", "profiles"): {"username"},
+        ("authenticated", "SELECT", "profiles"): {"username"},
+    }
+    assert w.db.rows("select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace"
+                     " where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity") == []
+
+
 def test_service_role_can_settle_and_players_cannot_write_tables(w):
     w.player(1)
     assert w.settle() == 0
@@ -2492,6 +2518,114 @@ def test_votes_and_reports_need_a_real_take_by_someone_else(w):
     assert "Take not found" in w.db.error(as_player(2) + "select public.report_take(987654);")
     w.db.run(as_player(2) + f"select public.vote_take({t}, true);\nselect public.report_take({t});")
     assert (w.db.value("select count(*) from public.take_votes"), w.db.value("select count(*) from public.take_reports")) == (1, 1)
+
+
+# ── usernames and password logins ──────────────────────────────────────────
+
+PW = "@users.pickafight.now"
+
+
+def account(w, n, email):
+    w.db.run(f"insert into auth.users (id, email) values ('{uid(n)}', {lit(email)});")
+
+
+def set_name(w, n, name):
+    return w.db.run(as_player(n) + f"select public.set_username({lit(name)});")
+
+
+def names(w):
+    return {r["id"]: r["username"] for r in w.db.rows("select id, username from public.profiles")}
+
+
+def test_a_name_that_is_another_accounts_password_login_cannot_be_taken(w):
+    """A password account saves its username on its first sign-in. Before,
+    anyone else could take that name in the meantime (set_username looked
+    only at saved usernames), and the password account could then never
+    have a username at all: it may only use its login name."""
+    account(w, 1, "bob" + PW)                    # signed up, hasn't saved its username yet
+    account(w, 2, "someone@gmail.com")           # a Google / Discord account
+    for name in ("bob", "BOB", "Bob"):
+        assert "That username is taken" in w.db.error(as_player(2) + f"select public.set_username({lit(name)});")
+    assert names(w) == {}
+    set_name(w, 1, "Bob")                        # the password account gets it
+    set_name(w, 2, "bobby")
+    assert names(w) == {uid(1): "Bob", uid(2): "bobby"}
+    assert w.db.value("select public.username_available('bob')", "set role anon;") is False
+
+
+def test_a_password_account_has_only_its_login_name_and_nobody_else_has_it(w):
+    """Why signing in to the wrong account can't happen: the sign-in form
+    turns the name typed into the hidden login address (name@users...) and
+    the password is checked against THAT account; the saved username plays
+    no part. And the database keeps the two in step: a password account can
+    only be called by its login name, and no other account can be called
+    that — whatever order things happen in."""
+    account(w, 1, "carol" + PW)
+    account(w, 2, "dave" + PW)
+    account(w, 3, "erin@example.com")
+    set_name(w, 1, "carol")
+    for n, name, message in ((1, "dave", "Password accounts keep the username they signed up with"),
+                             (1, "carol2", "Password accounts keep the username they signed up with"),
+                             (3, "carol", "That username is taken"),
+                             (3, "dave", "That username is taken"),
+                             (2, "carol", "Password accounts keep the username they signed up with"),
+                             (3, "a.b", "Usernames are 3-20 letters"),
+                             (3, None, "Usernames are 3-20 letters")):
+        assert message in w.db.error(as_player(n) + f"select public.set_username({lit(name)});"), (n, name)
+    set_name(w, 3, "erin")
+    set_name(w, 3, "erin_2")                    # a Google / Discord account may rename
+    set_name(w, 2, "DAVE")
+    logins = {r["id"]: r["login"] for r in w.db.rows(
+        f"select id, split_part(email, '@', 1) as login from auth.users where email like '%{PW}'")}
+    for user_id, name in names(w).items():
+        assert user_id not in logins or name.lower() == logins[user_id], (user_id, name)
+        assert all(name.lower() != login or other == user_id for other, login in logins.items()), (user_id, name)
+    assert names(w) == {uid(1): "carol", uid(2): "DAVE", uid(3): "erin_2"}
+
+
+def test_two_players_asking_for_one_name_at_once_get_a_plain_answer(w):
+    """The second waits for the first one's new row and is then told the
+    name is taken, not the database's own 'duplicate key' message."""
+    import time
+    account(w, 1, "fay@example.com")
+    account(w, 2, "gus@example.com")
+    psql = ["psql", "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1", "-d", w.db.url]
+    first = subprocess.Popen(psql, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    first.stdin.write(f"set application_name = 'paf_first';\nset test.uid = '{uid(1)}';\nset role authenticated;\n"
+                      "begin;\nselect public.set_username('Fighter');\n")
+    first.stdin.flush()
+
+    def state_of(app):
+        return w.db.rows(f"select state, wait_event_type from pg_stat_activity where application_name = '{app}'")
+
+    for _ in range(200):
+        if state_of("paf_first") == [{"state": "idle in transaction", "wait_event_type": "Client"}]:
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail(f"first never saved its name: {state_of('paf_first')}")
+    second = subprocess.Popen(psql + ["-c", "set application_name = 'paf_second'", "-c", f"set test.uid = '{uid(2)}'",
+                                      "-c", "set role authenticated", "-c", "select public.set_username('fighter')"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for _ in range(200):
+        if state_of("paf_second") and state_of("paf_second")[0]["wait_event_type"] == "Lock":
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail(f"second did not wait for the first: {state_of('paf_second')}")
+    first.communicate("commit;\n", timeout=30)
+    _, err2 = second.communicate(timeout=30)
+    assert second.returncode != 0 and "That username is taken" in err2 and "duplicate key" not in err2, err2
+    assert names(w) == {uid(1): "Fighter"}
+
+
+def test_the_public_sees_usernames_but_not_the_accounts_behind_them(w):
+    w.player(1, username="hidden_id")
+    for role in ("anon", "authenticated"):
+        assert w.db.rows("select username from public.profiles", f"set role {role};") == [{"username": "hidden_id"}]
+        assert "permission denied" in w.db.error(f"set role {role};\nselect id from public.profiles;")
+        assert "permission denied" in w.db.error(f"set role {role};\nselect created_at from public.profiles;")
+    assert list(w.db.rows("select * from public.leaderboard(5)", "set role anon;")[0]) == ["username", "balance", "won", "settled"]
 
 
 # ── place_pick: a bout the sync job has never stamped ──────────────────────
