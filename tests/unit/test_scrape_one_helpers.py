@@ -8,6 +8,7 @@ from bs4 import BeautifulSoup
 
 import scrape
 import truth_one as truth
+from saved import load_one_html
 
 
 def soup(html: str) -> BeautifulSoup:
@@ -398,6 +399,21 @@ def test_name_starting_with_an_upper_case_marker_word_on_a_page_without_bout_blo
     pairs = [("NC Fairtex", "Winner Sor Sommai"), ("Kana", "Ranma")]
     ev = scrape.parse_event(old_layout_page(pairs), URL_999)
     assert [(a, b) for a, b, _ in listed(ev)] == pairs
+
+
+def test_a_page_read_the_old_way_says_so(one_today, capsys):
+    one_today("2026-12-14")
+    ev = scrape.parse_event(old_layout_page([("Kana", "Ranma"), ("Akane", "Ryoga")]), URL_999)
+    assert [(a, b) for a, b, _ in listed(ev)] == [("Kana", "Ranma"), ("Akane", "Ryoga")]
+    out = capsys.readouterr().out
+    assert out.count("::warning title=ONE page read the old way::" + URL_999) == 1
+    assert "2 bouts" in out
+
+
+def test_a_page_with_bout_blocks_is_not_reported_as_read_the_old_way(one_today, capsys):
+    one_today("2026-12-14")
+    assert scrape.parse_event(soup(load_one_html("one-friday-fights-183")), URL_999)["fights"]
+    assert "read the old way" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("text,is_result", [

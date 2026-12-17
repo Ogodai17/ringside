@@ -577,6 +577,14 @@ def parse_event(soup: BeautifulSoup, url: str) -> dict | None:
         bouts, result_marks, problems = read_matchups(soup)
     else:
         (bouts, result_marks), problems = read_athlete_links(soup), []
+        # Every onefc.com event page has had bout blocks since at least
+        # November 2026 (all saved pages in tests/_fixtures do). A page with
+        # athlete links but no blocks means the layout has changed, and the
+        # pairing by link order is a guess: say so on every run.
+        if bouts:
+            print(f"::warning title=ONE page read the old way::{url} has no bout blocks (div.event-matchup); "
+                  f"its {len(bouts)} bouts were paired by the order of the fighter links. Check this card on "
+                  f"the site against onefc.com — the page layout may have changed (scraper/scrape.py read_matchups).")
 
     # (Country/flag enrichment happens in enrich_fighters via profile pages)
     fights = []
