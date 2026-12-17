@@ -13,6 +13,7 @@ import re
 import sys
 from pathlib import Path
 
+import fight_identity
 import off_card
 import site_config
 
@@ -244,6 +245,197 @@ def slugify(text: str) -> str:
     return s
 
 
+# ── page addresses that never change ───────────────────────────────────────
+#
+# A page's address used to be worked out again on every run from the card's
+# title (and a matchup page's from the two fighters' names). So when a card
+# was renamed — "UFC Fight Night: Adesanya vs Magomedov" became "...Adesanya
+# vs Kopylov" when the opponent changed — it got a new address, and every
+# link already shared (Discord posts, search results) led to "page not
+# found". Two cards with the same title also shared one page.
+#
+# Now a page gets its address ONCE, the first time it is written, and the
+# address is remembered in data/preview_pages.json (PAGES_FILE). From then on
+# the card keeps it, whatever it is renamed to. The card is recognised by
+# where it comes from (its onefc.com page, its ESPN event number), a bout by
+# its saved fight key (scraper/fight_identity.py). A new card whose address
+# is already taken by another card gets the address with its date added.
+
+PAGES_FILE = "preview_pages.json"
+PAGES_HELP = ("Written by scraper/generate_previews.py on every run - do not edit by hand. The address of every "
+              "preview page ever written, so a card keeps its page when it is renamed. 'events' is filed under "
+              "where the card comes from (one:<onefc.com page> or espn:<ESPN event number>), 'fights' under the "
+              "bout's fight key. More in SETUP.md under 'Preview pages'.")
+
+# The two kinds of address an event's link can have. Both are written out
+# in full on purpose: an address in any other shape is NOT guessed at (see
+# event_source).
+ESPN_EVENT_LINK = re.compile(r"^https?://(?:[a-z0-9-]+\.)*espn\.com/mma/fightcenter/_/id/(\d+)(?=$|[/?#])", re.I)
+ONE_EVENT_LINK = re.compile(r"^https?://(?:[a-z0-9-]+\.)*onefc\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?events/"
+                            r"([a-z0-9][a-z0-9-]*)/?(?=$|[?#])", re.I)
+
+
+def event_title(ev: dict) -> str:
+    name, sub = ev.get("name", "Event"), ev.get("subtitle", "")
+    return f"{name}: {sub}" if sub else name
+
+
+def event_slug(ev: dict) -> str:
+    return slugify(event_title(ev))
+
+
+def event_source(ev: dict) -> str:
+    """A name for the event that stays the same when its title changes: where
+    it comes from. ONE gives every event its own page on onefc.com, ESPN
+    gives every UFC event a number; both keep them when the event is renamed
+    or its headline bout changes. (The Discord feed files what it posted
+    under the same name.)
+
+    Looked for in this order:
+      0. The id the card was first saved under, when the source has since
+         moved it ("first_source_id"): a moved card stays the same event.
+      1. ESPN's own number for a UFC event, when the scraper saved it with
+         the event ("source_id"). Then the link does not matter at all.
+      2. The number in an ESPN fight-centre link, .../mma/fightcenter/_/id/
+         <number> (ESPN writes it with and without "/league/ufc" on the end).
+      3. The page name in a onefc.com link, .../events/<page name>/.
+      4. Anything else — no link, or a link written in a way never seen
+         before: the event's title and day.
+
+    Step 4 is deliberately not clever. A link in an unknown shape might be
+    the same for every event (a general "fight centre" page, say). Filing
+    events under such a link would make every later event look like the
+    same one. Title and day can at worst treat a renamed event as a new one;
+    they can never mix two events up."""
+    promotion = str(ev.get("promotion") or "").upper()
+    # A card the source moved to a new address or number keeps the one it
+    # was first saved under (scraper/fight_identity.keep_first_id): it is
+    # still the same event.
+    first = ev.get("first_source_id")
+    first = str(first).strip().lower() if isinstance(first, (str, int)) else ""
+    if promotion == "UFC" and first.isdigit():
+        return "espn:" + first
+    if promotion == "ONE" and re.fullmatch(r"[a-z0-9][a-z0-9-]*", first):
+        return "one:" + first
+    saved = ev.get("source_id")
+    if promotion == "UFC" and isinstance(saved, (str, int)) and str(saved).strip().isdigit():
+        return "espn:" + str(saved).strip()
+    url = ev.get("url")
+    url = url.strip() if isinstance(url, str) else ""
+    m = ESPN_EVENT_LINK.match(url)
+    if m:
+        return "espn:" + m.group(1)
+    m = ONE_EVENT_LINK.match(url)
+    if m:
+        return "one:" + m.group(1).lower()
+    return f"title:{event_slug(ev)}@{str(ev.get('date') or '')[:10]}"
+
+
+def bout_key(ev: dict, fight: dict) -> str:
+    """The bout's saved fight key (never worked out again from the names
+    when the data file has one)."""
+    return fight_identity.key_of(str(ev.get("promotion") or "ONE"), ev.get("name", "Event"), fight)
+
+
+def load_pages(path) -> dict:
+    """The remembered page addresses (PAGES_FILE). Missing: none yet. A file
+    that can't be read is left alone for a person to look at; this run then
+    works as if nothing was remembered, which gives every card on the data
+    files the address its title gives it (the address it had before the
+    memory was kept) — and nothing is deleted."""
+    empty = {"events": {}, "fights": {}}
+    path = Path(path)
+    if not path.exists():
+        return empty
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+    except (OSError, ValueError) as e:
+        print(f"::warning title=Preview page memory unreadable::{path.name} could not be read ({e}). Pages get the "
+              f"address their title gives them this run.")
+        return empty
+    out = {}
+    for part in ("events", "fights"):
+        got = data.get(part) if isinstance(data.get(part), dict) else {}
+        out[part] = {str(k): v for k, v in got.items()
+                     if isinstance(v, dict) and isinstance(v.get("page"), str) and _safe_page(v["page"])}
+    return out
+
+
+def _safe_page(page: str) -> bool:
+    """A page name this script could have written: letters, digits and
+    dashes, ".html", in previews/ or previews/fights/. (Anything else in the
+    memory file is ignored, so it can never make the script write outside
+    previews/.)"""
+    return bool(re.fullmatch(r"(fights/)?[a-z0-9][a-z0-9-]*\.html", page)) and page != "index.html"
+
+
+def _free_page(base: str, day: str, ident: str, taken: dict, folder: str = "") -> str:
+    """The first of base.html, base-<day>.html, base-<code>.html that no
+    other card or bout has."""
+    code = __import__("hashlib").sha1(ident.encode("utf-8")).hexdigest()[:8]
+    day = re.sub(r"[^0-9-]", "", str(day or ""))[:10]
+    for name in (base, f"{base}-{day}" if day else None, f"{base}-{code}"):
+        if not name:
+            continue
+        page = f"{folder}{name}.html"
+        if _safe_page(page) and taken.get(page, ident) == ident:
+            return page
+    return f"{folder}{base}-{code}-{len(taken)}.html"
+
+
+def _plan_order(ev: dict):
+    return (str(ev.get("date") or "9999"), event_source(ev))
+
+
+def plan_pages(events: list[dict], memory: dict) -> dict:
+    """Where every page of these cards goes: {"events": {event_source: page},
+    "fights": {fight key: page}}. Remembered addresses are kept as they are;
+    only a card or bout seen for the first time gets a new one (from its
+    title, as before). Pure: the memory itself is not changed, so the page
+    builder and the Discord feed can ask too and get the same answer."""
+    ev_pages = {k: v["page"] for k, v in memory.get("events", {}).items()}
+    fi_pages = {k: v["page"] for k, v in memory.get("fights", {}).items()}
+    taken = {page: ("event", k) for k, page in ev_pages.items()}
+    taken.update({page: ("fight", k) for k, page in fi_pages.items()})
+    for ev in sorted(events, key=_plan_order):
+        src = event_source(ev)
+        if src not in ev_pages:
+            page = _free_page(event_slug(ev), ev.get("date"), str(("event", src)),
+                              {p: str(o) for p, o in taken.items()})
+            ev_pages[src] = page
+            taken[page] = ("event", src)
+        for f in featured_fights(ev):
+            key = bout_key(ev, f)
+            if key in fi_pages:
+                continue
+            page = _free_page(matchup_slug(f), ev.get("date"), str(("fight", key)),
+                              {p: str(o) for p, o in taken.items()}, folder="fights/")
+            fi_pages[key] = page
+            taken[page] = ("fight", key)
+    return {"events": ev_pages, "fights": fi_pages}
+
+
+def save_pages(path, memory: dict) -> None:
+    """Write the page-address memory (only when it changed, sorted, so the
+    daily commit shows real changes only)."""
+    path = Path(path)
+    text = json.dumps({"_help": PAGES_HELP, "events": memory["events"], "fights": memory["fights"]},
+                      ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+    if not path.exists() or path.read_text(encoding="utf-8") != text:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def page_of(ev: dict, memory: dict | None = None) -> str:
+    """The file name of a card's preview page (inside previews/): the
+    remembered one, or — for a card this script has not written yet — the one
+    its title gives it."""
+    memory = memory if memory is not None else {"events": {}, "fights": {}}
+    return plan_pages([ev], memory)["events"][event_source(ev)]
+
+
 def hash_name(s: str) -> int:
     h = 0
     for c in s:
@@ -351,16 +543,20 @@ def result_line(fight: dict, event: dict | None = None) -> str:
     return f'\n      <div class="result-badge">Result: {who} wins via {how}{rnd}</div>'
 
 
-def build_preview_html(event: dict, idx: int) -> str:
+def build_preview_html(event: dict, idx: int, page: str | None = None, fight_pages: dict | None = None) -> str:
+    """The card's preview page. page: its file name in previews/ (from
+    plan_pages; by default the one its title gives it). fight_pages: {fight
+    key: file name} of the bouts that have a matchup page of their own."""
     name, subtitle = event.get("name", "Event"), event.get("subtitle", "")
     status = "completed" if event.get("status") == "completed" else "upcoming"
     fights = shown_fights(event)
     title_full = f"{name}: {subtitle}" if subtitle else name
-    slug = slugify(title_full)
-    url = f"{BASE}previews/{slug}.html"
+    page = page or f"{slugify(title_full)}.html"
+    url = f"{BASE}previews/{page}"
     desc = h(f"{title_full} predictions: odds, records and a breakdown for all {len(fights)} bouts. Free picks — winner, method, round.")
     jsonld = build_jsonld(event, title_full, url, fights)
-    featured = {id(f) for f in featured_fights(event)}
+    if fight_pages is None:
+        fight_pages = {bout_key(event, f): f"fights/{matchup_slug(f)}.html" for f in featured_fights(event)}
 
     cards = []
     for fi, fight in enumerate(fights):
@@ -369,8 +565,9 @@ def build_preview_html(event: dict, idx: int) -> str:
         disc = disc if disc in DISC_LABELS else "mma"
         oa, ob = fight_odds(fight)
         main_tag = '<span class="main-event-tag">Main Event</span>' if fight.get("main_event") else ""
-        more = (f'<a class="more-link" href="fights/{matchup_slug(fight)}.html">Full {h(fa["name"])} vs {h(fb["name"])} breakdown &rarr;</a>'
-                if id(fight) in featured else "")
+        fpage = fight_pages.get(bout_key(event, fight))
+        more = (f'<a class="more-link" href="{h(fpage)}">Full {h(fa["name"])} vs {h(fb["name"])} breakdown &rarr;</a>'
+                if fpage else "")
         cards.append(f"""
     <div class="fight-card {'fight-completed' if fight.get('result') else ''}">
       <div class="fight-header">
@@ -420,13 +617,16 @@ def build_preview_html(event: dict, idx: int) -> str:
 """ + page_footer("../")
 
 
-def build_matchup_html(event: dict, fight: dict, event_file: str) -> str:
-    """Dedicated '<A> vs <B> prediction' page — what people search fight week."""
+def build_matchup_html(event: dict, fight: dict, event_file: str, page: str | None = None) -> str:
+    """Dedicated '<A> vs <B> prediction' page — what people search fight week.
+    page: its file name inside previews/ ("fights/....html", from
+    plan_pages; by default the one the fighters' names give it)."""
     fa, fb = fight["fighter_a"], fight["fighter_b"]
     name, subtitle = event.get("name", "Event"), event.get("subtitle", "")
     ev_title = f"{name}: {subtitle}" if subtitle else name
     vs = f"{fa['name']} vs {fb['name']}"
-    url = f"{BASE}previews/fights/{matchup_slug(fight)}.html"
+    page = page or f"fights/{matchup_slug(fight)}.html"
+    url = f"{BASE}previews/{page}"
     oa, ob = fight_odds(fight)
     p = win_chance(fight)
     when = fmt_date(event.get("date", ""))
@@ -505,6 +705,8 @@ def main():
     # second run overwrite the sitemap + preview index with only its own events.)
     parser.add_argument("--data", nargs="+", default=["data/events.json", "data/ufc_events.json"])
     parser.add_argument("--out", default="previews")
+    parser.add_argument("--pages", default=None,
+                        help=f"the page-address memory (default: data/{PAGES_FILE} next to the --out folder)")
     args = parser.parse_args()
 
     events = []
@@ -533,18 +735,23 @@ def main():
 
     print(f"Generating previews for {len(events)} events...")
 
+    pages_path = Path(args.pages) if args.pages else out_dir.resolve().parent / "data" / PAGES_FILE
+    memory = load_pages(pages_path)
+    plan = plan_pages(events, memory)
+    remembered = {"events": dict(memory["events"]), "fights": dict(memory["fights"])}
+
     # Also build an index page linking all previews
     index_links = []
     matchup_links = []
 
     for i, event in enumerate(events):
-        name = event.get("name", "Event")
-        subtitle = event.get("subtitle", "")
-        title_full = f"{name}: {subtitle}" if subtitle else name
-        slug = slugify(title_full)
-        filename = f"{slug}.html"
+        title_full = event_title(event)
+        src = event_source(event)
+        filename = plan["events"][src]
+        remembered["events"][src] = {"page": filename, "title": title_full, "date": str(event.get("date") or "")}
+        fight_pages = {bout_key(event, f): plan["fights"][bout_key(event, f)] for f in featured_fights(event)}
 
-        html = build_preview_html(event, i)
+        html = build_preview_html(event, i, page=filename, fight_pages=fight_pages)
         out_file = out_dir / filename
         with open(out_file, "w", encoding="utf-8") as f:
             f.write(html)
@@ -555,9 +762,12 @@ def main():
         fights_dir = out_dir / "fights"
         fights_dir.mkdir(exist_ok=True)
         for fight in featured_fights(event):
-            mslug = matchup_slug(fight)
-            (fights_dir / f"{mslug}.html").write_text(build_matchup_html(event, fight, filename), encoding="utf-8")
-            matchup_links.append({"filename": f"fights/{mslug}.html",
+            key = bout_key(event, fight)
+            mpage = plan["fights"][key]
+            remembered["fights"][key] = {"page": mpage, "event": src,
+                                         "title": f"{fight['fighter_a']['name']} vs {fight['fighter_b']['name']}"}
+            (out_dir / mpage).write_text(build_matchup_html(event, fight, filename, page=mpage), encoding="utf-8")
+            matchup_links.append({"filename": mpage,
                                   "title": f"{fight['fighter_a']['name']} vs {fight['fighter_b']['name']}",
                                   "event": title_full, "date": event.get("date", "")})
         index_links.append({
@@ -690,6 +900,7 @@ h1 {{ font-size:28px; margin:0 0 8px; }}
         f.write(sitemap_xml)
     print(f"✓ Updated sitemap.xml with {len(sitemap_urls)} URLs")
 
+    save_pages(pages_path, remembered)
     print(f"\n✓ Generated {len(index_links)} event pages, {len(matchup_links)} matchup pages + index in {out_dir}/")
 
 

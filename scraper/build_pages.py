@@ -32,13 +32,21 @@ def static_fights_html() -> str:
     import generate_previews as gp  # shared slug/date helpers
     import off_card
     events = []
-    for name in ("events.json", "ufc_events.json"):
+    for name, promo in (("events.json", "ONE"), ("ufc_events.json", "UFC")):
         p = ROOT / "data" / name
         if p.exists():
             try:
-                events += json.loads(p.read_text(encoding="utf-8")).get("events", [])
+                data = json.loads(p.read_text(encoding="utf-8"))
+                for ev in data.get("events", []):
+                    ev.setdefault("promotion", data.get("promotion", promo))
+                    events.append(ev)
             except Exception:
                 pass
+    # The addresses the previews give these pages: a card keeps the address
+    # it was first published under, also after a rename (see plan_pages in
+    # generate_previews.py, which runs after this in the same job and works
+    # them out the same way).
+    plan = gp.plan_pages(events, gp.load_pages(ROOT / "data" / gp.PAGES_FILE))
     upcoming = sorted((e for e in events if e.get("status") != "completed" and off_card.on_the_card(e)),
                       key=lambda e: e.get("date") or "9999")
     if not upcoming:
@@ -47,14 +55,16 @@ def static_fights_html() -> str:
     for e in upcoming:
         title = f"{e.get('name','Event')}: {e['subtitle']}" if e.get("subtitle") else e.get("name", "Event")
         on = off_card.on_the_card(e)
-        item = (f'<li><a href="previews/{gp.slugify(title)}.html">{html.escape(title)}</a> — '
+        page = plan["events"][gp.event_source(e)]
+        item = (f'<li><a href="previews/{html.escape(page)}">{html.escape(title)}</a> — '
                 f'{html.escape(gp.fmt_date(e.get("date","")))} · {len(on)} bout{"s" if len(on) != 1 else ""}.')
         # A matchup page exists only for the bouts the previews feature
         featured = gp.featured_fights(e)
         if featured:
             main = featured[0]
             vs = f"{main['fighter_a']['name']} vs {main['fighter_b']['name']}"
-            item += f' Main event: <a href="previews/fights/{gp.matchup_slug(main)}.html">{html.escape(vs)} prediction</a>'
+            mpage = plan["fights"][gp.bout_key(e, main)]
+            item += f' Main event: <a href="previews/{html.escape(mpage)}">{html.escape(vs)} prediction</a>'
         items.append(item + '</li>')
     return ('<div class="static-fights"><h2>Upcoming UFC &amp; ONE Championship fights</h2>'
             '<p>Free fight predictions with fake money — pick winners, methods and rounds.</p>'
