@@ -1,0 +1,84 @@
+name: Tests
+
+# Offline unit tests (saved pages in tests/_fixtures/, no network, no secrets)
+# and the database tests (supabase/*.sql against a throwaway PostgreSQL that
+# lives only for the job — never the real Supabase project).
+# Runs on every pull request and on pushes to any branch except main — main
+# is where the daily scrape commits, and it has its own workflow.
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      # The whole history, not just the newest commit: test_oneoff_remap.py
+      # replays every committed data file to check the list of renamed bouts,
+      # and a bout re-keyed before a shallow clone's oldest commit is
+      # invisible to it. On CI that test fails without the history.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      # test_guest_settlement.py runs the site's own JavaScript with the Node
+      # that ships on the runner; it fails (not skips) here if Node is missing.
+      - name: Unit tests
+        run: python -m pytest tests/unit -q
+
+      - name: Market odds checks
+        run: python tests/market_odds_test.py
+
+  # settle_all(), the expiry sweep and the one-off repair files, run for real:
+  # exact balances and statuses on a scratch database per test. Supabase
+  # projects run PostgreSQL 15 or 17 depending on when they were created.
+  sql:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["15", "16", "17"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PAF_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      # The tests talk to the database through psql (no Python driver).
+      # GitHub's runners ship it; install it only if that ever changes.
+      - name: Make sure psql is there
+        run: command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+
+      # With CI set (GitHub sets it), an unreachable database fails these
+      # tests instead of skipping them.
+      - name: Settlement tests
+        run: python -m pytest tests/sql/run_settlement_tests.py -q

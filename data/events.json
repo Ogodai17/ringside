@@ -1491,7 +1491,7 @@
           "label": "Flyweight Muay Thai",
           "discipline": "mt",
           "fighter_a": {
-            "name": "No ContestNC",
+            "name": "Kumanthong Jitmuangnon",
             "country": "Thailand",
             "flag": "🇹🇭",
             "profile": "https://www.onefc.com/athletes/kumanthong-jitmuangnon/",
@@ -1500,7 +1500,7 @@
             "country_src": "profile"
           },
           "fighter_b": {
-            "name": "No ContestNC",
+            "name": "Berkbarn Lookmuangpet",
             "country": "Thailand",
             "flag": "🇹🇭",
             "profile": "https://www.onefc.com/athletes/berkbarn-lookmuangpet/",
@@ -1508,12 +1508,16 @@
             "finish_rate": 0,
             "country_src": "profile"
           },
-          "result": null,
+          "result": {
+            "winner": "draw",
+            "method": "No Contest",
+            "round": null
+          },
           "odds": [
-            1.65,
-            2.2
+            1.75,
+            2.04
           ],
-          "p_a": 0.572
+          "p_a": 0.539
         },
         {
           "id": 7,
