@@ -17,6 +17,10 @@ Model (simple, explainable, no outside data):
   Unknown on both sides = a coin flip with a tiny name-based nudge, so a
   card of unknowns isn't a wall of identical 1.89s.
 
+A sportsbook line set by scraper/market_odds.py is left alone here — while
+the same two fighters are booked, and while somebody has confirmed it lately
+(see MARKET_LINE_HOURS below).
+
 Usage: python scraper/odds.py data/events.json data/ufc_events.json
 """
 
@@ -24,10 +28,20 @@ import json
 import math
 import re
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 MARGIN = 1.06
 P_MIN, P_MAX = 0.12, 0.88
+
+# How long a sportsbook line may stay on a fight that can still be picked
+# without the odds feed confirming it. market_odds.py sets the lines on the
+# daily run and writes down when ("market_at"); the scrapers carry a line
+# from run to run. If the feed stops pricing a fight — or the feed can't be
+# reached, or its key runs out — the line would otherwise stay for good,
+# shown as a "market line" at a price no sportsbook offers any more.
+# Two and a half days: one missed daily refresh is forgiven, a second is not.
+MARKET_LINE_HOURS = 60
 
 
 def parse_record(rec: str):
@@ -66,19 +80,58 @@ def decimal_odds(p: float) -> float:
     return round(max(1.01, 1 / (p * MARGIN)), 2)
 
 
-def add_odds(data: dict) -> int:
+def _when(text) -> datetime | None:
+    """A saved time ("2026-12-13T01:00:00Z") or day ("2026-12-12", taken as
+    its first minute, UTC) as a moment in time; None if it can't be read."""
+    try:
+        t = datetime.fromisoformat(str(text or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _takes_picks(ev: dict, f: dict, now: datetime) -> bool:
+    """Can this bout still be picked? Not once it has a result, its card is
+    over, or its card has started (the site and the database close betting
+    at the start)."""
+    if f.get("result") or ev.get("status") == "completed":
+        return False
+    start = _when(ev.get("start") or ev.get("date"))
+    return start is None or start > now
+
+
+def _market_line_stands(ev: dict, f: dict, now: datetime) -> bool:
+    """Is the sportsbook line on this fight still to be shown?
+
+    On a bout that takes no more picks: always — it is the price the picks
+    were made at. On a bout that can still be picked: only while it was
+    confirmed within MARKET_LINE_HOURS. A line with no readable date (set
+    before lines were dated) is dated now, so it gets the full time once."""
+    if not _takes_picks(ev, f, now):
+        return True
+    set_at = _when(f.get("market_at")) if isinstance(f.get("market_at"), str) else None
+    if set_at is None:
+        f["market_at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return True
+    return now - set_at <= timedelta(hours=MARKET_LINE_HOURS)
+
+
+def add_odds(data: dict, now: datetime | None = None) -> int:
+    now = now or datetime.now(timezone.utc)
     n = 0
     for ev in data.get("events", []):
         for f in ev.get("fights", []):
             a, b = f.get("fighter_a") or {}, f.get("fighter_b") or {}
             # Keep a sportsbook line from scraper/market_odds.py while the same
-            # two fighters are booked; a changed matchup falls back to records.
+            # two fighters are booked and the line hasn't gone stale; a changed
+            # matchup or a line nobody confirms any more falls back to records.
             if f.get("odds_src") == "market" and f.get("market_for") == [a.get("name"), b.get("name")] \
-                    and isinstance(f.get("odds"), list) and len(f["odds"]) == 2:
+                    and isinstance(f.get("odds"), list) and len(f["odds"]) == 2 and _market_line_stands(ev, f, now):
                 n += 1
                 continue
             f.pop("odds_src", None)
             f.pop("market_for", None)
+            f.pop("market_at", None)
             p = win_probability(a.get("record", ""), b.get("record", ""), a.get("name", ""), b.get("name", ""))
             f["p_a"] = round(p, 3)
             f["odds"] = [decimal_odds(p), decimal_odds(1 - p)]

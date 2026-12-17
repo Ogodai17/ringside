@@ -1,5 +1,6 @@
-"""scraper/odds.py: the record-based odds model."""
+"""scraper/odds.py: the record-based odds model, and how long a sportsbook line is kept."""
 import json
+from datetime import datetime, timezone
 
 import pytest
 
@@ -103,6 +104,80 @@ def test_add_odds_drops_a_market_line_when_the_opponent_changes():
     f = data["events"][0]["fights"][0]
     assert "odds_src" not in f and "market_for" not in f
     assert f["odds"] != [1.5, 2.6]
+
+
+# ── a sportsbook line nobody has confirmed lately runs out ─────────────────
+# scraper/market_odds.py writes down when it set a line ("market_at"). The
+# scrapers carry a line from run to run, so without an age limit a line the
+# odds feed has stopped pricing would stay on the fight for good, shown as a
+# "market line" at a price no sportsbook offers any more.
+
+def market_card(market_at=None, start="2026-12-13T01:00:00Z", status="upcoming", result=None):
+    f = bout("Charles Oliveira", "37-12-0", "Diego Lopes", "29-8-0", odds=[1.5, 2.6], p_a=0.634,
+             odds_src="market", market_for=["Charles Oliveira", "Diego Lopes"], result=result)
+    if market_at is not None:
+        f["market_at"] = market_at
+    return {"events": [{"name": "UFC 335", "date": start[:10], "start": start, "status": status, "fights": [f]}]}
+
+
+def at(iso):
+    return datetime.fromisoformat(iso).replace(tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("now", ["2026-12-01T10:00:00", "2026-12-02T12:30:00", "2026-12-03T21:59:00"])
+def test_a_market_line_confirmed_in_the_last_two_and_a_half_days_stays(now):
+    """One missed daily refresh (a late run, the odds feed down for a day) is forgiven."""
+    data = market_card(market_at="2026-12-01T10:00:00Z")
+    odds.add_odds(data, now=at(now))
+    f = data["events"][0]["fights"][0]
+    assert (f["odds"], f["odds_src"], f["market_at"]) == ([1.5, 2.6], "market", "2026-12-01T10:00:00Z")
+
+
+def test_a_market_line_nobody_confirmed_for_longer_goes_back_to_record_odds():
+    data = market_card(market_at="2026-12-01T10:00:00Z")
+    assert odds.MARKET_LINE_HOURS == 60
+    odds.add_odds(data, now=at("2026-12-03T22:01:00"))
+    f = data["events"][0]["fights"][0]
+    assert f["odds"] == [1.86, 1.91]                             # what the two records give
+    assert not {"odds_src", "market_for", "market_at"} & set(f)
+
+
+@pytest.mark.parametrize("closed", [
+    {"result": {"winner": "b", "method": "KO/TKO", "round": 2}},     # decided
+    {"status": "completed"},                                         # the card is over
+    {"start": "2026-12-05T01:00:00Z"},                               # started: picks are closed
+])
+def test_an_old_market_line_stays_on_a_bout_that_takes_no_more_picks(closed):
+    """It is the price the picks were made at; nobody can pick at it now."""
+    data = market_card(market_at="2026-12-01T10:00:00Z", **closed)
+    odds.add_odds(data, now=at("2026-12-08T10:00:00"))
+    f = data["events"][0]["fights"][0]
+    assert (f["odds"], f["odds_src"], f["market_at"]) == ([1.5, 2.6], "market", "2026-12-01T10:00:00Z")
+
+
+@pytest.mark.parametrize("market_at", [None, "", "yesterday", 5])
+def test_a_market_line_without_a_readable_date_is_dated_when_it_is_first_seen(market_at):
+    """A line set before lines were dated gets the full time from now on —
+    it isn't dropped on the spot, and it doesn't stay for ever either."""
+    data = market_card(market_at=market_at)
+    odds.add_odds(data, now=at("2026-12-01T10:00:00"))
+    f = data["events"][0]["fights"][0]
+    assert (f["odds"], f["odds_src"], f["market_at"]) == ([1.5, 2.6], "market", "2026-12-01T10:00:00Z")
+    odds.add_odds(data, now=at("2026-12-05T10:00:00"))
+    assert "odds_src" not in f and f["odds"] == [1.86, 1.91]
+
+
+def test_an_event_with_only_a_date_closes_when_that_day_starts():
+    data = market_card(market_at="2026-12-01T10:00:00Z")
+    del data["events"][0]["start"]
+    data["events"][0]["date"] = "2026-12-08"
+    odds.add_odds(data, now=at("2026-12-08T00:00:01"))             # the day has begun: line stays
+    assert data["events"][0]["fights"][0]["odds_src"] == "market"
+    again = market_card(market_at="2026-12-01T10:00:00Z")
+    del again["events"][0]["start"]
+    again["events"][0]["date"] = "2026-12-08"
+    odds.add_odds(again, now=at("2026-12-07T23:59:00"))            # still open the evening before: line has run out
+    assert "odds_src" not in again["events"][0]["fights"][0]
 
 
 def test_add_odds_drops_a_market_tag_without_usable_odds():

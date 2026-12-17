@@ -3,7 +3,9 @@
 Which fights did the site list (and take picks on) that never got a result?
 
 Replays the git history of data/events.json and data/ufc_events.json, oldest
-commit first, following every fight by the key the database uses:
+commit first, following every fight by the key the database uses. That is
+the key saved with the fight in the data file ("key"); files from before keys
+were saved have none, and for them it is worked out the old way, from
 promotion | event name | fighter A | fighter B. A pick made on a key that
 later disappears with no result can never be paid out or refunded, so each
 line of this report is a bout whose picks may be stuck.
@@ -15,14 +17,20 @@ Two kinds of line:
   open      still listed with no result although the event date has passed
 
 Usage:
-    python tests/history_replay.py [--repo PATH] [--as-of YYYY-MM-DD]
+    python tests/history_replay.py [--repo PATH] [--as-of YYYY-MM-DD] [--until COMMIT]
 
-No network. Needs git and the repository's history (a shallow clone only
-shows the commits it has). It's a report, not a check: it exits 0 whatever
-it finds and whatever goes wrong while reading the history — an old commit
-whose data file has another shape is skipped, not fatal.
+No network. Needs git and the repository's WHOLE history. A shallow clone
+only has its newest commits, and a bout that was listed and re-keyed before
+them is simply not in the report — which is how three renamed bouts were once
+left out of a repair. So the report says so, first and last, when the history
+is cut short; `git fetch --unshallow` gets the rest.
+
+It's a report, not a check: it exits 0 whatever it finds and whatever goes
+wrong while reading the history — an old commit whose data file has another
+shape is skipped, not fatal.
 """
 import argparse
+import difflib
 import json
 import subprocess
 import sys
@@ -68,7 +76,10 @@ def _slug(fighter) -> str:
 
 def replay(snapshots, as_of: str | None = None) -> list[dict]:
     """Follow every fight through `snapshots` and return the ones left without
-    a result.
+    a result. A vanished fight whose two fighters are listed under another key
+    in the same event says so in `became` (text for the report) and
+    `became_key` / `became_settled` (that listing's fight key, and whether it
+    got a result).
 
     snapshots: (when, promotion, data) tuples, oldest first for each
                promotion; `data` is one data file's content at that time.
@@ -78,7 +89,7 @@ def replay(snapshots, as_of: str | None = None) -> list[dict]:
                as "open" only when their event date is before this day; left
                out, only vanished fights are reported.
     """
-    seen = {}      # (promo, event, a, b) -> record
+    seen = {}      # fight key -> record
     newest = {}    # promo -> position of its newest snapshot
     # Snapshots are told apart by position, not by `when`: commits made in
     # the same second (a rebase stamps them all alike) share a timestamp,
@@ -93,10 +104,15 @@ def replay(snapshots, as_of: str | None = None) -> list[dict]:
                 if not (a and b):
                     continue
                 key = (promo, str(ev.get("name") or "Event"), a, b)
-                rec = seen.setdefault(key, {
-                    "fight_key": fight_key(*key), "promotion": promo, "event": key[1],
-                    "fighter_a": a, "fighter_b": b, "first_seen": when, "source": default_promo,
+                # The same code either way, so a fight is followed straight
+                # through the day its file first carried saved keys.
+                saved_key = f.get("key") if isinstance(f.get("key"), str) and f.get("key") else fight_key(*key)
+                rec = seen.setdefault(saved_key, {
+                    "fight_key": saved_key, "first_seen": when, "source": default_promo,
                     "snapshots": 0, "settled": False, "synced": False})
+                # A fight that keeps its key can change its event's name or a
+                # fighter's spelling: the report shows it as it was last listed.
+                rec["promotion"], rec["event"], rec["fighter_a"], rec["fighter_b"] = key
                 rec["last_seen"], rec["seq"] = when, seq
                 rec["event_date"] = str(ev.get("date") or "")
                 rec["snapshots"] += 1
@@ -116,25 +132,61 @@ def replay(snapshots, as_of: str | None = None) -> list[dict]:
             rec["state"] = "open"
         else:
             continue
-        rec["became"] = _successor(key, rec, seen) if gone else ""
+        rec["became"], rec["became_key"], rec["became_settled"] = _successor(rec, seen) if gone else ("", "", False)
         out.append(rec)
     out.sort(key=lambda r: (r["event_date"], r["promotion"], r["event"], r["first_seen"]))
     return [{k: v for k, v in r.items() if k not in ("slugs", "source", "settled", "seq")} for r in out]
 
 
-def _successor(key, rec, seen) -> str:
-    """The same two fighters under another key in the same event — listed the
-    other way round, or (same profile links) with a name spelled differently."""
-    promo, event, a, b = key
-    for other_key, other in seen.items():
-        if other_key == key or other_key[:2] != (promo, event) or other["seq"] < rec["seq"]:
+RESPELLED = 0.8     # how alike two names must be to pass for one name spelled two ways
+
+
+def _successor(rec, seen) -> tuple[str, str, bool]:
+    """The same two fighters under another key in the same event, as
+    (text, fight key, has a result) — empty if there is none.
+
+    Sure: listed the other way round, or (same two profile links) with a name
+    spelled differently. A guess, marked with a question mark: one fighter is
+    listed exactly as before and the other name is nearly the same — onefc.com
+    sometimes corrects a name and its profile link together ("Marats
+    Jankovskis" -> "Marat Jankovskij"), which can also be a different fighter
+    with a similar name, so a person has to look.
+
+    When several listings match (a name respelled twice, then flipped), a sure
+    match beats a guess, one with a result beats one without, and the newest
+    wins."""
+    promo, event, a, b = rec["promotion"], rec["event"], rec["fighter_a"], rec["fighter_b"]
+    best, best_rank = None, None
+    for other in seen.values():
+        if other is rec or (other["promotion"], other["event"]) != (promo, event) or other["seq"] < rec["seq"]:
             continue
-        same_names = {other_key[2], other_key[3]} == {a, b}
+        names = (other["fighter_a"], other["fighter_b"])
+        same_names = set(names) == {a, b}
         same_people = len(rec["slugs"]) == 2 and rec["slugs"] == other["slugs"]
-        if same_names or same_people:
-            how = "settled" if other["settled"] else "no result"
-            return f"{other_key[2]} v {other_key[3]} ({how})"
-    return ""
+        sure = same_names or same_people
+        if not (sure or _one_name_respelled((a, b), names)):
+            continue
+        rank = (sure, other["settled"], other["seq"])
+        if best is None or rank > best_rank:
+            best, best_rank = (other, sure), rank
+    if best is None:
+        return "", "", False
+    other, sure = best
+    how = "settled" if other["settled"] else "no result"
+    if not sure:
+        how += "; same fighter respelled?"
+    return f"{other['fighter_a']} v {other['fighter_b']} ({how})", other["fight_key"], other["settled"]
+
+
+def _one_name_respelled(old: tuple, new: tuple) -> bool:
+    """One of the two names is unchanged (in either corner) and the other two
+    are nearly the same."""
+    for kept in set(old) & set(new):
+        was = old[1] if old[0] == kept else old[0]
+        now = new[1] if new[0] == kept else new[0]
+        if was != now and difflib.SequenceMatcher(None, was.lower(), now.lower()).ratio() >= RESPELLED:
+            return True
+    return False
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -144,10 +196,26 @@ def _git(repo: Path, *args: str) -> str:
     return done.stdout
 
 
-def snapshots_from_git(repo: Path, files=FILES):
-    """Every committed version of each data file, oldest first."""
+def history_gap(repo: Path) -> str:
+    """A warning when the repository doesn't have its whole history (a shallow
+    clone: GitHub Actions' default checkout, or `git clone --depth`), empty
+    when it does. Fights that were only listed before the oldest commit at
+    hand can't be in the report."""
+    try:
+        if _git(repo, "rev-parse", "--is-shallow-repository").strip() != "true":
+            return ""
+        oldest = min(_git(repo, "log", "--max-parents=0", "--format=%cI").split() or ["?"])
+    except RuntimeError:
+        return ""           # not a repository at all: reading the history reports that
+    return (f"WARNING: INCOMPLETE HISTORY. This is a shallow clone: nothing before {oldest[:10]} is in this "
+            "report. Run `git fetch --unshallow` and run it again before relying on it.")
+
+
+def snapshots_from_git(repo: Path, files=FILES, until: str = "HEAD"):
+    """Every committed version of each data file up to the commit `until`,
+    oldest first."""
     for path, promo in files:
-        for line in _git(repo, "log", "--reverse", "--format=%H %cI", "--", path).splitlines():
+        for line in _git(repo, "log", "--reverse", "--format=%H %cI", until, "--", path).splitlines():
             commit, when = line.split()
             try:
                 data = json.loads(_git(repo, "show", f"{commit}:{path}"))
@@ -179,17 +247,24 @@ def main(argv=None) -> int:
     parser.add_argument("--repo", default=str(ROOT), help="repository to read (default: this one)")
     parser.add_argument("--as-of", default=date.today().isoformat(),
                         help="report still-listed fights with no result when their event is before this day")
+    parser.add_argument("--until", default="HEAD", metavar="COMMIT",
+                        help="stop at this commit, as if it were the newest (default: HEAD)")
     args = parser.parse_args(argv)
     try:
-        rows = replay(snapshots_from_git(Path(args.repo)), as_of=args.as_of)
+        gap = history_gap(Path(args.repo))
+        rows = replay(snapshots_from_git(Path(args.repo), until=args.until), as_of=args.as_of)
         report = table(rows)
     except Exception as e:      # a report must never fail the job that runs it
         print(f"Could not read the data history: {type(e).__name__}: {e}")
         return 0
+    if gap:
+        print(gap + "\n")
     print(report)
     vanished = sum(1 for r in rows if r["state"] == "vanished")
     print(f"\n{len(rows)} fights without a result as of {args.as_of}: {vanished} vanished, {len(rows) - vanished} open. "
           f"'in db' = the fight had odds, so it was synced and may hold picks.")
+    if gap:
+        print("\n" + gap)
     return 0
 
 
