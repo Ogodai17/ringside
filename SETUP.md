@@ -497,6 +497,62 @@ or ESPN's results for its day.
   that left the list could not be looked up in this run (its page didn't
   load, or no page could be read at all). Nothing was counted against it.
 
+**Closing gaps in what players can ask the database (paste `setup.sql` once more)**
+
+The site only ever asks the database for sensible things, but anyone can
+send it requests by hand: the key the site uses is in the page source. This
+version makes the database itself refuse what the site would never ask.
+Paste `supabase/setup.sql` once more (SQL Editor → New query → Run). There
+is no one-off file and no `select settle_all();` this time, nothing is
+deleted and no balance changes. (Not done the steps above yet? Do those
+first, in their order; their `setup.sql` step is this paste.)
+
+What changes:
+
+- **Fan scorecards** are taken only for a fight the sync job has listed,
+  once its event has started, never for a cancelled bout, and only for
+  rounds the fight had (a ONE fight is scored as a whole; a fight stopped
+  in round 2 has no round 3). Cards saved earlier that break these rules
+  stay in the table but no longer count in the fan vote or the Discord
+  feed's "robbery" tag. On the site a turned-down card says why ("Saved on
+  this device — scorecards open when the event starts").
+- **Hot Takes** can't be deleted once the event has started (before, a take
+  that turned out wrong could be deleted in the hours before it was
+  graded). Posting a take follows the same rules as a pick: closed at the
+  start (or, with only a date, when that day begins), and not on a bout
+  that is off its card. You can't report your own take.
+- **Usernames:** a name that is another account's username-and-password
+  login can't be taken, even before that account has saved it. Signing in
+  was never at risk: the sign-in form turns the name into the hidden login
+  address and the password decides; the shown username plays no part.
+- **Picks** are refused on a bout the sync job has never found on its card
+  (the site already showed it closed).
+- **A rematch under an old key:** if the same two fighters meet again on a
+  later card with the same name (two "UFC Fight Night"s) after the first
+  card has left the data files, the rematch can get the first bout's key.
+  Before this version the rematch's result would have settled the first
+  fight's picks *again* (and graded its Hot Takes again). Now those picks
+  and takes stay as they were. The rematch
+  itself takes no picks on the site's database ("Betting is closed") —
+  guests can still pick it.
+- **Usernames are public, account ids no longer:** the public key could read
+  every account's id and sign-up time from the usernames table; now only
+  the usernames.
+
+To check, once, that no username taken before this version is another
+account's password login (usually it shows nothing), run:
+
+```sql
+select p.username, u.email as password_login_of_another_account
+  from public.profiles p
+  join auth.users u on lower(u.email) = lower(p.username) || '@users.pickafight.now'
+ where u.id <> p.id;
+```
+
+If it lists a name, the password account with that login can't save a
+username until the other player picks a different one; nothing else is
+affected, and you can ask that player to rename.
+
 ---
 
 # When the daily run says "Not saved"
