@@ -527,9 +527,14 @@ def t_pages_links(browser):
     site = make_site()
     srv, url = serve(site)
     ctx = browser.new_context(); p = ctx.new_page()
+    # (pages that only send visitors on — generate_previews.moved_html — are
+    # left out: the browser leaves them at once, before their links can be read)
+    def moves_on(f):
+        return 'http-equiv="refresh"' in f.read_text(encoding="utf-8")
     pages = ["index.html", "about.html", "contact.html", "privacy.html", "404.html", "previews/index.html"] + \
-            [f"previews/{f.name}" for f in sorted((site / "previews").glob("*.html")) if f.name != "index.html"] + \
-            [f"previews/fights/{f.name}" for f in sorted((site / "previews" / "fights").glob("*.html"))]
+            [f"previews/{f.name}" for f in sorted((site / "previews").glob("*.html"))
+             if f.name != "index.html" and not moves_on(f)] + \
+            [f"previews/fights/{f.name}" for f in sorted((site / "previews" / "fights").glob("*.html")) if not moves_on(f)]
     broken, ld_bad, errs = [], [], []
     for path in pages:
         p.on("pageerror", lambda e, path=path: errs.append(f"{path}: {e}"))
@@ -556,7 +561,11 @@ def t_pages_links(browser):
     base = locs[0]
     missing = [l for l in locs if ctx.request.get(url + l[len(base):]).status != 200]
     check(not missing, "Every sitemap URL exists", str(missing[:4]))
-    previews = {f.relative_to(site / "previews").as_posix() for f in (site / "previews").rglob("*.html") if f.name != "index.html"}
+    # (a page that only sends visitors on to the list of previews — the page
+    # of a card that is gone for good, see generate_previews.moved_html — is
+    # left out of the sitemap on purpose)
+    previews = {f.relative_to(site / "previews").as_posix() for f in (site / "previews").rglob("*.html")
+                if f.name != "index.html" and 'http-equiv="refresh"' not in f.read_text(encoding="utf-8")}
     in_map = {l.split("/previews/", 1)[1] for l in locs if "/previews/" in l}
     check(previews <= in_map, "Every preview page is in the sitemap", str(previews - in_map))
     ctx.close(); srv.shutdown()
