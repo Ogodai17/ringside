@@ -1,0 +1,9 @@
+# Written by scraper/build_pages.py - edit that, not this file.
+User-agent: *
+Disallow: /templates/
+Disallow: /scraper/
+Disallow: /tests/
+Disallow: /supabase/
+Disallow: /SETUP
+
+Sitemap: https://pickafight.now/sitemap.xml

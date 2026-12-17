@@ -1,0 +1,925 @@
+{
+ "_help": "Written by scraper/generate_previews.py on every run - do not edit by hand. The address of every preview page ever written, so a card keeps its page when it is renamed. 'events' is filed under where the card comes from (one:<onefc.com page> or espn:<ESPN event number>), 'fights' under the bout's fight key. More in SETUP.md under 'Preview pages'.",
+ "events": {
+  "espn:600062191": {
+   "date": "2027-01-30",
+   "page": "ufc-336-van-vs-kape.html",
+   "title": "UFC 336: Van vs. Kape"
+  },
+  "espn:600062420": {
+   "date": "2027-02-06",
+   "page": "ufc-fight-night-salkilld-vs-saint-denis.html",
+   "title": "UFC Fight Night: Salkilld vs. Saint Denis"
+  },
+  "espn:600062421": {
+   "date": "2027-01-16",
+   "page": "ufc-fight-night-rodriguez-vs-garcia.html",
+   "title": "UFC Fight Night: Rodriguez vs. Garcia"
+  },
+  "espn:600062900": {
+   "date": "2027-01-23",
+   "page": "ufc-fight-night-brady-vs-bonfim.html",
+   "title": "UFC Fight Night: Brady vs. Bonfim"
+  },
+  "one:one-friday-fights-181": {
+   "date": "2026-12-04",
+   "last": {
+    "date": "2026-12-04",
+    "fights": [
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 33,
+       "flag": "🇹🇭",
+       "name": "Petsangwan Sor Samarngarment",
+       "record": "3-3-0"
+      },
+      "fighter_b": {
+       "country": "Thailand",
+       "finish_rate": 0,
+       "flag": "🇹🇭",
+       "name": "Jomhod Por Amornlada",
+       "record": "1-3-0"
+      },
+      "key": "fhnszq3",
+      "label": "Strawweight Muay Thai",
+      "main_event": true,
+      "odds": [
+       1.56,
+       2.39
+      ],
+      "p_a": 0.605,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 0,
+       "flag": "🇹🇭",
+       "name": "Anusorn Jitmuangnon",
+       "record": "0-2-0"
+      },
+      "fighter_b": {
+       "country": "Thailand",
+       "finish_rate": 67,
+       "flag": "🇹🇭",
+       "name": "Petsuphan Lookmuangpet",
+       "record": "3-1-0"
+      },
+      "key": "frcpgiy",
+      "label": "Flyweight Muay Thai",
+      "odds": [
+       3.16,
+       1.34
+      ],
+      "p_a": 0.298,
+      "result": {
+       "method": "KO/TKO",
+       "round": 2,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 100,
+       "flag": "🇹🇭",
+       "name": "Kompikart Sor Tawanrung",
+       "record": "1-1-0"
+      },
+      "fighter_b": {
+       "country": "Netherlands",
+       "finish_rate": 0,
+       "flag": "🇳🇱",
+       "name": "Marley Zwanenberg",
+       "record": "0-1-0"
+      },
+      "key": "fdni9p0",
+      "label": "Lightweight Muay Thai",
+      "odds": [
+       1.62,
+       2.26
+      ],
+      "p_a": 0.583,
+      "result": {
+       "method": "KO/TKO",
+       "round": 1,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 100,
+       "flag": "🇹🇭",
+       "name": "Burengnong Lukjaoporongtom",
+       "record": "1-1-0"
+      },
+      "fighter_b": {
+       "country": "",
+       "finish_rate": 0,
+       "flag": "",
+       "name": "Kritngern Gigpraram7",
+       "record": "0-1-0"
+      },
+      "key": "f9svqaz",
+      "label": "Flyweight Muay Thai",
+      "odds": [
+       1.62,
+       2.26
+      ],
+      "p_a": 0.583,
+      "result": {
+       "method": "KO/TKO",
+       "round": 1,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mma",
+      "fighter_a": {
+       "country": "Sweden",
+       "finish_rate": 50,
+       "flag": "🇸🇪",
+       "name": "Oliver Axelsson",
+       "record": "2-1-0"
+      },
+      "fighter_b": {
+       "country": "Russia",
+       "finish_rate": 100,
+       "flag": "🇷🇺",
+       "name": "Eduard Khubezhov",
+       "record": "1-0-0"
+      },
+      "key": "fv3zgxl",
+      "label": "Featherweight MMA",
+      "odds": [
+       1.72,
+       2.09
+      ],
+      "p_a": 0.549,
+      "result": {
+       "method": "KO/TKO",
+       "round": 2,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 0,
+       "flag": "🇹🇭",
+       "name": "Kumanthong Jitmuangnon",
+       "record": ""
+      },
+      "fighter_b": {
+       "country": "Thailand",
+       "finish_rate": 0,
+       "flag": "🇹🇭",
+       "name": "Berkbarn Lookmuangpet",
+       "record": ""
+      },
+      "key": "fif3fjj",
+      "label": "Flyweight Muay Thai",
+      "odds": [
+       1.75,
+       2.04
+      ],
+      "p_a": 0.539,
+      "result": {
+       "method": "No Contest",
+       "round": null,
+       "winner": "draw"
+      }
+     },
+     {
+      "discipline": "mma",
+      "fighter_a": {
+       "country": "Spain",
+       "finish_rate": 0,
+       "flag": "🇪🇸",
+       "name": "Oscar Marquez",
+       "record": "1-0-0"
+      },
+      "fighter_b": {
+       "country": "United States",
+       "finish_rate": 100,
+       "flag": "🇺🇸",
+       "name": "Julian Mayorga",
+       "record": "1-2-0"
+      },
+      "key": "ffrqmwg",
+      "label": "Featherweight MMA",
+      "odds": [
+       1.76,
+       2.03
+      ],
+      "p_a": 0.535,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "kb",
+      "fighter_a": {
+       "country": "France / Morocco",
+       "finish_rate": 0,
+       "flag": "🇫🇷",
+       "name": "Walid Sakhraji",
+       "record": "1-3-0"
+      },
+      "fighter_b": {
+       "country": "Japan",
+       "finish_rate": 17,
+       "flag": "🇯🇵",
+       "name": "Kosei Yoshida",
+       "record": "6-1-0"
+      },
+      "key": "fg6l5ou",
+      "label": "Bantamweight Kickboxing",
+      "odds": [
+       3.89,
+       1.25
+      ],
+      "p_a": 0.243,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "kb",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 0,
+       "flag": "🇹🇭",
+       "name": "Lamnamoonlek TDed99",
+       "record": "4-3-0"
+      },
+      "fighter_b": {
+       "country": "Thailand",
+       "finish_rate": 22,
+       "flag": "🇹🇭",
+       "name": "Panpayak Jitmuangnon",
+       "record": "9-5-0"
+      },
+      "key": "fqc937o",
+      "label": "Flyweight Kickboxing",
+      "odds": [
+       2.42,
+       1.55
+      ],
+      "p_a": 0.39,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 80,
+       "flag": "🇹🇭",
+       "name": "Gingsanglek Wor Kumchamnarn",
+       "record": "5-6-0"
+      },
+      "fighter_b": {
+       "country": "Thailand",
+       "finish_rate": 17,
+       "flag": "🇹🇭",
+       "name": "Petmuangsri TDed99",
+       "record": "6-3-0"
+      },
+      "key": "fr3m217",
+      "label": "Flyweight Muay Thai",
+      "odds": [
+       2.34,
+       1.58
+      ],
+      "p_a": 0.403,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "France / Thailand",
+       "finish_rate": 0,
+       "flag": "🇫🇷",
+       "name": "Yonis Anane",
+       "record": "5-2-0"
+      },
+      "fighter_b": {
+       "country": "Morocco",
+       "finish_rate": 100,
+       "flag": "🇲🇦",
+       "name": "Abdessamie Rhenimi",
+       "record": "2-4-0"
+      },
+      "key": "f67avib",
+      "label": "Flyweight Muay Thai",
+      "odds": [
+       1.41,
+       2.87
+      ],
+      "p_a": 0.671,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 0,
+       "flag": "🇹🇭",
+       "name": "Cherry Duangjaiphor",
+       "record": "1-0-0"
+      },
+      "fighter_b": {
+       "country": "Thailand",
+       "finish_rate": 67,
+       "flag": "🇹🇭",
+       "name": "Kritpet PK Saenchai",
+       "record": "3-6-0"
+      },
+      "key": "f8w2iqp",
+      "label": "Strawweight Muay Thai",
+      "odds": [
+       1.87,
+       1.91
+      ],
+      "p_a": 0.505,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Russia",
+       "finish_rate": 100,
+       "flag": "🇷🇺",
+       "name": "Ilyas Musaev",
+       "record": "5-6-0"
+      },
+      "fighter_b": {
+       "country": "Finland",
+       "finish_rate": 0,
+       "flag": "🇫🇮",
+       "name": "Lauri Suomela",
+       "record": "0-1-0"
+      },
+      "key": "fxiwx20",
+      "label": "Bantamweight Muay Thai",
+      "odds": [
+       1.42,
+       2.82
+      ],
+      "p_a": 0.665,
+      "result": {
+       "method": "KO/TKO",
+       "round": 2,
+       "winner": "a"
+      }
+     }
+    ],
+    "name": "ONE Friday Fights 181 & The Inner Circle 41",
+    "promotion": "ONE",
+    "status": "completed",
+    "subtitle": "",
+    "url": "https://www.onefc.com/events/one-friday-fights-181/",
+    "venue": "Lumpinee Stadium, Bangkok"
+   },
+   "page": "one-friday-fights-181-the-inner-circle-41.html",
+   "title": "ONE Friday Fights 181 & The Inner Circle 41"
+  },
+  "one:one-friday-fights-182": {
+   "date": "2026-12-11",
+   "last": {
+    "date": "2026-12-11",
+    "fights": [
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 10,
+       "flag": "🇹🇭",
+       "name": "Dedduanglek Torfunfarm",
+       "record": "10-6-0"
+      },
+      "fighter_b": {
+       "country": "Ukraine",
+       "finish_rate": 100,
+       "flag": "🇺🇦",
+       "name": "Denis Dotsenko",
+       "record": "3-1-0"
+      },
+      "key": "fmw74uw",
+      "label": "Bantamweight Muay Thai",
+      "main_event": true,
+      "odds": [
+       1.56,
+       2.39
+      ],
+      "p_a": 0.606,
+      "result": {
+       "method": "KO/TKO",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Myanmar [Burma]",
+       "finish_rate": 33,
+       "flag": "🇲🇲",
+       "name": "Sonrak Fairtex",
+       "record": "9-8-0"
+      },
+      "fighter_b": {
+       "country": "Thailand",
+       "finish_rate": 100,
+       "flag": "🇹🇭",
+       "name": "Korpai Sor Yingcharoenkarnchang",
+       "record": "3-0-0"
+      },
+      "key": "f2buh9f",
+      "label": "Bantamweight Muay Thai",
+      "odds": [
+       1.83,
+       1.95
+      ],
+      "p_a": 0.515,
+      "result": {
+       "method": "KO/TKO",
+       "round": 2,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 40,
+       "flag": "🇹🇭",
+       "name": "Khunponnoi Sor Sommai",
+       "record": "10-4-0"
+      },
+      "fighter_b": {
+       "country": "Myanmar [Burma]",
+       "finish_rate": 100,
+       "flag": "🇲🇲",
+       "name": "Saw Min Min",
+       "record": "3-4-0"
+      },
+      "key": "fqiz20i",
+      "label": "Flyweight Muay Thai",
+      "odds": [
+       1.33,
+       3.26
+      ],
+      "p_a": 0.711,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "kb",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 33,
+       "flag": "🇹🇭",
+       "name": "Petsiam T2A Waterubon",
+       "record": "3-0-0"
+      },
+      "fighter_b": {
+       "country": "South Korea",
+       "finish_rate": 0,
+       "flag": "🇰🇷",
+       "name": "Jung Hyun Woo",
+       "record": "0-1-0"
+      },
+      "key": "fophzzu",
+      "label": "Strawweight Kickboxing",
+      "odds": [
+       1.31,
+       3.37
+      ],
+      "p_a": 0.72,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mma",
+      "fighter_a": {
+       "country": "Azerbaijan",
+       "finish_rate": 0,
+       "flag": "🇦🇿",
+       "name": "Rasul Rahimov",
+       "record": "1-0-0"
+      },
+      "fighter_b": {
+       "country": "South Africa",
+       "flag": "🇿🇦",
+       "name": "Moses Mokhari",
+       "record": ""
+      },
+      "key": "fnp1kav",
+      "label": "Bantamweight MMA",
+      "odds": [
+       2.07,
+       1.73
+      ],
+      "p_a": 0.455,
+      "result": {
+       "method": "KO/TKO",
+       "round": 1,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 100,
+       "flag": "🇹🇭",
+       "name": "Chalamkhao Sitkhunma",
+       "record": "1-0-0"
+      },
+      "fighter_b": {
+       "country": "Thailand",
+       "finish_rate": 100,
+       "flag": "🇹🇭",
+       "name": "Slatan Jitmuangnon",
+       "record": "1-2-0"
+      },
+      "key": "f3s8np0",
+      "label": "Bantamweight Muay Thai",
+      "odds": [
+       1.76,
+       2.03
+      ],
+      "p_a": 0.535,
+      "result": {
+       "method": "KO/TKO",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 50,
+       "flag": "🇹🇭",
+       "name": "Bakjo Sitkhunma",
+       "record": "2-1-0"
+      },
+      "fighter_b": {
+       "country": "United Kingdom",
+       "finish_rate": 100,
+       "flag": "🇬🇧",
+       "name": "Fergus Smith",
+       "record": "1-0-0"
+      },
+      "key": "f4wxq56",
+      "label": "Strawweight Muay Thai",
+      "odds": [
+       1.72,
+       2.09
+      ],
+      "p_a": 0.549,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "mma",
+      "fighter_a": {
+       "country": "United States",
+       "flag": "🇺🇸",
+       "name": "A’Keitheon Whitner",
+       "record": ""
+      },
+      "fighter_b": {
+       "country": "Japan",
+       "finish_rate": 100,
+       "flag": "🇯🇵",
+       "name": "Go Todoroki",
+       "record": "1-0-0"
+      },
+      "key": "f78bcix",
+      "label": "Featherweight MMA",
+      "odds": [
+       1.73,
+       2.07
+      ],
+      "p_a": 0.545,
+      "result": {
+       "method": "KO/TKO",
+       "round": 1,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Uzbekistan",
+       "flag": "🇺🇿",
+       "name": "Doniyor Akhmatov",
+       "record": ""
+      },
+      "fighter_b": {
+       "country": "Japan",
+       "finish_rate": 50,
+       "flag": "🇯🇵",
+       "name": "Tomoki Sato",
+       "record": "2-2-0"
+      },
+      "key": "f9v24zd",
+      "label": "Flyweight Muay Thai",
+      "odds": [
+       1.77,
+       2.02
+      ],
+      "p_a": 0.532,
+      "result": {
+       "method": "KO/TKO",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "kb",
+      "fighter_a": {
+       "country": "Indonesia / Philippines",
+       "finish_rate": 100,
+       "flag": "🇮🇩",
+       "name": "Aziz Calim",
+       "record": "1-3-0"
+      },
+      "fighter_b": {
+       "country": "Malaysia",
+       "flag": "🇲🇾",
+       "name": "Iszham Ramlan",
+       "record": ""
+      },
+      "key": "f2a5qf",
+      "label": "Strawweight Kickboxing",
+      "odds": [
+       2.2,
+       1.65
+      ],
+      "p_a": 0.428,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "mma",
+      "fighter_a": {
+       "country": "China",
+       "finish_rate": 67,
+       "flag": "🇨🇳",
+       "name": "Tang Kai",
+       "record": "9-1-0"
+      },
+      "fighter_b": {
+       "country": "Mongolia",
+       "finish_rate": 71,
+       "flag": "🇲🇳",
+       "name": "Enkh-Orgil Baatarkhuu",
+       "record": "7-2-0"
+      },
+      "key": "f63ccgv",
+      "label": "Featherweight MMA World Championship",
+      "odds": [
+       1.59,
+       2.31
+      ],
+      "p_a": 0.592,
+      "result": {
+       "method": "Decision",
+       "round": 5,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "kb",
+      "fighter_a": {
+       "country": "Canada / Italy",
+       "finish_rate": 0,
+       "flag": "🇨🇦",
+       "name": "Jonathan Di Bella",
+       "record": "6-1-0"
+      },
+      "fighter_b": {
+       "country": "China",
+       "finish_rate": 50,
+       "flag": "🇨🇳",
+       "name": "Wang Junguang",
+       "record": "2-2-0"
+      },
+      "key": "f1j68xa",
+      "label": "Strawweight Kickboxing World Championship",
+      "odds": [
+       1.36,
+       3.09
+      ],
+      "p_a": 0.695,
+      "result": {
+       "method": "Decision",
+       "round": 5,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 40,
+       "flag": "🇹🇭",
+       "name": "Songchainoi Kiatsongrit",
+       "record": "10-4-0"
+      },
+      "fighter_b": {
+       "country": "Malaysia",
+       "finish_rate": 71,
+       "flag": "🇲🇾",
+       "name": "Rifdean Masdor",
+       "record": "7-2-0"
+      },
+      "key": "fleslho",
+      "label": "Atomweight Muay Thai",
+      "odds": [
+       1.79,
+       1.99
+      ],
+      "p_a": 0.526,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Malaysia / United States",
+       "finish_rate": 67,
+       "flag": "🇲🇾",
+       "name": "Johan Ghazali",
+       "record": "9-5-0"
+      },
+      "fighter_b": {
+       "country": "Colombia",
+       "finish_rate": 50,
+       "flag": "🇨🇴",
+       "name": "Johan Estupinan",
+       "record": "6-2-0"
+      },
+      "key": "fd5g03r",
+      "label": "Flyweight Muay Thai",
+      "odds": [
+       1.85,
+       1.93
+      ],
+      "p_a": 0.51,
+      "result": {
+       "method": "Decision",
+       "round": 3,
+       "winner": "b"
+      }
+     }
+    ],
+    "name": "ONE Friday Fights 182 & The Inner Circle 42",
+    "promotion": "ONE",
+    "status": "completed",
+    "subtitle": "",
+    "url": "https://www.onefc.com/events/one-friday-fights-182/",
+    "venue": "Lumpinee Stadium, Bangkok"
+   },
+   "page": "one-friday-fights-182-the-inner-circle-42.html",
+   "title": "ONE Friday Fights 182 & The Inner Circle 42"
+  },
+  "one:one-friday-fights-183": {
+   "date": "2026-12-18",
+   "page": "one-friday-fights-183-the-inner-circle-43.html",
+   "title": "ONE Friday Fights 183 & The Inner Circle 43"
+  },
+  "one:one-samurai-7": {
+   "date": "2027-01-16",
+   "page": "one-samurai-7.html",
+   "title": "ONE SAMURAI 7"
+  },
+  "one:onefightnight50": {
+   "date": "2026-12-19",
+   "page": "one-fight-night-50-bravo-vs-kouyate.html",
+   "title": "ONE Fight Night 50: Bravo Vs. Kouyate"
+  }
+ },
+ "fights": {
+  "f2w0wp0": {
+   "event": "one:onefightnight50",
+   "page": "fights/diogo-reis-vs-bebeto-oliveira-prediction.html",
+   "title": "Diogo Reis vs Bebeto Oliveira"
+  },
+  "f4iztm3": {
+   "event": "espn:600062191",
+   "page": "fights/marc-andre-barriault-vs-tresean-gore-prediction.html",
+   "title": "Marc-Andre Barriault vs Tresean Gore"
+  },
+  "f629iqm": {
+   "event": "one:one-friday-fights-183",
+   "page": "fights/jaradchai-maxjandee-vs-sandro-bosi-prediction.html",
+   "title": "Jaradchai Maxjandee vs Sandro Bosi"
+  },
+  "f7cjlfa": {
+   "event": "espn:600062420",
+   "page": "fights/rabindra-dhant-vs-ryo-tajima-prediction.html",
+   "title": "Rabindra Dhant vs Ryo Tajima"
+  },
+  "fdeasp1": {
+   "event": "one:one-samurai-7",
+   "page": "fights/avazbek-kholmirzaev-vs-yuya-wakamatsu-prediction.html",
+   "title": "Avazbek Kholmirzaev vs Yuya Wakamatsu"
+  },
+  "fi6vxks": {
+   "event": "one:one-samurai-7",
+   "page": "fights/hyu-vs-kongthoranee-sor-sommai-prediction.html",
+   "title": "Hyu vs Kongthoranee Sor Sommai"
+  },
+  "fngqjkk": {
+   "event": "one:one-friday-fights-183",
+   "page": "fights/akram-hamidi-vs-teeyai-tded99-prediction.html",
+   "title": "Akram Hamidi vs Teeyai TDed99"
+  },
+  "fpuxtnk": {
+   "event": "espn:600062900",
+   "page": "fights/yadier-del-valle-vs-ezra-elliott-prediction.html",
+   "title": "Yadier del Valle vs Ezra Elliott"
+  },
+  "fr4yuxh": {
+   "event": "one:onefightnight50",
+   "page": "fights/ricardo-bravo-vs-bampara-kouyate-prediction.html",
+   "title": "Ricardo Bravo vs Bampara Kouyate"
+  },
+  "ft059ms": {
+   "event": "espn:600062420",
+   "page": "fights/quillan-salkilld-vs-benoit-saint-denis-prediction.html",
+   "title": "Quillan Salkilld vs Benoît Saint Denis"
+  },
+  "ftwl8j2": {
+   "event": "espn:600062900",
+   "page": "fights/gabriel-bonfim-vs-sean-brady-prediction.html",
+   "title": "Gabriel Bonfim vs Sean Brady"
+  },
+  "fu0u0tb": {
+   "event": "espn:600062191",
+   "page": "fights/joshua-van-vs-manel-kape-prediction.html",
+   "title": "Joshua Van vs Manel Kape"
+  },
+  "fxnxzam": {
+   "event": "espn:600062421",
+   "page": "fights/yair-rodriguez-vs-steve-garcia-prediction.html",
+   "title": "Yair Rodriguez vs Steve Garcia"
+  },
+  "fy9yjqw": {
+   "event": "espn:600062421",
+   "page": "fights/ryan-spann-vs-louie-sutherland-prediction.html",
+   "title": "Ryan Spann vs Louie Sutherland"
+  }
+ }
+}
