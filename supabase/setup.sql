@@ -989,11 +989,16 @@ begin
   if not exists (select 1 from profiles where id = auth.uid()) then raise exception 'Pick a username first'; end if;
   select * into f from fights where fight_key = p_fight;
   if not found then raise exception 'unknown fight'; end if;
-  if f.result_winner is not null or (f.starts_at is not null and now() >= f.starts_at) then
+  -- the same rule as picks (fight_closed): a result, a start time that has
+  -- passed, or with only a date, that date has begun
+  if fight_closed(f) = 'closed' then
     raise exception 'Takes close when the event starts';
   end if;
-  if p_side not in ('a', 'b') then raise exception 'Pick a side'; end if;
-  p_body := btrim(regexp_replace(p_body, '\s+', ' ', 'g'));
+  if fight_closed(f) = 'off_card' then
+    raise exception 'This bout is no longer on the card';
+  end if;
+  if p_side is null or p_side not in ('a', 'b') then raise exception 'Pick a side'; end if;
+  p_body := btrim(regexp_replace(coalesce(p_body, ''), '\s+', ' ', 'g'));
   if char_length(p_body) not between 3 and 140 then raise exception 'Takes are 3-140 characters'; end if;
   if p_body ~* '(https?://|www\.)' then raise exception 'No links in takes'; end if;
   insert into takes (user_id, fight_key, side, body) values (auth.uid(), p_fight, p_side, p_body)
@@ -1003,17 +1008,31 @@ begin
   return new_id;
 end $$;
 
+-- A take can be deleted only while it could still be posted: once the event
+-- starts it stays, right or wrong (otherwise a player could delete a take
+-- that turned out wrong in the hours before grade_takes() runs, and keep a
+-- clean record).
 create or replace function public.delete_take(p_take bigint)
 returns void
-language sql security definer set search_path = public as $$
-  delete from takes where id = p_take and user_id = auth.uid() and status = 'open';
-$$;
+language plpgsql security definer set search_path = public as $$
+declare t takes; f fights;
+begin
+  if auth.uid() is null then raise exception 'sign in first'; end if;
+  select * into t from takes where id = p_take and user_id = auth.uid();
+  if not found then raise exception 'Take not found'; end if;
+  select * into f from fights where fight_key = t.fight_key;
+  if t.status <> 'open' or fight_closed(f) = 'closed' then
+    raise exception 'Takes can''t be deleted once the event starts';
+  end if;
+  delete from takes where id = t.id;
+end $$;
 
 create or replace function public.vote_take(p_take bigint, p_up boolean)
 returns void
 language plpgsql security definer set search_path = public as $$
 begin
   if auth.uid() is null then raise exception 'sign in first'; end if;
+  if not exists (select 1 from takes where id = p_take) then raise exception 'Take not found'; end if;
   if exists (select 1 from takes where id = p_take and user_id = auth.uid()) then raise exception 'You cannot vote on your own take'; end if;
   if p_up then insert into take_votes values (p_take, auth.uid()) on conflict do nothing;
   else delete from take_votes where take_id = p_take and user_id = auth.uid(); end if;
@@ -1024,6 +1043,8 @@ returns void
 language plpgsql security definer set search_path = public as $$
 begin
   if auth.uid() is null then raise exception 'sign in first'; end if;
+  if not exists (select 1 from takes where id = p_take) then raise exception 'Take not found'; end if;
+  if exists (select 1 from takes where id = p_take and user_id = auth.uid()) then raise exception 'You cannot report your own take'; end if;
   insert into take_reports values (p_take, auth.uid()) on conflict do nothing;
 end $$;
 

@@ -2409,6 +2409,91 @@ def test_the_fan_vote_counts_only_cards_that_could_be_made_now(w):
     assert w.db.value("select count(*) from public.fan_scores") == len(rows)            # nothing deleted
 
 
+def post(n, key, side="a", body="he wins this"):
+    return as_player(n) + f"select public.post_take({lit(key)}, {lit(side)}, {lit(body)});"
+
+
+def test_a_take_cannot_be_deleted_once_the_event_starts(w):
+    """Before: delete_take worked as long as the take was 'open' — after the
+    fight, until grade_takes() ran — so a wrong take could be deleted."""
+    w.player(1, username="taker")
+    w.fight("ftk1", promotion="UFC", event="UFC Takes", starts="+2 hours")
+    w.db.run(post(1, "ftk1"))
+    t = w.db.value("select id from public.takes")
+    w.db.run("update public.fights set starts_at = now() - interval '1 hour' where fight_key = 'ftk1';")
+    assert "Takes can't be deleted once the event starts" in w.db.error(as_player(1) + f"select public.delete_take({t});")
+    w.db.run("update public.fights set result_winner = 'b', result_method = 'Decision', result_round = 3,"
+             " result_finish = false where fight_key = 'ftk1';")       # the result is in, not graded yet
+    assert "Takes can't be deleted once the event starts" in w.db.error(as_player(1) + f"select public.delete_take({t});")
+    assert w.take_status(t) == "open"
+    w.settle()
+    assert w.take_status(t) == "aged_badly"
+
+
+def test_a_take_can_be_deleted_before_the_event_and_only_by_its_author(w):
+    w.player(1, username="taker")
+    w.player(2, username="other")
+    w.fight("ftk2", promotion="UFC", event="UFC Takes 2", starts="+2 days")
+    w.db.run(post(1, "ftk2"))
+    t = w.db.value("select id from public.takes")
+    assert "Take not found" in w.db.error(as_player(2) + f"select public.delete_take({t});")
+    assert "Take not found" in w.db.error(as_player(1) + "select public.delete_take(987654);")
+    w.db.run(as_player(1) + f"select public.delete_take({t});")
+    assert w.db.value("select count(*) from public.takes") == 0
+
+
+def test_a_take_that_was_voided_cannot_be_deleted_either(w):
+    """A fight with no date never "starts", but once the safety net has
+    voided its takes (no result came) they are settled history too."""
+    w.player(1, username="taker")
+    w.fight("ftk7", promotion="UFC", event="UFC Takes 7", starts=None, starts_at_known=False, seen="-11 days")
+    t = w.take(1, "ftk7", made="-12 days")
+    w.settle()
+    assert w.take_status(t) == "void"
+    assert "Takes can't be deleted once the event starts" in w.db.error(as_player(1) + f"select public.delete_take({t});")
+    assert w.db.value("select count(*) from public.takes") == 1
+
+
+@pytest.mark.parametrize("starts,starts_at_known,seen,winner,message", [
+    ("-1 hour", True, "now", None, "Takes close when the event starts"),
+    ("+2 days", True, "now", "void", "Takes close when the event starts"),              # cancelled
+    ("now", False, "now", None, "Takes close when the event starts"),                   # only a date: today
+    ("+2 days", True, "-1 day", None, "This bout is no longer on the card"),
+    ("+2 days", True, None, None, "This bout is no longer on the card"),                 # never stamped
+])
+def test_no_takes_on_a_bout_that_is_closed_or_off_its_card(w, starts, starts_at_known, seen, winner, message):
+    w.player(1, username="taker")
+    w.fight("ftk3", promotion="UFC", event="UFC Takes 3", starts=starts, starts_at_known=starts_at_known,
+            seen=seen, winner=winner)
+    w.fight("ftk4", promotion="UFC", event="UFC Takes 3", starts="+2 days", seen="now")
+    assert message in w.db.error(post(1, "ftk3"))
+    assert w.db.value("select count(*) from public.takes") == 0
+    w.db.run(post(1, "ftk4"))                                                             # the listed one is open
+    assert w.db.value("select count(*) from public.takes") == 1
+
+
+def test_a_take_needs_a_side_and_words(w):
+    w.player(1, username="taker")
+    w.fight("ftk5", promotion="UFC", event="UFC Takes 5", starts="+2 days")
+    assert "Pick a side" in w.db.error(post(1, "ftk5", side=None))
+    assert "Takes are 3-140 characters" in w.db.error(post(1, "ftk5", body=None))
+    assert w.db.value("select count(*) from public.takes") == 0
+
+
+def test_votes_and_reports_need_a_real_take_by_someone_else(w):
+    w.player(1, username="taker")
+    w.player(2, username="voter")
+    w.fight("ftk6", promotion="UFC", event="UFC Takes 6", starts="+2 days")
+    w.db.run(post(1, "ftk6"))
+    t = w.db.value("select id from public.takes")
+    assert "You cannot vote on your own take" in w.db.error(as_player(1) + f"select public.vote_take({t}, true);")
+    assert "You cannot report your own take" in w.db.error(as_player(1) + f"select public.report_take({t});")
+    assert "Take not found" in w.db.error(as_player(2) + "select public.vote_take(987654, true);")
+    assert "Take not found" in w.db.error(as_player(2) + "select public.report_take(987654);")
+    w.db.run(as_player(2) + f"select public.vote_take({t}, true);\nselect public.report_take({t});")
+    assert (w.db.value("select count(*) from public.take_votes"), w.db.value("select count(*) from public.take_reports")) == (1, 1)
+
+
 # ── place_pick: a bout the sync job has never stamped ──────────────────────
 
 def test_no_picks_on_a_bout_the_sync_job_has_never_stamped(w):
