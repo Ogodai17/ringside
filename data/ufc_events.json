@@ -1,5 +1,5 @@
 {
-  "scraped_at": "2026-12-16T19:43:42Z",
+  "scraped_at": "2026-12-17T16:10:03Z",
   "source": "espn.com",
   "promotion": "UFC",
   "event_count": 4,
@@ -35,10 +35,10 @@
           },
           "result": null,
           "main_event": true,
-          "p_a": 0.489,
+          "p_a": 0.485,
           "odds": [
-            1.93,
-            1.85
+            1.94,
+            1.83
           ],
           "odds_src": "market",
           "market_for": [

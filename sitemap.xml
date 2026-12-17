@@ -71,11 +71,6 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/one-samurai-6.html</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://pickafight.now/previews/fights/jaradchai-maxjandee-vs-sandro-bosi-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
