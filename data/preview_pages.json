@@ -864,8 +864,446 @@
   },
   "one:one-friday-fights-183": {
    "date": "2026-12-18",
+   "last": {
+    "date": "2026-12-18",
+    "fights": [
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 60,
+       "flag": "🇹🇭",
+       "name": "Jaradchai Maxjandee",
+       "record": "5-0-0"
+      },
+      "fighter_b": {
+       "country": "France",
+       "finish_rate": 50,
+       "flag": "🇫🇷",
+       "name": "Sandro Bosi",
+       "record": "2-0-0"
+      },
+      "key": "f629iqm",
+      "label": "Flyweight Muay Thai",
+      "main_event": true,
+      "odds": [
+       1.45,
+       2.7
+      ],
+      "p_a": 0.65,
+      "result": {
+       "finish": false,
+       "method": "Decision",
+       "round": 3,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Algeria",
+       "finish_rate": 80,
+       "flag": "🇩🇿",
+       "name": "Akram Hamidi",
+       "record": "5-2-0"
+      },
+      "fighter_b": {
+       "country": "Thailand",
+       "finish_rate": 80,
+       "flag": "🇹🇭",
+       "name": "Teeyai TDed99",
+       "record": "5-4-0"
+      },
+      "key": "fngqjkk",
+      "label": "Atomweight Muay Thai",
+      "odds": [
+       1.71,
+       2.1
+      ],
+      "p_a": 0.551,
+      "result": {
+       "finish": true,
+       "method": "KO/TKO",
+       "round": 1,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 63,
+       "flag": "🇹🇭",
+       "name": "Petninmungkorn NamkangIceland",
+       "record": "8-0-0"
+      },
+      "fighter_b": {
+       "country": "Myanmar [Burma]",
+       "finish_rate": 0,
+       "flag": "🇲🇲",
+       "name": "Saw Kyaw Phawt",
+       "record": "0-1-0"
+      },
+      "key": "fpo56g5",
+      "label": "Atomweight Muay Thai",
+      "odds": [
+       1.11,
+       6.36
+      ],
+      "p_a": 0.852,
+      "result": {
+       "finish": true,
+       "method": "KO/TKO",
+       "round": 2,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Russia",
+       "finish_rate": 100,
+       "flag": "🇷🇺",
+       "name": "Konstantin Shakhtarin",
+       "record": "2-0-0"
+      },
+      "fighter_b": {
+       "country": "Iran",
+       "finish_rate": 0,
+       "flag": "🇮🇷",
+       "name": "Amir Vahabnia",
+       "record": "0-1-0"
+      },
+      "key": "fsdh853",
+      "label": "Featherweight Muay Thai",
+      "odds": [
+       1.41,
+       2.85
+      ],
+      "p_a": 0.669,
+      "result": {
+       "finish": true,
+       "method": "KO/TKO",
+       "round": 1,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 50,
+       "flag": "🇹🇭",
+       "name": "Sunday Boomdeksean",
+       "record": "4-4-0"
+      },
+      "fighter_b": {
+       "country": "Spain",
+       "finish_rate": 50,
+       "flag": "🇪🇸",
+       "name": "Alex Usieto",
+       "record": "2-0-0"
+      },
+      "key": "fq3s4xj",
+      "label": "Strawweight Muay Thai",
+      "odds": [
+       1.89,
+       1.88
+      ],
+      "p_a": 0.498,
+      "result": {
+       "finish": false,
+       "method": "Decision",
+       "round": 3,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Germany",
+       "finish_rate": 50,
+       "flag": "🇩🇪",
+       "name": "Michel Dirlenbach",
+       "record": "2-0-0"
+      },
+      "fighter_b": {
+       "country": "Russia",
+       "finish_rate": 100,
+       "flag": "🇷🇺",
+       "name": "Michael Baranov",
+       "record": "2-3-0"
+      },
+      "key": "f1qpb6y",
+      "label": "Featherweight Muay Thai",
+      "odds": [
+       1.65,
+       2.2
+      ],
+      "p_a": 0.572,
+      "result": {
+       "finish": true,
+       "method": "KO/TKO",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 25,
+       "flag": "🇹🇭",
+       "name": "Nongfahsai Pooksuphan PK",
+       "record": "4-4-0"
+      },
+      "fighter_b": {
+       "country": "Thailand",
+       "finish_rate": 0,
+       "flag": "🇹🇭",
+       "name": "Looknam Kor Khomkleaw",
+       "record": "2-0-0"
+      },
+      "key": "f6zxaoj",
+      "label": "Atomweight Muay Thai",
+      "odds": [
+       1.89,
+       1.88
+      ],
+      "p_a": 0.498,
+      "result": {
+       "finish": false,
+       "method": "Decision",
+       "round": 3,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "kb",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 0,
+       "flag": "🇹🇭",
+       "name": "Yodkatanyu Jitmuangnon",
+       "record": "2-0-0"
+      },
+      "fighter_b": {
+       "country": "Japan",
+       "finish_rate": 0,
+       "flag": "🇯🇵",
+       "name": "Kyo Kawakami",
+       "record": "1-1-0"
+      },
+      "key": "fe82ajo",
+      "label": "Flyweight Kickboxing",
+      "odds": [
+       1.59,
+       2.31
+      ],
+      "p_a": 0.591,
+      "result": {
+       "finish": false,
+       "method": "Decision",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 0,
+       "flag": "🇹🇭",
+       "name": "Superbest Winnermuaythai",
+       "record": "2-0-0"
+      },
+      "fighter_b": {
+       "country": "Japan",
+       "finish_rate": 100,
+       "flag": "🇯🇵",
+       "name": "Hiroyuki",
+       "record": "3-3-0"
+      },
+      "key": "fjjyp08",
+      "label": "Strawweight Muay Thai",
+      "odds": [
+       1.81,
+       1.98
+      ],
+      "p_a": 0.523,
+      "result": {
+       "finish": false,
+       "method": "Decision",
+       "round": 3,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Scotland",
+       "finish_rate": 88,
+       "flag": "🇸🇨",
+       "name": "Nico Carrillo",
+       "record": "8-2-0"
+      },
+      "fighter_b": {
+       "country": "Algeria / Thailand",
+       "finish_rate": 30,
+       "flag": "🇩🇿",
+       "name": "Nabil Anane",
+       "record": "10-3-0"
+      },
+      "key": "fg6ysda",
+      "label": "Featherweight Muay Thai World Championship",
+      "odds": [
+       1.98,
+       1.81
+      ],
+      "p_a": 0.477,
+      "result": {
+       "finish": false,
+       "method": "Decision",
+       "round": 5,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Malaysia / Thailand",
+       "finish_rate": 60,
+       "flag": "🇲🇾",
+       "name": "Aliff Sor Dechapan",
+       "record": "10-3-0"
+      },
+      "fighter_b": {
+       "country": "Lebanon",
+       "finish_rate": 70,
+       "flag": "🇱🇧",
+       "name": "Abdallah Ondash",
+       "record": "10-1-0"
+      },
+      "key": "f1ld6de",
+      "label": "Strawweight Muay Thai World Championship",
+      "odds": [
+       2.17,
+       1.67
+      ],
+      "p_a": 0.434,
+      "result": {
+       "finish": false,
+       "method": "Decision",
+       "round": 5,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "kb",
+      "fighter_a": {
+       "country": "Thailand",
+       "finish_rate": 0,
+       "flag": "🇹🇭",
+       "name": "Sangarthit Looksaikongdin",
+       "record": "3-3-0"
+      },
+      "fighter_b": {
+       "country": "China",
+       "finish_rate": 100,
+       "flag": "🇨🇳",
+       "name": "Zhao Chongyang",
+       "record": "2-1-0"
+      },
+      "key": "fe75su5",
+      "label": "Bantamweight Kickboxing",
+      "odds": [
+       1.87,
+       1.9
+      ],
+      "p_a": 0.504,
+      "result": {
+       "finish": true,
+       "method": "KO/TKO",
+       "round": 3,
+       "winner": "b"
+      }
+     },
+     {
+      "discipline": "kb",
+      "fighter_a": {
+       "country": "Curaçao / Netherlands",
+       "finish_rate": 100,
+       "flag": "🇨🇼",
+       "name": "Jeremy Mercera",
+       "record": "1-0-0"
+      },
+      "fighter_b": {
+       "country": "Morocco",
+       "finish_rate": 0,
+       "flag": "🇲🇦",
+       "name": "Karim El Omrani",
+       "record": "0-1-0"
+      },
+      "key": "foyunfu",
+      "label": "Heavyweight Kickboxing",
+      "odds": [
+       1.58,
+       2.35
+      ],
+      "p_a": 0.599,
+      "result": {
+       "finish": true,
+       "method": "KO/TKO",
+       "round": 2,
+       "winner": "a"
+      }
+     },
+     {
+      "discipline": "mt",
+      "fighter_a": {
+       "country": "Canada",
+       "finish_rate": 100,
+       "flag": "🇨🇦",
+       "name": "Olivia Bahsous",
+       "record": "4-0-0"
+      },
+      "fighter_b": {
+       "country": "Malaysia",
+       "finish_rate": 0,
+       "flag": "🇲🇾",
+       "name": "Rabiatul Yunus",
+       "record": "0-1-0"
+      },
+      "key": "fnkl8jd",
+      "label": "102 LBS Muay Thai",
+      "odds": [
+       1.24,
+       3.92
+      ],
+      "p_a": 0.759,
+      "result": {
+       "finish": true,
+       "method": "KO/TKO",
+       "round": 2,
+       "winner": "a"
+      }
+     }
+    ],
+    "name": "ONE Friday Fights 183 & The Inner Circle 43",
+    "promotion": "ONE",
+    "source_id": "one-friday-fights-183",
+    "status": "completed",
+    "subtitle": "",
+    "url": "https://www.onefc.com/events/one-friday-fights-183/",
+    "venue": "Lumpinee Stadium, Bangkok"
+   },
    "page": "one-friday-fights-183-the-inner-circle-43.html",
    "title": "ONE Friday Fights 183 & The Inner Circle 43"
+  },
+  "one:one-friday-fights-184": {
+   "date": "2027-01-22",
+   "page": "one-friday-fights-184-the-inner-circle-44.html",
+   "title": "ONE Friday Fights 184 & The Inner Circle 44"
   },
   "one:one-samurai-7": {
    "date": "2027-01-16",
@@ -958,6 +1396,11 @@
    "event": "espn:600062191",
    "page": "fights/joshua-van-vs-manel-kape-prediction.html",
    "title": "Joshua Van vs Manel Kape"
+  },
+  "fuix8yq": {
+   "event": "one:one-friday-fights-184",
+   "page": "fights/yod-iq-or-pimolsri-vs-abdulla-dayakaev-prediction.html",
+   "title": "Yod-IQ Or Pimolsri vs Abdulla Dayakaev"
   },
   "fxnxzam": {
    "event": "espn:600062421",

@@ -26,11 +26,6 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://pickafight.now/previews/one-friday-fights-183-the-inner-circle-43.html</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://pickafight.now/previews/one-fight-night-50-bravo-vs-kouyate.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
@@ -42,6 +37,11 @@
   </url>
   <url>
     <loc>https://pickafight.now/previews/ufc-fight-night-rodriguez-vs-garcia.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/one-friday-fights-184-the-inner-circle-44.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -61,6 +61,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://pickafight.now/previews/one-friday-fights-183-the-inner-circle-43.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://pickafight.now/previews/one-friday-fights-182-the-inner-circle-42.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
@@ -69,16 +74,6 @@
     <loc>https://pickafight.now/previews/one-friday-fights-181-the-inner-circle-41.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://pickafight.now/previews/fights/jaradchai-maxjandee-vs-sandro-bosi-prediction.html</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://pickafight.now/previews/fights/akram-hamidi-vs-teeyai-tded99-prediction.html</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
   </url>
   <url>
     <loc>https://pickafight.now/previews/fights/ricardo-bravo-vs-bampara-kouyate-prediction.html</loc>
@@ -112,6 +107,11 @@
   </url>
   <url>
     <loc>https://pickafight.now/previews/fights/ryan-spann-vs-louie-sutherland-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/yod-iq-or-pimolsri-vs-abdulla-dayakaev-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
@@ -157,6 +157,16 @@
   </url>
   <url>
     <loc>https://pickafight.now/previews/fights/rabindra-dhant-vs-ryo-tajima-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/jaradchai-maxjandee-vs-sandro-bosi-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/akram-hamidi-vs-teeyai-tded99-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
