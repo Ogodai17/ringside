@@ -1,5 +1,5 @@
 {
-  "scraped_at": "2026-12-18T00:08:30Z",
+  "scraped_at": "2026-12-18T16:00:01Z",
   "source": "espn.com",
   "promotion": "UFC",
   "event_count": 4,
@@ -42,11 +42,11 @@
           "key": "fxnxzam",
           "odds": [
             1.94,
-            1.83
+            1.82
           ],
           "odds_src": "market",
-          "p_a": 0.485,
-          "market_at": "2026-12-18T00:08:30Z",
+          "p_a": 0.484,
+          "market_at": "2026-12-18T16:00:02Z",
           "market_for": [
             "Yair Rodriguez",
             "Steve Garcia"
@@ -439,12 +439,12 @@
           "main_event": true,
           "key": "ftwl8j2",
           "odds": [
-            1.62,
+            1.61,
             2.25
           ],
           "odds_src": "market",
-          "p_a": 0.581,
-          "market_at": "2026-12-18T00:08:30Z",
+          "p_a": 0.583,
+          "market_at": "2026-12-18T16:00:02Z",
           "market_for": [
             "Gabriel Bonfim",
             "Sean Brady"
@@ -763,11 +763,11 @@
           "result": null,
           "source_id": "401945366",
           "key": "fgrks96",
-          "p_a": 0.495,
           "odds": [
             1.91,
             1.87
-          ]
+          ],
+          "p_a": 0.495
         }
       ]
     },
@@ -813,7 +813,7 @@
           ],
           "odds_src": "market",
           "p_a": 0.544,
-          "market_at": "2026-12-18T00:08:30Z",
+          "market_at": "2026-12-18T16:00:02Z",
           "market_for": [
             "Joshua Van",
             "Manel Kape"
@@ -848,7 +848,7 @@
           ],
           "odds_src": "market",
           "p_a": 0.611,
-          "market_at": "2026-12-18T00:08:30Z",
+          "market_at": "2026-12-18T16:00:02Z",
           "market_for": [
             "Carlos Prates",
             "Michael Morales"
@@ -1097,11 +1097,11 @@
           "key": "ft059ms",
           "odds": [
             1.29,
-            3.25
+            3.23
           ],
           "odds_src": "market",
-          "p_a": 0.716,
-          "market_at": "2026-12-18T00:08:30Z",
+          "p_a": 0.715,
+          "market_at": "2026-12-18T16:00:02Z",
           "market_for": [
             "Quillan Salkilld",
             "Benoît Saint Denis"
@@ -1136,7 +1136,7 @@
           ],
           "odds_src": "market",
           "p_a": 0.437,
-          "market_at": "2026-12-18T00:08:30Z",
+          "market_at": "2026-12-18T16:00:02Z",
           "market_for": [
             "Bogdan Guskov",
             "Robert Whittaker"
@@ -1426,11 +1426,11 @@
           "result": null,
           "source_id": "401945367",
           "key": "f3fe53c",
-          "p_a": 0.399,
           "odds": [
             2.36,
             1.57
-          ]
+          ],
+          "p_a": 0.399
         },
         {
           "id": 13,
@@ -1455,11 +1455,11 @@
           "result": null,
           "source_id": "401945368",
           "key": "fzhl5l2",
-          "p_a": 0.435,
           "odds": [
             2.17,
             1.67
-          ]
+          ],
+          "p_a": 0.435
         }
       ]
     }
