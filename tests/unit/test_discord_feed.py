@@ -1175,7 +1175,15 @@ def test_the_committed_data_and_memory_file_run_cleanly(run, discord):
     old = json.loads(committed).get("posted", {})
     old_cards, old_results = old_feed_would_post(events, old, date.fromisoformat(scraped))
     cards, results = what_was_posted(discord, HOOK_A)
-    assert set(cards) <= set(old_cards) and set(results) <= set(old_results), "posted something the old list already has"
+    # The two webhooks of this test are not in the committed memory. Once
+    # that memory is kept per webhook ("sent"), a webhook it has never seen
+    # is a new one, and a new one gets the cards that have not started yet
+    # (never old results) even when the old list has them.
+    still_news = set()
+    if "sent" in json.loads(committed):
+        still_news = {feed.event_title(ev) for ev in feed.due_cards(events, date.fromisoformat(scraped))}
+    assert set(cards) <= set(old_cards) | still_news and set(results) <= set(old_results), \
+        "posted something the old list already has"
     if "sent" not in json.loads(committed):        # still the old file: then it is exactly the old feed's choice
         assert (cards, results) == (old_cards, old_results)
     assert what_was_posted(discord, HOOK_B) == (cards, results)
