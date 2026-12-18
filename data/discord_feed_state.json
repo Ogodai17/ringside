@@ -1,4 +1,6 @@
 {
+  "_about": "Memory of the Discord feed (scraper/discord_feed.py), so nothing is posted twice. 'sent' lists every announcement and the webhooks that have it; 'everyone' marks one posted before the memory was kept per webhook (that began at 'per_webhook_since'; a webhook added later still gets such a card if it has not started). A webhook appears only as a fingerprint, never as its address. 'posted' is the older list by event title, kept until its entries are 90 days old. To post something again, delete its entry from 'sent' (and from 'posted' if it is there too). More in SETUP.md under 'Discord feed'.",
+  "per_webhook_since": "2026-12-18T00:08:37+00:00",
   "posted": {
     "card:one-fight-night-49-gabriel-vs-magomedov": "2026-11-05T07:47:36+00:00",
     "card:one-fight-night-50": "2026-12-12T02:57:48+00:00",
@@ -32,5 +34,44 @@
     "results:ufc-fight-night-adesanya-vs-kopylov": "2026-12-06T14:39:13+00:00",
     "results:ufc-fight-night-cortes-acosta-vs-walker": "2026-11-08T09:05:33+00:00",
     "results:ufc-fight-night-prochazka-vs-stirling": "2026-11-22T13:33:53+00:00"
+  },
+  "sent": {
+    "card:one:one-friday-fights-181": {
+      "at": "2026-11-21T13:59:43+00:00",
+      "everyone": true,
+      "title": "ONE Friday Fights 181 & The Inner Circle 41"
+    },
+    "card:one:one-friday-fights-182": {
+      "at": "2026-12-04T18:32:14+00:00",
+      "everyone": true,
+      "title": "ONE Friday Fights 182 & The Inner Circle 42"
+    },
+    "card:one:one-friday-fights-183": {
+      "at": "2026-12-11T02:58:37+00:00",
+      "everyone": true,
+      "title": "ONE Friday Fights 183 & The Inner Circle 43"
+    },
+    "card:one:onefightnight50": {
+      "at": "2026-12-16T19:43:45+00:00",
+      "everyone": true,
+      "title": "ONE Fight Night 50: Bravo Vs. Kouyate"
+    },
+    "results:one:one-friday-fights-181": {
+      "at": "2026-12-05T01:10:50+00:00",
+      "everyone": true,
+      "title": "ONE Friday Fights 181 & The Inner Circle 41"
+    },
+    "results:one:one-friday-fights-182": {
+      "at": "2026-12-12T02:57:48+00:00",
+      "everyone": true,
+      "title": "ONE Friday Fights 182 & The Inner Circle 42"
+    }
+  },
+  "version": 2,
+  "webhooks": {
+    "70a82cd9b5a7": {
+      "failed_runs": 0,
+      "first_seen": "2026-12-18T00:08:37+00:00"
+    }
   }
 }
