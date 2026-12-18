@@ -65,6 +65,13 @@
       "at": "2026-12-12T02:57:48+00:00",
       "everyone": true,
       "title": "ONE Friday Fights 182 & The Inner Circle 42"
+    },
+    "results:one:one-friday-fights-183": {
+      "at": "2026-12-18T22:16:59+00:00",
+      "title": "ONE Friday Fights 183 & The Inner Circle 43",
+      "to": {
+        "70a82cd9b5a7": "2026-12-18T22:16:59+00:00"
+      }
     }
   },
   "version": 2,
