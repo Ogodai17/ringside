@@ -1,5 +1,5 @@
 {
-  "scraped_at": "2026-12-17T16:10:03Z",
+  "scraped_at": "2026-12-18T00:08:30Z",
   "source": "espn.com",
   "promotion": "UFC",
   "event_count": 4,
@@ -11,6 +11,7 @@
       "start": "2027-01-16T22:00:00Z",
       "venue": "American Airlines Center, Dallas, USA",
       "url": "https://www.espn.com/mma/fightcenter/_/id/600062421/league/ufc",
+      "source_id": "600062421",
       "status": "upcoming",
       "promotion": "UFC",
       "fight_count": 13,
@@ -24,106 +25,35 @@
             "country": "Mexico",
             "flag": "🇲🇽",
             "record": "21-5-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "3155420"
           },
           "fighter_b": {
             "name": "Steve Garcia",
             "country": "USA",
             "flag": "🇺🇸",
             "record": "19-6-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "3023804"
           },
           "result": null,
+          "source_id": "401932014",
           "main_event": true,
-          "p_a": 0.485,
+          "key": "fxnxzam",
           "odds": [
             1.94,
             1.83
           ],
           "odds_src": "market",
+          "p_a": 0.485,
+          "market_at": "2026-12-18T00:08:30Z",
           "market_for": [
             "Yair Rodriguez",
             "Steve Garcia"
-          ],
-          "market_at": "2026-12-17T20:47:27Z"
+          ]
         },
         {
           "id": 2,
-          "label": "Heavyweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Ryan Spann",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "24-12-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Louie Sutherland",
-            "country": "England",
-            "flag": "🇬🇧",
-            "record": "11-6-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.602,
-          "odds": [
-            1.57,
-            2.37
-          ]
-        },
-        {
-          "id": 3,
-          "label": "Welterweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Chidi Njokuani",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "26-12-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Ignacio Bahamondes",
-            "country": "Chile",
-            "flag": "🇨🇱",
-            "record": "18-7-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.52,
-          "odds": [
-            1.82,
-            1.96
-          ]
-        },
-        {
-          "id": 4,
-          "label": "Welterweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Geoff Neal",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "16-8-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Chris Curtis",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "32-13-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.385,
-          "odds": [
-            2.45,
-            1.54
-          ]
-        },
-        {
-          "id": 5,
           "label": "Welterweight",
           "discipline": "mma",
           "fighter_a": {
@@ -131,199 +61,115 @@
             "country": "USA",
             "flag": "🇺🇸",
             "record": "20-6-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "4426312"
           },
           "fighter_b": {
             "name": "Roberto Soldić",
             "country": "Croatia",
             "flag": "🇭🇷",
             "record": "22-4-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "4274796"
           },
           "result": null,
-          "p_a": 0.424,
+          "source_id": "401934435",
+          "key": "f92345x",
           "odds": [
             2.22,
             1.64
-          ]
+          ],
+          "p_a": 0.424
         },
         {
-          "id": 6,
-          "label": "Women's Strawweight",
+          "id": 3,
+          "label": "Welterweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Sam Hughes",
+            "name": "Geoff Neal",
             "country": "USA",
             "flag": "🇺🇸",
-            "record": "11-7-0",
-            "profile": ""
+            "record": "16-8-0",
+            "profile": "",
+            "source_id": "3111997"
           },
           "fighter_b": {
-            "name": "Karolina Kowalkiewicz",
-            "country": "Poland",
-            "flag": "🇵🇱",
-            "record": "16-10-0",
-            "profile": ""
+            "name": "Chris Curtis",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "32-13-0",
+            "profile": "",
+            "source_id": "2984770"
           },
           "result": null,
-          "p_a": 0.458,
+          "source_id": "401936033",
+          "key": "ffit5k6",
           "odds": [
-            2.06,
-            1.74
-          ]
+            2.45,
+            1.54
+          ],
+          "p_a": 0.385
         },
         {
-          "id": 7,
+          "id": 4,
+          "label": "Welterweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Chidi Njokuani",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "26-12-0",
+            "profile": "",
+            "source_id": "2959422"
+          },
+          "fighter_b": {
+            "name": "Ignacio Bahamondes",
+            "country": "Chile",
+            "flag": "🇨🇱",
+            "record": "18-7-0",
+            "profile": "",
+            "source_id": "4038116"
+          },
+          "result": null,
+          "source_id": "401934436",
+          "key": "f1wsmzk",
+          "odds": [
+            1.82,
+            1.96
+          ],
+          "p_a": 0.52
+        },
+        {
+          "id": 5,
           "label": "Heavyweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Steven Asplund",
+            "name": "Ryan Spann",
             "country": "USA",
             "flag": "🇺🇸",
-            "record": "8-2-0",
-            "profile": ""
+            "record": "24-12-0",
+            "profile": "",
+            "source_id": "3887606"
           },
           "fighter_b": {
-            "name": "Gokhan Saricam",
-            "country": "Türkiye",
-            "flag": "",
-            "record": "12-2-0",
-            "profile": ""
+            "name": "Louie Sutherland",
+            "country": "England",
+            "flag": "🇬🇧",
+            "record": "11-6-0",
+            "profile": "",
+            "source_id": "5080572"
           },
           "result": null,
-          "p_a": 0.402,
+          "source_id": "401936034",
+          "key": "fy9yjqw",
           "odds": [
-            2.35,
-            1.58
-          ]
+            1.57,
+            2.37
+          ],
+          "p_a": 0.602
         },
         {
-          "id": 8,
-          "label": "Bantamweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "John Garza",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "6-2-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Toshiomi Kazama",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "record": "11-5-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.443,
-          "odds": [
-            2.13,
-            1.69
-          ]
-        },
-        {
-          "id": 9,
-          "label": "Lightweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Magomed Zaynukov",
-            "country": "Russia",
-            "flag": "🇷🇺",
-            "record": "9-0-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Piero Guaylupo",
-            "country": "Peru",
-            "flag": "🇵🇪",
-            "record": "12-0-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.426,
-          "odds": [
-            2.22,
-            1.64
-          ]
-        },
-        {
-          "id": 10,
-          "label": "Lightweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Diego Ferreira",
-            "country": "Brazil",
-            "flag": "🇧🇷",
-            "record": "20-7-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "MarQuel Mederos",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "12-1-1",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.467,
-          "odds": [
-            2.02,
-            1.77
-          ]
-        },
-        {
-          "id": 11,
-          "label": "Flyweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Alden Coria",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "13-4-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Michael Aljarouj",
-            "country": "France",
-            "flag": "🇫🇷",
-            "record": "13-4-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.5,
-          "odds": [
-            1.89,
-            1.89
-          ]
-        },
-        {
-          "id": 12,
-          "label": "Middleweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Gilbert Urbina",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "8-5-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Robert Valentin",
-            "country": "Switzerland",
-            "flag": "🇨🇭",
-            "record": "13-6-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.408,
-          "odds": [
-            2.31,
-            1.59
-          ]
-        },
-        {
-          "id": 13,
+          "id": 6,
           "label": "Heavyweight",
           "discipline": "mma",
           "fighter_a": {
@@ -331,21 +177,228 @@
             "country": "Nigeria",
             "flag": "🇳🇬",
             "record": "14-7-1",
-            "profile": ""
+            "profile": "",
+            "source_id": "4245094"
           },
           "fighter_b": {
             "name": "Elisha Ellison",
             "country": "USA",
             "flag": "🇺🇸",
             "record": "5-3-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "5293987"
           },
           "result": null,
-          "p_a": 0.639,
+          "source_id": "401932035",
+          "key": "fh15826",
           "odds": [
             1.48,
             2.61
-          ]
+          ],
+          "p_a": 0.639
+        },
+        {
+          "id": 7,
+          "label": "Middleweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Gilbert Urbina",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "8-5-0",
+            "profile": "",
+            "source_id": "4375574"
+          },
+          "fighter_b": {
+            "name": "Robert Valentin",
+            "country": "Switzerland",
+            "flag": "🇨🇭",
+            "record": "13-6-0",
+            "profile": "",
+            "source_id": "4686237"
+          },
+          "result": null,
+          "source_id": "401936035",
+          "key": "frdlbtx",
+          "odds": [
+            2.31,
+            1.59
+          ],
+          "p_a": 0.408
+        },
+        {
+          "id": 8,
+          "label": "Flyweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Alden Coria",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "13-4-0",
+            "profile": "",
+            "source_id": "5099732"
+          },
+          "fighter_b": {
+            "name": "Michael Aljarouj",
+            "country": "France",
+            "flag": "🇫🇷",
+            "record": "13-4-0",
+            "profile": "",
+            "source_id": "5142304"
+          },
+          "result": null,
+          "source_id": "401936036",
+          "key": "fvv5hzf",
+          "odds": [
+            1.89,
+            1.89
+          ],
+          "p_a": 0.5
+        },
+        {
+          "id": 9,
+          "label": "Lightweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Diego Ferreira",
+            "country": "Brazil",
+            "flag": "🇧🇷",
+            "record": "20-7-0",
+            "profile": "",
+            "source_id": "3026133"
+          },
+          "fighter_b": {
+            "name": "MarQuel Mederos",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "12-1-1",
+            "profile": "",
+            "source_id": "5157668"
+          },
+          "result": null,
+          "source_id": "401936037",
+          "key": "f4fh7i8",
+          "odds": [
+            2.02,
+            1.77
+          ],
+          "p_a": 0.467
+        },
+        {
+          "id": 10,
+          "label": "Lightweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Magomed Zaynukov",
+            "country": "Russia",
+            "flag": "🇷🇺",
+            "record": "9-0-0",
+            "profile": "",
+            "source_id": "5311034"
+          },
+          "fighter_b": {
+            "name": "Piero Guaylupo",
+            "country": "Peru",
+            "flag": "🇵🇪",
+            "record": "12-0-0",
+            "profile": "",
+            "source_id": "5369736"
+          },
+          "result": null,
+          "source_id": "401936038",
+          "key": "fqqp5mc",
+          "odds": [
+            2.22,
+            1.64
+          ],
+          "p_a": 0.426
+        },
+        {
+          "id": 11,
+          "label": "Bantamweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "John Garza",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "6-2-0",
+            "profile": "",
+            "source_id": "5369414"
+          },
+          "fighter_b": {
+            "name": "Toshiomi Kazama",
+            "country": "Japan",
+            "flag": "🇯🇵",
+            "record": "11-5-0",
+            "profile": "",
+            "source_id": "5068617"
+          },
+          "result": null,
+          "source_id": "401936039",
+          "key": "fgz2pq1",
+          "odds": [
+            2.13,
+            1.69
+          ],
+          "p_a": 0.443
+        },
+        {
+          "id": 12,
+          "label": "Heavyweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Steven Asplund",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "8-2-0",
+            "profile": "",
+            "source_id": "5239615"
+          },
+          "fighter_b": {
+            "name": "Gokhan Saricam",
+            "country": "Türkiye",
+            "flag": "",
+            "record": "12-2-0",
+            "profile": "",
+            "source_id": "4588192"
+          },
+          "result": null,
+          "source_id": "401936040",
+          "key": "ftqro3w",
+          "odds": [
+            2.35,
+            1.58
+          ],
+          "p_a": 0.402
+        },
+        {
+          "id": 13,
+          "label": "Women's Strawweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Sam Hughes",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "11-7-0",
+            "profile": "",
+            "source_id": "4348673"
+          },
+          "fighter_b": {
+            "name": "Karolina Kowalkiewicz",
+            "country": "Poland",
+            "flag": "🇵🇱",
+            "record": "16-10-0",
+            "profile": "",
+            "source_id": "3102702"
+          },
+          "result": null,
+          "source_id": "401936041",
+          "key": "flkpiro",
+          "odds": [
+            2.06,
+            1.74
+          ],
+          "p_a": 0.458
         }
       ]
     },
@@ -356,9 +409,10 @@
       "start": "2027-01-23T22:00:00Z",
       "venue": "Meta APEX, Las Vegas, USA",
       "url": "https://www.espn.com/mma/fightcenter/_/id/600062900/league/ufc",
+      "source_id": "600062900",
       "status": "upcoming",
       "promotion": "UFC",
-      "fight_count": 11,
+      "fight_count": 12,
       "fights": [
         {
           "id": 1,
@@ -369,106 +423,35 @@
             "country": "Brazil",
             "flag": "🇧🇷",
             "record": "20-1-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "4921516"
           },
           "fighter_b": {
             "name": "Sean Brady",
             "country": "USA",
             "flag": "🇺🇸",
             "record": "19-2-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "4295192"
           },
           "result": null,
+          "source_id": "401934437",
           "main_event": true,
-          "p_a": 0.581,
+          "key": "ftwl8j2",
           "odds": [
             1.62,
             2.25
           ],
           "odds_src": "market",
+          "p_a": 0.581,
+          "market_at": "2026-12-18T00:08:30Z",
           "market_for": [
             "Gabriel Bonfim",
             "Sean Brady"
-          ],
-          "market_at": "2026-12-17T20:47:27Z"
+          ]
         },
         {
           "id": 2,
-          "label": "Featherweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Yadier del Valle",
-            "country": "Cuba",
-            "flag": "🇨🇺",
-            "record": "11-1-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Ezra Elliott",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "8-0-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.537,
-          "odds": [
-            1.76,
-            2.04
-          ]
-        },
-        {
-          "id": 3,
-          "label": "Middleweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Azamat Bekoev",
-            "country": "Russia",
-            "flag": "🇷🇺",
-            "record": "20-5-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Eric McConico",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "11-5-1",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.648,
-          "odds": [
-            1.45,
-            2.68
-          ]
-        },
-        {
-          "id": 4,
-          "label": "Welterweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Neil Magny",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "32-15-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Daniil Donchenko",
-            "country": "Ukraine",
-            "flag": "🇺🇦",
-            "record": "16-2-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.444,
-          "odds": [
-            2.13,
-            1.7
-          ]
-        },
-        {
-          "id": 5,
           "label": "Featherweight",
           "discipline": "mma",
           "fighter_a": {
@@ -476,149 +459,115 @@
             "country": "USA",
             "flag": "🇺🇸",
             "record": "22-5-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "4085967"
           },
           "fighter_b": {
             "name": "Vinicius Oliveira",
             "country": "Brazil",
             "flag": "🇧🇷",
             "record": "24-4-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "4884877"
           },
           "result": null,
-          "p_a": 0.449,
+          "source_id": "401937493",
+          "key": "f8d3sb9",
           "odds": [
             2.1,
             1.71
-          ]
+          ],
+          "p_a": 0.449
         },
         {
-          "id": 6,
-          "label": "Women's Bantamweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Smilla Sundell",
-            "country": "Sweden",
-            "flag": "🇸🇪",
-            "record": "3-0-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Melissa Mullins",
-            "country": "England",
-            "flag": "🇬🇧",
-            "record": "7-3-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.435,
-          "odds": [
-            2.17,
-            1.67
-          ]
-        },
-        {
-          "id": 7,
+          "id": 3,
           "label": "Welterweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Ty Miller",
+            "name": "Neil Magny",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "32-15-0",
+            "profile": "",
+            "source_id": "3001914"
+          },
+          "fighter_b": {
+            "name": "Daniil Donchenko",
+            "country": "Ukraine",
+            "flag": "🇺🇦",
+            "record": "16-2-0",
+            "profile": "",
+            "source_id": "5289841"
+          },
+          "result": null,
+          "source_id": "401937494",
+          "key": "f5iu2ag",
+          "odds": [
+            2.13,
+            1.7
+          ],
+          "p_a": 0.444
+        },
+        {
+          "id": 4,
+          "label": "Middleweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Azamat Bekoev",
+            "country": "Russia",
+            "flag": "🇷🇺",
+            "record": "20-5-0",
+            "profile": "",
+            "source_id": "5123963"
+          },
+          "fighter_b": {
+            "name": "Eric McConico",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "11-5-1",
+            "profile": "",
+            "source_id": "2478987"
+          },
+          "result": null,
+          "source_id": "401937495",
+          "key": "fd2kr0a",
+          "odds": [
+            1.45,
+            2.68
+          ],
+          "p_a": 0.648
+        },
+        {
+          "id": 5,
+          "label": "Featherweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Yadier del Valle",
+            "country": "Cuba",
+            "flag": "🇨🇺",
+            "record": "11-1-0",
+            "profile": "",
+            "source_id": "5213179"
+          },
+          "fighter_b": {
+            "name": "Ezra Elliott",
             "country": "USA",
             "flag": "🇺🇸",
             "record": "8-0-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Christopher Alvidrez",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "7-1-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "5369723"
           },
           "result": null,
-          "p_a": 0.572,
+          "source_id": "401937496",
+          "key": "fpuxtnk",
           "odds": [
-            1.65,
-            2.2
-          ]
+            1.76,
+            2.04
+          ],
+          "p_a": 0.537
         },
         {
-          "id": 8,
-          "label": "Women's Strawweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Anna Melisano",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "6-2-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Marina Spasić",
-            "country": "Serbia",
-            "flag": "🇷🇸",
-            "record": "7-2-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.467,
-          "odds": [
-            2.02,
-            1.77
-          ]
-        },
-        {
-          "id": 9,
-          "label": "Featherweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Jamall Emmers",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "23-8-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Ramiro Jimenez",
-            "country": "Mexico",
-            "flag": "🇲🇽",
-            "record": "11-0-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.472,
-          "odds": [
-            2.0,
-            1.79
-          ]
-        },
-        {
-          "id": 10,
-          "label": "Featherweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Ramon Taveras",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "10-4-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Roman Puga",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "6-1-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.526,
-          "odds": [
-            1.79,
-            1.99
-          ]
-        },
-        {
-          "id": 11,
+          "id": 6,
           "label": "Middleweight",
           "discipline": "mma",
           "fighter_a": {
@@ -626,20 +575,198 @@
             "country": "USA",
             "flag": "🇺🇸",
             "record": "10-3-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "5216997"
           },
           "fighter_b": {
             "name": "Nick Klein",
             "country": "USA",
             "flag": "🇺🇸",
             "record": "6-4-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "5134399"
           },
           "result": null,
-          "p_a": 0.634,
+          "source_id": "401937497",
+          "key": "f6jnf40",
           "odds": [
             1.49,
             2.58
+          ],
+          "p_a": 0.634
+        },
+        {
+          "id": 7,
+          "label": "Featherweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Ramon Taveras",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "10-4-0",
+            "profile": "",
+            "source_id": "5152409"
+          },
+          "fighter_b": {
+            "name": "Roman Puga",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "6-1-0",
+            "profile": "",
+            "source_id": "5116187"
+          },
+          "result": null,
+          "source_id": "401937498",
+          "key": "fa50u2j",
+          "odds": [
+            1.79,
+            1.99
+          ],
+          "p_a": 0.526
+        },
+        {
+          "id": 8,
+          "label": "Featherweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Jamall Emmers",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "23-8-0",
+            "profile": "",
+            "source_id": "3915502"
+          },
+          "fighter_b": {
+            "name": "Ramiro Jimenez",
+            "country": "Mexico",
+            "flag": "🇲🇽",
+            "record": "11-0-0",
+            "profile": "",
+            "source_id": "5290796"
+          },
+          "result": null,
+          "source_id": "401937499",
+          "key": "fa0doue",
+          "odds": [
+            2.0,
+            1.79
+          ],
+          "p_a": 0.472
+        },
+        {
+          "id": 9,
+          "label": "Women's Strawweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Anna Melisano",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "6-2-0",
+            "profile": "",
+            "source_id": "5334916"
+          },
+          "fighter_b": {
+            "name": "Marina Spasić",
+            "country": "Serbia",
+            "flag": "🇷🇸",
+            "record": "7-2-0",
+            "profile": "",
+            "source_id": "5364788"
+          },
+          "result": null,
+          "source_id": "401937500",
+          "key": "f4i8rv9",
+          "odds": [
+            2.02,
+            1.77
+          ],
+          "p_a": 0.467
+        },
+        {
+          "id": 10,
+          "label": "Welterweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Ty Miller",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "8-0-0",
+            "profile": "",
+            "source_id": "5290957"
+          },
+          "fighter_b": {
+            "name": "Christopher Alvidrez",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "7-1-0",
+            "profile": "",
+            "source_id": "5310077"
+          },
+          "result": null,
+          "source_id": "401937501",
+          "key": "fcwa0z6",
+          "odds": [
+            1.65,
+            2.2
+          ],
+          "p_a": 0.572
+        },
+        {
+          "id": 11,
+          "label": "Women's Bantamweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Smilla Sundell",
+            "country": "Sweden",
+            "flag": "🇸🇪",
+            "record": "3-0-0",
+            "profile": "",
+            "source_id": "5402155"
+          },
+          "fighter_b": {
+            "name": "Melissa Mullins",
+            "country": "England",
+            "flag": "🇬🇧",
+            "record": "7-3-0",
+            "profile": "",
+            "source_id": "5127984"
+          },
+          "result": null,
+          "source_id": "401934438",
+          "key": "f9qmzr5",
+          "odds": [
+            2.17,
+            1.67
+          ],
+          "p_a": 0.435
+        },
+        {
+          "id": 12,
+          "label": "Light Heavyweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Damian Piwowarczyk",
+            "country": "Poland",
+            "flag": "🇵🇱",
+            "record": "12-4-0",
+            "profile": "",
+            "source_id": "5122908"
+          },
+          "fighter_b": {
+            "name": "Felipe Franco",
+            "country": "Brazil",
+            "flag": "🇧🇷",
+            "record": "11-3-0",
+            "profile": "",
+            "source_id": "5292014"
+          },
+          "result": null,
+          "source_id": "401945366",
+          "key": "fgrks96",
+          "p_a": 0.495,
+          "odds": [
+            1.91,
+            1.87
           ]
         }
       ]
@@ -651,6 +778,7 @@
       "start": "2027-01-30T21:00:00Z",
       "venue": "Scotiabank Arena, Toronto, Canada",
       "url": "https://www.espn.com/mma/fightcenter/_/id/600062191/league/ufc",
+      "source_id": "600062191",
       "status": "upcoming",
       "promotion": "UFC",
       "fight_count": 9,
@@ -664,106 +792,35 @@
             "country": "Myanmar",
             "flag": "🇲🇲",
             "record": "18-2-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "5120301"
           },
           "fighter_b": {
             "name": "Manel Kape",
             "country": "Portugal",
             "flag": "🇵🇹",
             "record": "23-7-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "4236504"
           },
           "result": null,
+          "source_id": "401931631",
           "main_event": true,
-          "p_a": 0.544,
+          "key": "fu0u0tb",
           "odds": [
             1.73,
             2.06
           ],
           "odds_src": "market",
+          "p_a": 0.544,
+          "market_at": "2026-12-18T00:08:30Z",
           "market_for": [
             "Joshua Van",
             "Manel Kape"
-          ],
-          "market_at": "2026-12-17T20:47:27Z"
+          ]
         },
         {
           "id": 2,
-          "label": "Middleweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Marc-Andre Barriault",
-            "country": "Canada",
-            "flag": "🇨🇦",
-            "record": "18-11-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Tresean Gore",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "8-4-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.567,
-          "odds": [
-            1.66,
-            2.18
-          ]
-        },
-        {
-          "id": 3,
-          "label": "Lightweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Lance Gibson Jr.",
-            "country": "Canada",
-            "flag": "🇨🇦",
-            "record": "10-2-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Michael Johnson",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "25-20-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.555,
-          "odds": [
-            1.7,
-            2.12
-          ]
-        },
-        {
-          "id": 4,
-          "label": "Heavyweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Gable Steveson",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "4-1-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Terrance Chatman",
-            "country": "USA",
-            "flag": "🇺🇸",
-            "record": "5-2-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.49,
-          "odds": [
-            1.93,
-            1.85
-          ]
-        },
-        {
-          "id": 5,
           "label": "Welterweight (5 rds)",
           "discipline": "mma",
           "fighter_a": {
@@ -771,105 +828,121 @@
             "country": "Brazil",
             "flag": "🇧🇷",
             "record": "24-7-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "4294832"
           },
           "fighter_b": {
             "name": "Michael Morales",
             "country": "Ecuador",
             "flag": "🇪🇨",
             "record": "19-0-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "4869426"
           },
           "result": null,
-          "p_a": 0.611,
+          "source_id": "401930620",
+          "key": "f5kie77",
           "odds": [
             1.53,
             2.4
           ],
           "odds_src": "market",
+          "p_a": 0.611,
+          "market_at": "2026-12-18T00:08:30Z",
           "market_for": [
             "Carlos Prates",
             "Michael Morales"
-          ],
-          "market_at": "2026-12-17T20:47:27Z"
-        },
-        {
-          "id": 6,
-          "label": "Middleweight",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Julien LeBlanc",
-            "country": "Canada",
-            "flag": "🇨🇦",
-            "record": "10-4-0",
-            "profile": ""
-          },
-          "fighter_b": {
-            "name": "Vlasto Čepo",
-            "country": "Serbia",
-            "flag": "🇷🇸",
-            "record": "14-4-0",
-            "profile": ""
-          },
-          "result": null,
-          "p_a": 0.416,
-          "odds": [
-            2.27,
-            1.62
           ]
         },
         {
-          "id": 7,
+          "id": 3,
           "label": "Heavyweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Tanner Boser",
-            "country": "Canada",
-            "flag": "🇨🇦",
-            "record": "23-11-1",
-            "profile": ""
+            "name": "Gable Steveson",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "4-1-0",
+            "profile": "",
+            "source_id": "5214652"
           },
           "fighter_b": {
-            "name": "José Montanha",
-            "country": "Brazil",
-            "flag": "🇧🇷",
-            "record": "7-1-0",
-            "profile": ""
+            "name": "Terrance Chatman",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "5-2-0",
+            "profile": "",
+            "source_id": "5397621"
           },
           "result": null,
-          "p_a": 0.577,
+          "source_id": "401936458",
+          "key": "fqzfnaa",
           "odds": [
-            1.63,
-            2.23
-          ]
+            1.93,
+            1.85
+          ],
+          "p_a": 0.49
         },
         {
-          "id": 8,
-          "label": "Welterweight",
+          "id": 4,
+          "label": "Lightweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Cam Nelson",
+            "name": "Lance Gibson Jr.",
             "country": "Canada",
             "flag": "🇨🇦",
-            "record": "8-1-0",
-            "profile": ""
+            "record": "10-2-0",
+            "profile": "",
+            "source_id": "4687537"
           },
           "fighter_b": {
-            "name": "Sean Clancy Jr.",
-            "country": "Scotland",
-            "flag": "🇬🇧",
-            "record": "9-0-0",
-            "profile": ""
+            "name": "Michael Johnson",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "25-20-0",
+            "profile": "",
+            "source_id": "2488476"
           },
           "result": null,
-          "p_a": 0.43,
+          "source_id": "401930621",
+          "key": "f3uzdrn",
           "odds": [
-            2.19,
-            1.65
-          ]
+            1.7,
+            2.12
+          ],
+          "p_a": 0.555
         },
         {
-          "id": 9,
+          "id": 5,
+          "label": "Middleweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Marc-Andre Barriault",
+            "country": "Canada",
+            "flag": "🇨🇦",
+            "record": "18-11-0",
+            "profile": "",
+            "source_id": "4415883"
+          },
+          "fighter_b": {
+            "name": "Tresean Gore",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "8-4-0",
+            "profile": "",
+            "source_id": "4815999"
+          },
+          "result": null,
+          "source_id": "401936293",
+          "key": "f4iztm3",
+          "odds": [
+            1.66,
+            2.18
+          ],
+          "p_a": 0.567
+        },
+        {
+          "id": 6,
           "label": "Bantamweight",
           "discipline": "mma",
           "fighter_a": {
@@ -877,21 +950,112 @@
             "country": "Ukraine",
             "flag": "🇺🇦",
             "record": "12-2-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "5146229"
           },
           "fighter_b": {
             "name": "Louis Lee Scott",
             "country": "England",
             "flag": "🇬🇧",
             "record": "10-0-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "5212852"
           },
           "result": null,
-          "p_a": 0.468,
+          "source_id": "401930623",
+          "key": "f6x7flp",
           "odds": [
             2.02,
             1.77
-          ]
+          ],
+          "p_a": 0.468
+        },
+        {
+          "id": 7,
+          "label": "Welterweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Cam Nelson",
+            "country": "Canada",
+            "flag": "🇨🇦",
+            "record": "8-1-0",
+            "profile": "",
+            "source_id": "5393007"
+          },
+          "fighter_b": {
+            "name": "Sean Clancy Jr.",
+            "country": "Scotland",
+            "flag": "🇬🇧",
+            "record": "9-0-0",
+            "profile": "",
+            "source_id": "5364353"
+          },
+          "result": null,
+          "source_id": "401936141",
+          "key": "f1pinvh",
+          "odds": [
+            2.19,
+            1.65
+          ],
+          "p_a": 0.43
+        },
+        {
+          "id": 8,
+          "label": "Heavyweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Tanner Boser",
+            "country": "Canada",
+            "flag": "🇨🇦",
+            "record": "23-11-1",
+            "profile": "",
+            "source_id": "4232775"
+          },
+          "fighter_b": {
+            "name": "José Montanha",
+            "country": "Brazil",
+            "flag": "🇧🇷",
+            "record": "7-1-0",
+            "profile": "",
+            "source_id": "5351808"
+          },
+          "result": null,
+          "source_id": "401936459",
+          "key": "fdqnjya",
+          "odds": [
+            1.63,
+            2.23
+          ],
+          "p_a": 0.577
+        },
+        {
+          "id": 9,
+          "label": "Middleweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Julien LeBlanc",
+            "country": "Canada",
+            "flag": "🇨🇦",
+            "record": "10-4-0",
+            "profile": "",
+            "source_id": "4807973"
+          },
+          "fighter_b": {
+            "name": "Vlasto Čepo",
+            "country": "Serbia",
+            "flag": "🇷🇸",
+            "record": "14-4-0",
+            "profile": "",
+            "source_id": "5351430"
+          },
+          "result": null,
+          "source_id": "401936460",
+          "key": "ffscdzv",
+          "odds": [
+            2.27,
+            1.62
+          ],
+          "p_a": 0.416
         }
       ]
     },
@@ -902,9 +1066,10 @@
       "start": "2027-02-06T19:00:00Z",
       "venue": "Afterpay Arena, Sydney, Australia",
       "url": "https://www.espn.com/mma/fightcenter/_/id/600062420/league/ufc",
+      "source_id": "600062420",
       "status": "upcoming",
       "promotion": "UFC",
-      "fight_count": 11,
+      "fight_count": 13,
       "fights": [
         {
           "id": 1,
@@ -915,52 +1080,66 @@
             "country": "Australia",
             "flag": "🇦🇺",
             "record": "13-1-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "5157667"
           },
           "fighter_b": {
             "name": "Benoît Saint Denis",
             "country": "France",
             "flag": "🇫🇷",
             "record": "17-4-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "4895362"
           },
           "result": null,
+          "source_id": "401932036",
           "main_event": true,
-          "p_a": 0.713,
+          "key": "ft059ms",
           "odds": [
             1.29,
-            3.2
+            3.25
           ],
           "odds_src": "market",
+          "p_a": 0.716,
+          "market_at": "2026-12-18T00:08:30Z",
           "market_for": [
             "Quillan Salkilld",
             "Benoît Saint Denis"
-          ],
-          "market_at": "2026-12-17T20:47:27Z"
+          ]
         },
         {
           "id": 2,
-          "label": "Bantamweight",
+          "label": "Light Heavyweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Rabindra Dhant",
-            "country": "Nepal",
-            "flag": "",
-            "record": "10-1-0",
-            "profile": ""
+            "name": "Bogdan Guskov",
+            "country": "Uzbekistan",
+            "flag": "🇺🇿",
+            "record": "18-4-1",
+            "profile": "",
+            "source_id": "5152109"
           },
           "fighter_b": {
-            "name": "Ryo Tajima",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "record": "12-3-0",
-            "profile": ""
+            "name": "Robert Whittaker",
+            "country": "Australia",
+            "flag": "🇦🇺",
+            "record": "28-9-0",
+            "profile": "",
+            "source_id": "3009717"
           },
           "result": null,
-          "p_a": 0.521,
+          "source_id": "401932975",
+          "key": "fb1s3r1",
           "odds": [
-            1.81,
-            1.97
+            2.15,
+            1.67
+          ],
+          "odds_src": "market",
+          "p_a": 0.437,
+          "market_at": "2026-12-18T00:08:30Z",
+          "market_for": [
+            "Bogdan Guskov",
+            "Robert Whittaker"
           ]
         },
         {
@@ -968,25 +1147,29 @@
           "label": "Featherweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "George Mangos",
-            "country": "Australia",
-            "flag": "🇦🇺",
-            "record": "7-1-0",
-            "profile": ""
+            "name": "Marwan Rahiki",
+            "country": "Morocco",
+            "flag": "🇲🇦",
+            "record": "9-1-0",
+            "profile": "",
+            "source_id": "5302274"
           },
           "fighter_b": {
-            "name": "Dagiisuren Chagnaadorj",
-            "country": "Mongolia",
-            "flag": "🇲🇳",
-            "record": "11-2-0",
-            "profile": ""
+            "name": "JooSang Yoo",
+            "country": "South Korea",
+            "flag": "🇰🇷",
+            "record": "9-2-0",
+            "profile": "",
+            "source_id": "5282139"
           },
           "result": null,
-          "p_a": 0.427,
+          "source_id": "401933123",
+          "key": "fn0ij56",
           "odds": [
-            2.21,
-            1.65
-          ]
+            1.76,
+            2.03
+          ],
+          "p_a": 0.535
         },
         {
           "id": 4,
@@ -997,127 +1180,141 @@
             "country": "Australia",
             "flag": "🇦🇺",
             "record": "15-4-1",
-            "profile": ""
+            "profile": "",
+            "source_id": "5204223"
           },
           "fighter_b": {
             "name": "Joanderson Brito",
             "country": "Brazil",
             "flag": "🇧🇷",
             "record": "20-5-1",
-            "profile": ""
+            "profile": "",
+            "source_id": "4422355"
           },
           "result": null,
-          "p_a": 0.447,
+          "source_id": "401933122",
+          "key": "fgwkjb2",
           "odds": [
             2.11,
             1.71
-          ]
+          ],
+          "p_a": 0.447
         },
         {
           "id": 5,
           "label": "Featherweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Marwan Rahiki",
-            "country": "Morocco",
-            "flag": "🇲🇦",
-            "record": "9-1-0",
-            "profile": ""
+            "name": "George Mangos",
+            "country": "Australia",
+            "flag": "🇦🇺",
+            "record": "7-1-0",
+            "profile": "",
+            "source_id": "5279283"
           },
           "fighter_b": {
-            "name": "JooSang Yoo",
-            "country": "South Korea",
-            "flag": "🇰🇷",
-            "record": "9-2-0",
-            "profile": ""
+            "name": "Dagiisuren Chagnaadorj",
+            "country": "Mongolia",
+            "flag": "🇲🇳",
+            "record": "11-2-0",
+            "profile": "",
+            "source_id": "5353558"
           },
           "result": null,
-          "p_a": 0.535,
+          "source_id": "401934077",
+          "key": "fow3kt1",
           "odds": [
-            1.76,
-            2.03
-          ]
+            2.21,
+            1.65
+          ],
+          "p_a": 0.427
         },
         {
           "id": 6,
-          "label": "Light Heavyweight",
+          "label": "Bantamweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Bogdan Guskov",
-            "country": "Uzbekistan",
-            "flag": "🇺🇿",
-            "record": "18-4-1",
-            "profile": ""
+            "name": "Rabindra Dhant",
+            "country": "Nepal",
+            "flag": "",
+            "record": "10-1-0",
+            "profile": "",
+            "source_id": "5353560"
           },
           "fighter_b": {
-            "name": "Robert Whittaker",
-            "country": "Australia",
-            "flag": "🇦🇺",
-            "record": "28-9-0",
-            "profile": ""
+            "name": "Ryo Tajima",
+            "country": "Japan",
+            "flag": "🇯🇵",
+            "record": "12-3-0",
+            "profile": "",
+            "source_id": "5070259"
           },
           "result": null,
-          "p_a": 0.438,
+          "source_id": "401934078",
+          "key": "f7cjlfa",
           "odds": [
-            2.14,
-            1.67
+            1.81,
+            1.97
           ],
-          "odds_src": "market",
-          "market_for": [
-            "Bogdan Guskov",
-            "Robert Whittaker"
-          ],
-          "market_at": "2026-12-17T20:47:27Z"
+          "p_a": 0.521
         },
         {
           "id": 7,
-          "label": "Light Heavyweight",
+          "label": "Flyweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Modestas Bukauskas",
-            "country": "Lithuania",
-            "flag": "🇱🇹",
-            "record": "21-7-0",
-            "profile": ""
+            "name": "Jiniushiyue",
+            "country": "China",
+            "flag": "🇨🇳",
+            "record": "13-4-0",
+            "profile": "",
+            "source_id": "5135132"
           },
           "fighter_b": {
-            "name": "Jimmy Crute",
-            "country": "Australia",
-            "flag": "🇦🇺",
-            "record": "14-4-2",
-            "profile": ""
+            "name": "Takaya Suzuki",
+            "country": "Japan",
+            "flag": "🇯🇵",
+            "record": "8-1-0",
+            "profile": "",
+            "source_id": "5361885"
           },
           "result": null,
-          "p_a": 0.534,
+          "source_id": "401932037",
+          "key": "f5ojm0o",
           "odds": [
-            1.77,
-            2.02
-          ]
+            1.79,
+            1.99
+          ],
+          "p_a": 0.526
         },
         {
           "id": 8,
-          "label": "Women's Bantamweight",
+          "label": "Women's Strawweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Nina Milošević",
-            "country": "Serbia",
-            "flag": "🇷🇸",
-            "record": "10-1-0",
-            "profile": ""
+            "name": "Meng Bo",
+            "country": "China",
+            "flag": "🇨🇳",
+            "record": "23-8-0",
+            "profile": "",
+            "source_id": "4236540"
           },
           "fighter_b": {
-            "name": "Josiane Nunes",
-            "country": "Brazil",
-            "flag": "🇧🇷",
-            "record": "10-4-0",
-            "profile": ""
+            "name": "Bo Hyun Park",
+            "country": "South Korea",
+            "flag": "🇰🇷",
+            "record": "10-3-0",
+            "profile": "",
+            "source_id": "5223224"
           },
           "result": null,
-          "p_a": 0.592,
+          "source_id": "401934079",
+          "key": "feljbfd",
           "odds": [
-            1.59,
-            2.31
-          ]
+            1.56,
+            2.39
+          ],
+          "p_a": 0.605
         },
         {
           "id": 9,
@@ -1128,70 +1325,140 @@
             "country": "Australia",
             "flag": "🇦🇺",
             "record": "10-1-0",
-            "profile": ""
+            "profile": "",
+            "source_id": "5236142"
           },
           "fighter_b": {
             "name": "Sam Patterson",
             "country": "England",
             "flag": "🇬🇧",
             "record": "15-3-1",
-            "profile": ""
+            "profile": "",
+            "source_id": "5088916"
           },
           "result": null,
-          "p_a": 0.458,
+          "source_id": "401936142",
+          "key": "fq6ovkd",
           "odds": [
             2.06,
             1.74
-          ]
+          ],
+          "p_a": 0.458
         },
         {
           "id": 10,
-          "label": "Women's Strawweight",
+          "label": "Women's Bantamweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Meng Bo",
-            "country": "China",
-            "flag": "🇨🇳",
-            "record": "23-8-0",
-            "profile": ""
+            "name": "Nina Milošević",
+            "country": "Serbia",
+            "flag": "🇷🇸",
+            "record": "10-1-0",
+            "profile": "",
+            "source_id": "5361791"
           },
           "fighter_b": {
-            "name": "Bo Hyun Park",
-            "country": "South Korea",
-            "flag": "🇰🇷",
-            "record": "10-3-0",
-            "profile": ""
+            "name": "Josiane Nunes",
+            "country": "Brazil",
+            "flag": "🇧🇷",
+            "record": "10-4-0",
+            "profile": "",
+            "source_id": "4801267"
           },
           "result": null,
-          "p_a": 0.605,
+          "source_id": "401938992",
+          "key": "fe8ew1r",
           "odds": [
-            1.56,
-            2.39
-          ]
+            1.59,
+            2.31
+          ],
+          "p_a": 0.592
         },
         {
           "id": 11,
-          "label": "Flyweight",
+          "label": "Light Heavyweight",
           "discipline": "mma",
           "fighter_a": {
-            "name": "Jiniushiyue",
-            "country": "China",
-            "flag": "🇨🇳",
-            "record": "13-4-0",
-            "profile": ""
+            "name": "Modestas Bukauskas",
+            "country": "Lithuania",
+            "flag": "🇱🇹",
+            "record": "21-7-0",
+            "profile": "",
+            "source_id": "4279621"
           },
           "fighter_b": {
-            "name": "Takaya Suzuki",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "record": "8-1-0",
-            "profile": ""
+            "name": "Jimmy Crute",
+            "country": "Australia",
+            "flag": "🇦🇺",
+            "record": "14-4-2",
+            "profile": "",
+            "source_id": "4354420"
           },
           "result": null,
-          "p_a": 0.526,
+          "source_id": "401938993",
+          "key": "fwi2bgz",
           "odds": [
-            1.79,
-            1.99
+            1.77,
+            2.02
+          ],
+          "p_a": 0.534
+        },
+        {
+          "id": 12,
+          "label": "Middleweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Ben Johnston",
+            "country": "Australia",
+            "flag": "🇦🇺",
+            "record": "5-2-0",
+            "profile": "",
+            "source_id": "5344659"
+          },
+          "fighter_b": {
+            "name": "Preston LaGrange",
+            "country": "USA",
+            "flag": "🇺🇸",
+            "record": "7-1-0",
+            "profile": "",
+            "source_id": "5350158"
+          },
+          "result": null,
+          "source_id": "401945367",
+          "key": "f3fe53c",
+          "p_a": 0.399,
+          "odds": [
+            2.36,
+            1.57
+          ]
+        },
+        {
+          "id": 13,
+          "label": "Middleweight",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Cam Rowston",
+            "country": "Australia",
+            "flag": "🇦🇺",
+            "record": "15-4-0",
+            "profile": "",
+            "source_id": "4694832"
+          },
+          "fighter_b": {
+            "name": "Ismail Naurdiev",
+            "country": "Morocco",
+            "flag": "🇲🇦",
+            "record": "26-8-0",
+            "profile": "",
+            "source_id": "4412813"
+          },
+          "result": null,
+          "source_id": "401945368",
+          "key": "fzhl5l2",
+          "p_a": 0.435,
+          "odds": [
+            2.17,
+            1.67
           ]
         }
       ]

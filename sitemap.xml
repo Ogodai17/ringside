@@ -106,12 +106,22 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://pickafight.now/previews/fights/daniel-rodriguez-vs-roberto-soldic-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://pickafight.now/previews/fights/ryan-spann-vs-louie-sutherland-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://pickafight.now/previews/fights/gabriel-bonfim-vs-sean-brady-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/pat-sabatini-vs-vinicius-oliveira-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
@@ -126,12 +136,22 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://pickafight.now/previews/fights/carlos-prates-vs-michael-morales-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://pickafight.now/previews/fights/marc-andre-barriault-vs-tresean-gore-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://pickafight.now/previews/fights/quillan-salkilld-vs-benoit-saint-denis-prediction.html</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://pickafight.now/previews/fights/bogdan-guskov-vs-robert-whittaker-prediction.html</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>

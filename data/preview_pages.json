@@ -51,6 +51,7 @@
       ],
       "p_a": 0.605,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "a"
@@ -80,6 +81,7 @@
       ],
       "p_a": 0.298,
       "result": {
+       "finish": true,
        "method": "KO/TKO",
        "round": 2,
        "winner": "b"
@@ -109,6 +111,7 @@
       ],
       "p_a": 0.583,
       "result": {
+       "finish": true,
        "method": "KO/TKO",
        "round": 1,
        "winner": "a"
@@ -138,6 +141,7 @@
       ],
       "p_a": 0.583,
       "result": {
+       "finish": true,
        "method": "KO/TKO",
        "round": 1,
        "winner": "a"
@@ -167,6 +171,7 @@
       ],
       "p_a": 0.549,
       "result": {
+       "finish": true,
        "method": "KO/TKO",
        "round": 2,
        "winner": "b"
@@ -225,6 +230,7 @@
       ],
       "p_a": 0.535,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "a"
@@ -254,6 +260,7 @@
       ],
       "p_a": 0.243,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "b"
@@ -283,6 +290,7 @@
       ],
       "p_a": 0.39,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "b"
@@ -312,6 +320,7 @@
       ],
       "p_a": 0.403,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "b"
@@ -341,6 +350,7 @@
       ],
       "p_a": 0.671,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "a"
@@ -370,6 +380,7 @@
       ],
       "p_a": 0.505,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "a"
@@ -399,6 +410,7 @@
       ],
       "p_a": 0.665,
       "result": {
+       "finish": true,
        "method": "KO/TKO",
        "round": 2,
        "winner": "a"
@@ -407,6 +419,7 @@
     ],
     "name": "ONE Friday Fights 181 & The Inner Circle 41",
     "promotion": "ONE",
+    "source_id": "one-friday-fights-181",
     "status": "completed",
     "subtitle": "",
     "url": "https://www.onefc.com/events/one-friday-fights-181/",
@@ -445,6 +458,7 @@
       ],
       "p_a": 0.606,
       "result": {
+       "finish": true,
        "method": "KO/TKO",
        "round": 3,
        "winner": "a"
@@ -474,6 +488,7 @@
       ],
       "p_a": 0.515,
       "result": {
+       "finish": true,
        "method": "KO/TKO",
        "round": 2,
        "winner": "b"
@@ -503,6 +518,7 @@
       ],
       "p_a": 0.711,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "a"
@@ -532,6 +548,7 @@
       ],
       "p_a": 0.72,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "a"
@@ -560,6 +577,7 @@
       ],
       "p_a": 0.455,
       "result": {
+       "finish": true,
        "method": "KO/TKO",
        "round": 1,
        "winner": "b"
@@ -589,6 +607,7 @@
       ],
       "p_a": 0.535,
       "result": {
+       "finish": true,
        "method": "KO/TKO",
        "round": 3,
        "winner": "a"
@@ -618,6 +637,7 @@
       ],
       "p_a": 0.549,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "b"
@@ -646,6 +666,7 @@
       ],
       "p_a": 0.545,
       "result": {
+       "finish": true,
        "method": "KO/TKO",
        "round": 1,
        "winner": "a"
@@ -674,6 +695,7 @@
       ],
       "p_a": 0.532,
       "result": {
+       "finish": true,
        "method": "KO/TKO",
        "round": 3,
        "winner": "a"
@@ -702,6 +724,7 @@
       ],
       "p_a": 0.428,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "b"
@@ -731,6 +754,7 @@
       ],
       "p_a": 0.592,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 5,
        "winner": "a"
@@ -760,6 +784,7 @@
       ],
       "p_a": 0.695,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 5,
        "winner": "a"
@@ -789,6 +814,7 @@
       ],
       "p_a": 0.526,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "a"
@@ -818,6 +844,7 @@
       ],
       "p_a": 0.51,
       "result": {
+       "finish": false,
        "method": "Decision",
        "round": 3,
        "winner": "b"
@@ -826,6 +853,7 @@
     ],
     "name": "ONE Friday Fights 182 & The Inner Circle 42",
     "promotion": "ONE",
+    "source_id": "one-friday-fights-182",
     "status": "completed",
     "subtitle": "",
     "url": "https://www.onefc.com/events/one-friday-fights-182/",
@@ -861,6 +889,11 @@
    "page": "fights/marc-andre-barriault-vs-tresean-gore-prediction.html",
    "title": "Marc-Andre Barriault vs Tresean Gore"
   },
+  "f5kie77": {
+   "event": "espn:600062191",
+   "page": "fights/carlos-prates-vs-michael-morales-prediction.html",
+   "title": "Carlos Prates vs Michael Morales"
+  },
   "f629iqm": {
    "event": "one:one-friday-fights-183",
    "page": "fights/jaradchai-maxjandee-vs-sandro-bosi-prediction.html",
@@ -870,6 +903,21 @@
    "event": "espn:600062420",
    "page": "fights/rabindra-dhant-vs-ryo-tajima-prediction.html",
    "title": "Rabindra Dhant vs Ryo Tajima"
+  },
+  "f8d3sb9": {
+   "event": "espn:600062900",
+   "page": "fights/pat-sabatini-vs-vinicius-oliveira-prediction.html",
+   "title": "Pat Sabatini vs Vinicius Oliveira"
+  },
+  "f92345x": {
+   "event": "espn:600062421",
+   "page": "fights/daniel-rodriguez-vs-roberto-soldic-prediction.html",
+   "title": "Daniel Rodriguez vs Roberto Soldić"
+  },
+  "fb1s3r1": {
+   "event": "espn:600062420",
+   "page": "fights/bogdan-guskov-vs-robert-whittaker-prediction.html",
+   "title": "Bogdan Guskov vs Robert Whittaker"
   },
   "fdeasp1": {
    "event": "one:one-samurai-7",
