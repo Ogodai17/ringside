@@ -1,5 +1,5 @@
 {
-  "scraped_at": "2026-12-19T11:21:18Z",
+  "scraped_at": "2026-12-19T15:15:19Z",
   "source": "espn.com",
   "promotion": "UFC",
   "event_count": 4,
@@ -42,11 +42,11 @@
           "key": "fxnxzam",
           "odds": [
             1.94,
-            1.82
+            1.81
           ],
           "odds_src": "market",
-          "p_a": 0.484,
-          "market_at": "2026-12-18T16:00:02Z",
+          "p_a": 0.483,
+          "market_at": "2026-12-19T15:15:20Z",
           "market_for": [
             "Yair Rodriguez",
             "Steve Garcia"
@@ -440,11 +440,11 @@
           "key": "ftwl8j2",
           "odds": [
             1.61,
-            2.25
+            2.22
           ],
           "odds_src": "market",
-          "p_a": 0.583,
-          "market_at": "2026-12-18T16:00:02Z",
+          "p_a": 0.58,
+          "market_at": "2026-12-19T15:15:20Z",
           "market_for": [
             "Gabriel Bonfim",
             "Sean Brady"
@@ -813,7 +813,7 @@
           ],
           "odds_src": "market",
           "p_a": 0.544,
-          "market_at": "2026-12-18T16:00:02Z",
+          "market_at": "2026-12-19T15:15:20Z",
           "market_for": [
             "Joshua Van",
             "Manel Kape"
@@ -848,7 +848,7 @@
           ],
           "odds_src": "market",
           "p_a": 0.611,
-          "market_at": "2026-12-18T16:00:02Z",
+          "market_at": "2026-12-19T15:15:20Z",
           "market_for": [
             "Carlos Prates",
             "Michael Morales"
@@ -1101,7 +1101,7 @@
           ],
           "odds_src": "market",
           "p_a": 0.715,
-          "market_at": "2026-12-18T16:00:02Z",
+          "market_at": "2026-12-19T15:15:20Z",
           "market_for": [
             "Quillan Salkilld",
             "Benoît Saint Denis"
@@ -1136,7 +1136,7 @@
           ],
           "odds_src": "market",
           "p_a": 0.437,
-          "market_at": "2026-12-18T16:00:02Z",
+          "market_at": "2026-12-19T15:15:20Z",
           "market_for": [
             "Bogdan Guskov",
             "Robert Whittaker"

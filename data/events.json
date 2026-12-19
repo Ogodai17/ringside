@@ -1,8 +1,215 @@
 {
-  "scraped_at": "2026-12-19T11:21:17Z",
+  "scraped_at": "2026-12-19T15:15:18Z",
   "source": "onefc.com",
   "event_count": 5,
   "events": [
+    {
+      "name": "ONE SAMURAI 7",
+      "subtitle": "",
+      "date": "2027-01-16",
+      "start": "2027-01-16T08:30:00Z",
+      "venue": "EBARA WAVE Arena Ota, Tokyo",
+      "url": "https://www.onefc.com/events/one-samurai-7/",
+      "source_id": "one-samurai-7",
+      "status": "upcoming",
+      "fight_count": 5,
+      "fights": [
+        {
+          "id": 1,
+          "label": "Flyweight MMA World Championship",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Avazbek Kholmirzaev",
+            "country": "Uzbekistan",
+            "flag": "🇺🇿",
+            "profile": "https://www.onefc.com/athletes/avazbek-kholmirzaev/",
+            "record": "10-1-0",
+            "finish_rate": 90,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Yuya Wakamatsu",
+            "country": "Japan",
+            "flag": "🇯🇵",
+            "profile": "https://www.onefc.com/athletes/yuya-wakamatsu/",
+            "record": "11-5-0",
+            "finish_rate": 55,
+            "country_src": "profile"
+          },
+          "main_event": true,
+          "result": null,
+          "key": "fdeasp1",
+          "odds": [
+            1.59,
+            2.32
+          ],
+          "p_a": 0.593
+        },
+        {
+          "id": 2,
+          "label": "Flyweight Kickboxing",
+          "discipline": "kb",
+          "fighter_a": {
+            "name": "Hyu",
+            "country": "Japan",
+            "flag": "🇯🇵",
+            "profile": "https://www.onefc.com/athletes/hyu/",
+            "record": "6-1-0",
+            "finish_rate": 67,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Kongthoranee Sor Sommai",
+            "country": "Thailand",
+            "flag": "🇹🇭",
+            "profile": "https://www.onefc.com/athletes/kongthoranee-sor-sommai/",
+            "record": "12-7-0",
+            "finish_rate": 25,
+            "country_src": "profile"
+          },
+          "result": null,
+          "key": "fi6vxks",
+          "odds": [
+            1.9,
+            1.87
+          ],
+          "p_a": 0.495
+        },
+        {
+          "id": 3,
+          "label": "Strawweight MMA",
+          "discipline": "mma",
+          "fighter_a": {
+            "name": "Ryohei Kurosawa",
+            "country": "Japan",
+            "flag": "🇯🇵",
+            "profile": "https://www.onefc.com/athletes/ryohei-kurosawa/",
+            "record": "1-3-0",
+            "finish_rate": 0,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Koyuru Tanoue",
+            "country": "Japan",
+            "flag": "🇯🇵",
+            "profile": "https://www.onefc.com/athletes/koyuru-tanoue/",
+            "record": "0-1-0",
+            "finish_rate": 0,
+            "country_src": "profile"
+          },
+          "result": null,
+          "key": "fja65yh",
+          "odds": [
+            1.73,
+            2.08
+          ],
+          "p_a": 0.546
+        },
+        {
+          "id": 4,
+          "label": "Strawweight Muay Thai",
+          "discipline": "mt",
+          "fighter_a": {
+            "name": "Jurai Ishii",
+            "country": "Japan",
+            "flag": "🇯🇵",
+            "profile": "https://www.onefc.com/athletes/jurai-ishii/",
+            "record": "6-1-0",
+            "finish_rate": 50,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Petnamkhong Sor Maneekhot",
+            "country": "Laos",
+            "flag": "🇱🇦",
+            "profile": "https://www.onefc.com/athletes/petnamkhong-mongkolpet/",
+            "record": "7-5-0",
+            "finish_rate": 43,
+            "country_src": "profile"
+          },
+          "result": null,
+          "key": "fgbca72",
+          "odds": [
+            1.64,
+            2.22
+          ],
+          "p_a": 0.576
+        },
+        {
+          "id": 5,
+          "label": "Flyweight Muay Thai",
+          "discipline": "mt",
+          "fighter_a": {
+            "name": "Makoto Komori",
+            "country": "Japan",
+            "flag": "🇯🇵",
+            "profile": "https://www.onefc.com/athletes/makoto-komori/",
+            "record": "",
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Klarob NuiCafeboran",
+            "country": "Thailand",
+            "flag": "🇹🇭",
+            "profile": "https://www.onefc.com/athletes/klarob-nuicafeboran/",
+            "record": "5-1-0",
+            "finish_rate": 40,
+            "country_src": "profile"
+          },
+          "result": null,
+          "key": "fae971x",
+          "odds": [
+            2.1,
+            1.71
+          ],
+          "p_a": 0.449
+        }
+      ]
+    },
+    {
+      "name": "ONE Friday Fights 184 & The Inner Circle 44",
+      "subtitle": "",
+      "date": "2027-01-22",
+      "start": "2027-01-22T11:30:00Z",
+      "venue": "Lumpinee Stadium, Bangkok",
+      "url": "https://www.onefc.com/events/one-friday-fights-184/",
+      "source_id": "one-friday-fights-184",
+      "status": "upcoming",
+      "fight_count": 1,
+      "fights": [
+        {
+          "id": 1,
+          "label": "Bantamweight Muay Thai World Championship",
+          "discipline": "mt",
+          "fighter_a": {
+            "name": "Yod-IQ Or Pimolsri",
+            "country": "Thailand",
+            "flag": "🇹🇭",
+            "profile": "https://www.onefc.com/athletes/yod-iq/",
+            "record": "13-1-0",
+            "finish_rate": 23,
+            "country_src": "profile"
+          },
+          "fighter_b": {
+            "name": "Abdulla Dayakaev",
+            "country": "Russia",
+            "flag": "🇷🇺",
+            "profile": "https://www.onefc.com/athletes/abdulla-dayakaev/",
+            "record": "10-2-0",
+            "finish_rate": 70,
+            "country_src": "profile"
+          },
+          "main_event": true,
+          "result": null,
+          "key": "fuix8yq",
+          "odds": [
+            1.56,
+            2.38
+          ],
+          "p_a": 0.603
+        }
+      ]
+    },
     {
       "name": "ONE Fight Night 50",
       "subtitle": "Bravo Vs. Kouyate",
@@ -326,215 +533,8 @@
           "p_a": 0.418,
           "missing": {
             "since": "2026-12-18T22:16:30Z",
-            "reads": 2
+            "reads": 3
           }
-        }
-      ]
-    },
-    {
-      "name": "ONE SAMURAI 7",
-      "subtitle": "",
-      "date": "2027-01-16",
-      "start": "2027-01-16T08:30:00Z",
-      "venue": "EBARA WAVE Arena Ota, Tokyo",
-      "url": "https://www.onefc.com/events/one-samurai-7/",
-      "source_id": "one-samurai-7",
-      "status": "upcoming",
-      "fight_count": 5,
-      "fights": [
-        {
-          "id": 1,
-          "label": "Flyweight MMA World Championship",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Avazbek Kholmirzaev",
-            "country": "Uzbekistan",
-            "flag": "🇺🇿",
-            "profile": "https://www.onefc.com/athletes/avazbek-kholmirzaev/",
-            "record": "10-1-0",
-            "finish_rate": 90,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Yuya Wakamatsu",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "profile": "https://www.onefc.com/athletes/yuya-wakamatsu/",
-            "record": "11-5-0",
-            "finish_rate": 55,
-            "country_src": "profile"
-          },
-          "main_event": true,
-          "result": null,
-          "key": "fdeasp1",
-          "odds": [
-            1.59,
-            2.32
-          ],
-          "p_a": 0.593
-        },
-        {
-          "id": 2,
-          "label": "Flyweight Kickboxing",
-          "discipline": "kb",
-          "fighter_a": {
-            "name": "Hyu",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "profile": "https://www.onefc.com/athletes/hyu/",
-            "record": "6-1-0",
-            "finish_rate": 67,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Kongthoranee Sor Sommai",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/kongthoranee-sor-sommai/",
-            "record": "12-7-0",
-            "finish_rate": 25,
-            "country_src": "profile"
-          },
-          "result": null,
-          "key": "fi6vxks",
-          "odds": [
-            1.9,
-            1.87
-          ],
-          "p_a": 0.495
-        },
-        {
-          "id": 3,
-          "label": "Strawweight MMA",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Ryohei Kurosawa",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "profile": "https://www.onefc.com/athletes/ryohei-kurosawa/",
-            "record": "1-3-0",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Koyuru Tanoue",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "profile": "https://www.onefc.com/athletes/koyuru-tanoue/",
-            "record": "0-1-0",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "result": null,
-          "key": "fja65yh",
-          "odds": [
-            1.73,
-            2.08
-          ],
-          "p_a": 0.546
-        },
-        {
-          "id": 4,
-          "label": "Strawweight Muay Thai",
-          "discipline": "mt",
-          "fighter_a": {
-            "name": "Jurai Ishii",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "profile": "https://www.onefc.com/athletes/jurai-ishii/",
-            "record": "6-1-0",
-            "finish_rate": 50,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Petnamkhong Sor Maneekhot",
-            "country": "Laos",
-            "flag": "🇱🇦",
-            "profile": "https://www.onefc.com/athletes/petnamkhong-mongkolpet/",
-            "record": "7-5-0",
-            "finish_rate": 43,
-            "country_src": "profile"
-          },
-          "result": null,
-          "key": "fgbca72",
-          "odds": [
-            1.64,
-            2.22
-          ],
-          "p_a": 0.576
-        },
-        {
-          "id": 5,
-          "label": "Flyweight Muay Thai",
-          "discipline": "mt",
-          "fighter_a": {
-            "name": "Makoto Komori",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "profile": "https://www.onefc.com/athletes/makoto-komori/",
-            "record": "",
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Klarob NuiCafeboran",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/klarob-nuicafeboran/",
-            "record": "5-1-0",
-            "finish_rate": 40,
-            "country_src": "profile"
-          },
-          "result": null,
-          "key": "fae971x",
-          "odds": [
-            2.1,
-            1.71
-          ],
-          "p_a": 0.449
-        }
-      ]
-    },
-    {
-      "name": "ONE Friday Fights 184 & The Inner Circle 44",
-      "subtitle": "",
-      "date": "2027-01-22",
-      "start": "2027-01-22T11:30:00Z",
-      "venue": "Lumpinee Stadium, Bangkok",
-      "url": "https://www.onefc.com/events/one-friday-fights-184/",
-      "source_id": "one-friday-fights-184",
-      "status": "upcoming",
-      "fight_count": 1,
-      "fights": [
-        {
-          "id": 1,
-          "label": "Bantamweight Muay Thai World Championship",
-          "discipline": "mt",
-          "fighter_a": {
-            "name": "Yod-IQ Or Pimolsri",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/yod-iq/",
-            "record": "13-1-0",
-            "finish_rate": 23,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Abdulla Dayakaev",
-            "country": "Russia",
-            "flag": "🇷🇺",
-            "profile": "https://www.onefc.com/athletes/abdulla-dayakaev/",
-            "record": "10-2-0",
-            "finish_rate": 70,
-            "country_src": "profile"
-          },
-          "main_event": true,
-          "result": null,
-          "key": "fuix8yq",
-          "odds": [
-            1.56,
-            2.38
-          ],
-          "p_a": 0.603
         }
       ]
     },
