@@ -363,6 +363,10 @@ def t_stale_event(browser):
         p = d / "data" / "events.json"
         j = json.loads(p.read_text())
         j["events"][0]["date"] = (date.today() - timedelta(days=2)).isoformat()
+        # A card can carry its own start time; a stale file has that in the
+        # past as well, so it moves with the date (the page goes by it).
+        if j["events"][0].get("start"):
+            j["events"][0]["start"] = j["events"][0]["date"] + "T12:00:00Z"
         j["events"][0]["status"] = "upcoming"
         p.write_text(json.dumps(j))
     pg = Page(browser, make_site(mutate))

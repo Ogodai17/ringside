@@ -230,7 +230,11 @@ settled before a correction" below. Do it as soon as this version is on
 `main`, ideally before its first daily run: the first runs fill in the method
 for ten UFC bouts of the last two weeks whose method was unknown (UFC Fight
 Night of 5 December and UFC 335), and only a change the database sees
-*after* the paste is settled again. Until you paste it, every sync shows a
+*after* the paste is settled again. If those methods reach the database
+first, the method picks on those bouts that were refunded while the method
+was unknown simply stay refunded: nobody loses or gains anything, they are
+just not settled on the real method, and the list at the end of the paste
+does not show them. Until you paste it, every sync shows a
 yellow "Database setup is out of date" note; everything else keeps working
 as before.
 
