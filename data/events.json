@@ -1,7 +1,7 @@
 {
-  "scraped_at": "2026-12-18T22:16:52Z",
+  "scraped_at": "2026-12-19T11:21:17Z",
   "source": "onefc.com",
-  "event_count": 6,
+  "event_count": 5,
   "events": [
     {
       "name": "ONE Fight Night 50",
@@ -11,7 +11,7 @@
       "venue": "Lumpinee Stadium, Bangkok",
       "url": "https://www.onefc.com/events/onefightnight50/",
       "source_id": "onefightnight50",
-      "status": "upcoming",
+      "status": "completed",
       "fight_count": 9,
       "fights": [
         {
@@ -23,7 +23,7 @@
             "country": "Argentina",
             "flag": "🇦🇷",
             "profile": "https://www.onefc.com/athletes/ricardo-bravo/",
-            "record": "4-3-0",
+            "record": "5-3-0",
             "finish_rate": 100,
             "country_src": "profile"
           },
@@ -32,18 +32,23 @@
             "country": "France / Mali",
             "flag": "🇫🇷",
             "profile": "https://www.onefc.com/athletes/bampara-kouyate/",
-            "record": "2-2-0",
+            "record": "2-3-0",
             "finish_rate": 100,
             "country_src": "profile"
           },
           "main_event": true,
-          "result": null,
+          "result": {
+            "winner": "a",
+            "method": "KO/TKO",
+            "round": 3,
+            "finish": true
+          },
           "key": "fr4yuxh",
           "odds": [
-            1.65,
-            2.2
+            1.5,
+            2.54
           ],
-          "p_a": 0.571
+          "p_a": 0.629
         },
         {
           "id": 2,
@@ -54,8 +59,8 @@
             "country": "Brazil",
             "flag": "🇧🇷",
             "profile": "https://www.onefc.com/athletes/diogo-reis/",
-            "record": "3-0-0",
-            "finish_rate": 33,
+            "record": "4-0-0",
+            "finish_rate": 25,
             "country_src": "profile"
           },
           "fighter_b": {
@@ -63,16 +68,22 @@
             "country": "Brazil",
             "flag": "🇧🇷",
             "profile": "https://www.onefc.com/athletes/bebeto-oliveira/",
-            "record": "",
+            "record": "0-1-0",
+            "finish_rate": 0,
             "country_src": "profile"
           },
-          "result": null,
+          "result": {
+            "winner": "a",
+            "method": "Decision",
+            "round": 1,
+            "finish": false
+          },
           "key": "f2w0wp0",
           "odds": [
-            1.8,
-            1.98
+            1.24,
+            3.92
           ],
-          "p_a": 0.523
+          "p_a": 0.759
         },
         {
           "id": 3,
@@ -83,8 +94,8 @@
             "country": "Thailand",
             "flag": "🇹🇭",
             "profile": "https://www.onefc.com/athletes/suablack-tor-pran49/",
-            "record": "9-6-0",
-            "finish_rate": 56,
+            "record": "10-6-0",
+            "finish_rate": 50,
             "country_src": "profile"
           },
           "fighter_b": {
@@ -92,17 +103,22 @@
             "country": "Colombia",
             "flag": "🇨🇴",
             "profile": "https://www.onefc.com/athletes/jordan-estupinan/",
-            "record": "3-2-0",
+            "record": "3-3-0",
             "finish_rate": 0,
             "country_src": "profile"
           },
-          "result": null,
+          "result": {
+            "winner": "a",
+            "method": "Decision",
+            "round": 3,
+            "finish": false
+          },
           "key": "fn5fcnl",
           "odds": [
-            1.55,
-            2.41
+            1.44,
+            2.72
           ],
-          "p_a": 0.609
+          "p_a": 0.653
         },
         {
           "id": 4,
@@ -113,7 +129,7 @@
             "country": "Brazil",
             "flag": "🇧🇷",
             "profile": "https://www.onefc.com/athletes/antonio-cesar/",
-            "record": "2-0-0",
+            "record": "2-1-0",
             "finish_rate": 50,
             "country_src": "profile"
           },
@@ -122,17 +138,22 @@
             "country": "New Zealand / Vietnam",
             "flag": "🇳🇿",
             "profile": "https://www.onefc.com/athletes/viet-anh-do/",
-            "record": "6-0-0",
-            "finish_rate": 100,
+            "record": "7-0-0",
+            "finish_rate": 86,
             "country_src": "profile"
           },
-          "result": null,
+          "result": {
+            "winner": "b",
+            "method": "Decision",
+            "round": 3,
+            "finish": false
+          },
           "key": "fn58dk7",
           "odds": [
-            2.99,
-            1.38
+            3.57,
+            1.28
           ],
-          "p_a": 0.315
+          "p_a": 0.265
         },
         {
           "id": 5,
@@ -143,8 +164,8 @@
             "country": "South Korea",
             "flag": "🇰🇷",
             "profile": "https://www.onefc.com/athletes/ok-rae-yoon/",
-            "record": "4-3-0",
-            "finish_rate": 0,
+            "record": "5-3-0",
+            "finish_rate": 20,
             "country_src": "profile"
           },
           "fighter_b": {
@@ -152,16 +173,22 @@
             "country": "Argentina",
             "flag": "🇦🇷",
             "profile": "https://www.onefc.com/athletes/enzo-sanchez/",
-            "record": "",
+            "record": "0-1-0",
+            "finish_rate": 0,
             "country_src": "profile"
           },
-          "result": null,
+          "result": {
+            "winner": "a",
+            "method": "KO/TKO",
+            "round": 1,
+            "finish": true
+          },
           "key": "f5qow8m",
           "odds": [
-            1.88,
-            1.9
+            1.31,
+            3.36
           ],
-          "p_a": 0.503
+          "p_a": 0.72
         },
         {
           "id": 6,
@@ -172,7 +199,7 @@
             "country": "Japan",
             "flag": "🇯🇵",
             "profile": "https://www.onefc.com/athletes/kana/",
-            "record": "3-3-0",
+            "record": "3-4-0",
             "finish_rate": 0,
             "country_src": "profile"
           },
@@ -181,17 +208,22 @@
             "country": "Hong Kong SAR China",
             "flag": "🇭🇰",
             "profile": "https://www.onefc.com/athletes/yu-yau-pui/",
-            "record": "8-3-0",
-            "finish_rate": 50,
+            "record": "9-3-0",
+            "finish_rate": 44,
             "country_src": "profile"
           },
-          "result": null,
+          "result": {
+            "winner": "b",
+            "method": "Decision",
+            "round": 3,
+            "finish": false
+          },
           "key": "fiyq2zd",
           "odds": [
-            2.87,
-            1.41
+            3.28,
+            1.32
           ],
-          "p_a": 0.329
+          "p_a": 0.288
         },
         {
           "id": 7,
@@ -202,7 +234,7 @@
             "country": "Brazil",
             "flag": "🇧🇷",
             "profile": "https://www.onefc.com/athletes/pedro-dantas/",
-            "record": "1-2-0",
+            "record": "1-3-0",
             "finish_rate": 0,
             "country_src": "profile"
           },
@@ -211,16 +243,22 @@
             "country": "Kazakhstan",
             "flag": "🇰🇿",
             "profile": "https://www.onefc.com/athletes/adlan-umarov/",
-            "record": "",
+            "record": "1-0-0",
+            "finish_rate": 100,
             "country_src": "profile"
           },
-          "result": null,
+          "result": {
+            "winner": "b",
+            "method": "KO/TKO",
+            "round": 1,
+            "finish": true
+          },
           "key": "fg2ya24",
           "odds": [
-            2.16,
-            1.68
+            2.11,
+            1.7
           ],
-          "p_a": 0.437
+          "p_a": 0.447
         },
         {
           "id": 8,
@@ -231,7 +269,7 @@
             "country": "Thailand",
             "flag": "🇹🇭",
             "profile": "https://www.onefc.com/athletes/ferrari-fairtex/",
-            "record": "7-4-0",
+            "record": "7-5-0",
             "finish_rate": 0,
             "country_src": "profile"
           },
@@ -240,17 +278,22 @@
             "country": "Brazil",
             "flag": "🇧🇷",
             "profile": "https://www.onefc.com/athletes/denis-souza-jr/",
-            "record": "1-1-0",
+            "record": "2-1-0",
             "finish_rate": 0,
             "country_src": "profile"
           },
-          "result": null,
+          "result": {
+            "winner": "b",
+            "method": "Decision",
+            "round": 3,
+            "finish": false
+          },
           "key": "feokbrw",
           "odds": [
-            1.38,
-            2.99
+            1.56,
+            2.38
           ],
-          "p_a": 0.684
+          "p_a": 0.603
         },
         {
           "id": 9,
@@ -283,7 +326,7 @@
           "p_a": 0.418,
           "missing": {
             "since": "2026-12-18T22:16:30Z",
-            "reads": 1
+            "reads": 2
           }
         }
       ]
@@ -487,11 +530,11 @@
           "main_event": true,
           "result": null,
           "key": "fuix8yq",
-          "p_a": 0.603,
           "odds": [
             1.56,
             2.38
-          ]
+          ],
+          "p_a": 0.603
         }
       ]
     },
@@ -1494,472 +1537,6 @@
             1.93
           ],
           "p_a": 0.51
-        }
-      ]
-    },
-    {
-      "name": "ONE Friday Fights 181 & The Inner Circle 41",
-      "subtitle": "",
-      "date": "2026-12-04",
-      "venue": "Lumpinee Stadium, Bangkok",
-      "url": "https://www.onefc.com/events/one-friday-fights-181/",
-      "source_id": "one-friday-fights-181",
-      "status": "completed",
-      "fight_count": 13,
-      "fights": [
-        {
-          "id": 1,
-          "label": "Strawweight Muay Thai",
-          "discipline": "mt",
-          "fighter_a": {
-            "name": "Petsangwan Sor Samarngarment",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/petsangwan-sor-samarngarment/",
-            "record": "3-3-0",
-            "finish_rate": 33,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Jomhod Por Amornlada",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/jomhod-por-amornlada/",
-            "record": "1-3-0",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "main_event": true,
-          "result": {
-            "winner": "a",
-            "method": "Decision",
-            "round": 3,
-            "finish": false
-          },
-          "key": "fhnszq3",
-          "odds": [
-            1.56,
-            2.39
-          ],
-          "p_a": 0.605
-        },
-        {
-          "id": 2,
-          "label": "Flyweight Muay Thai",
-          "discipline": "mt",
-          "fighter_a": {
-            "name": "Anusorn Jitmuangnon",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/anusorn-jitmuangnon/",
-            "record": "0-2-0",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Petsuphan Lookmuangpet",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/petsuphan-lookmuangpet/",
-            "record": "3-1-0",
-            "finish_rate": 67,
-            "country_src": "profile"
-          },
-          "result": {
-            "winner": "b",
-            "method": "KO/TKO",
-            "round": 2,
-            "finish": true
-          },
-          "key": "frcpgiy",
-          "odds": [
-            3.16,
-            1.34
-          ],
-          "p_a": 0.298
-        },
-        {
-          "id": 3,
-          "label": "Lightweight Muay Thai",
-          "discipline": "mt",
-          "fighter_a": {
-            "name": "Kompikart Sor Tawanrung",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/kompikart-sor-tawanrung/",
-            "record": "1-1-0",
-            "finish_rate": 100,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Marley Zwanenberg",
-            "country": "Netherlands",
-            "flag": "🇳🇱",
-            "profile": "https://www.onefc.com/athletes/marley-zwanenberg/",
-            "record": "0-1-0",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "result": {
-            "winner": "a",
-            "method": "KO/TKO",
-            "round": 1,
-            "finish": true
-          },
-          "key": "fdni9p0",
-          "odds": [
-            1.62,
-            2.26
-          ],
-          "p_a": 0.583
-        },
-        {
-          "id": 4,
-          "label": "Flyweight Muay Thai",
-          "discipline": "mt",
-          "fighter_a": {
-            "name": "Burengnong Lukjaoporongtom",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/burengnong-lukjaoporongtom/",
-            "record": "1-1-0",
-            "finish_rate": 100,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Kritngern Gigpraram7",
-            "country": "",
-            "flag": "",
-            "profile": "https://www.onefc.com/athletes/kritngern-gigpraram7/",
-            "record": "0-1-0",
-            "finish_rate": 0
-          },
-          "result": {
-            "winner": "a",
-            "method": "KO/TKO",
-            "round": 1,
-            "finish": true
-          },
-          "key": "f9svqaz",
-          "odds": [
-            1.62,
-            2.26
-          ],
-          "p_a": 0.583
-        },
-        {
-          "id": 5,
-          "label": "Featherweight MMA",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Oliver Axelsson",
-            "country": "Sweden",
-            "flag": "🇸🇪",
-            "profile": "https://www.onefc.com/athletes/oliver-axelsson/",
-            "record": "2-1-0",
-            "finish_rate": 50,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Eduard Khubezhov",
-            "country": "Russia",
-            "flag": "🇷🇺",
-            "profile": "https://www.onefc.com/athletes/eduard-khubezhov/",
-            "record": "1-0-0",
-            "finish_rate": 100,
-            "country_src": "profile"
-          },
-          "result": {
-            "winner": "b",
-            "method": "KO/TKO",
-            "round": 2,
-            "finish": true
-          },
-          "key": "fv3zgxl",
-          "odds": [
-            1.72,
-            2.09
-          ],
-          "p_a": 0.549
-        },
-        {
-          "id": 6,
-          "label": "Flyweight Muay Thai",
-          "discipline": "mt",
-          "fighter_a": {
-            "name": "Kumanthong Jitmuangnon",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/kumanthong-jitmuangnon/",
-            "record": "",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Berkbarn Lookmuangpet",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/berkbarn-lookmuangpet/",
-            "record": "",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "result": {
-            "winner": "draw",
-            "method": "No Contest",
-            "round": null
-          },
-          "key": "fif3fjj",
-          "odds": [
-            1.75,
-            2.04
-          ],
-          "p_a": 0.539
-        },
-        {
-          "id": 7,
-          "label": "Featherweight MMA",
-          "discipline": "mma",
-          "fighter_a": {
-            "name": "Oscar Marquez",
-            "country": "Spain",
-            "flag": "🇪🇸",
-            "profile": "https://www.onefc.com/athletes/oscar-marquez/",
-            "record": "1-0-0",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Julian Mayorga",
-            "country": "United States",
-            "flag": "🇺🇸",
-            "profile": "https://www.onefc.com/athletes/julian-mayorga/",
-            "record": "1-2-0",
-            "finish_rate": 100,
-            "country_src": "profile"
-          },
-          "result": {
-            "winner": "a",
-            "method": "Decision",
-            "round": 3,
-            "finish": false
-          },
-          "key": "ffrqmwg",
-          "odds": [
-            1.76,
-            2.03
-          ],
-          "p_a": 0.535
-        },
-        {
-          "id": 8,
-          "label": "Bantamweight Kickboxing",
-          "discipline": "kb",
-          "fighter_a": {
-            "name": "Walid Sakhraji",
-            "country": "France / Morocco",
-            "flag": "🇫🇷",
-            "profile": "https://www.onefc.com/athletes/walid-sakhraji/",
-            "record": "1-3-0",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Kosei Yoshida",
-            "country": "Japan",
-            "flag": "🇯🇵",
-            "profile": "https://www.onefc.com/athletes/kosei-yoshida/",
-            "record": "6-1-0",
-            "finish_rate": 17,
-            "country_src": "profile"
-          },
-          "result": {
-            "winner": "b",
-            "method": "Decision",
-            "round": 3,
-            "finish": false
-          },
-          "key": "fg6l5ou",
-          "odds": [
-            3.89,
-            1.25
-          ],
-          "p_a": 0.243
-        },
-        {
-          "id": 9,
-          "label": "Flyweight Kickboxing",
-          "discipline": "kb",
-          "fighter_a": {
-            "name": "Lamnamoonlek TDed99",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/lamnamoonlek-tded99/",
-            "record": "4-3-0",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Panpayak Jitmuangnon",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/panpayak/",
-            "record": "9-5-0",
-            "finish_rate": 22,
-            "country_src": "profile"
-          },
-          "result": {
-            "winner": "b",
-            "method": "Decision",
-            "round": 3,
-            "finish": false
-          },
-          "key": "fqc937o",
-          "odds": [
-            2.42,
-            1.55
-          ],
-          "p_a": 0.39
-        },
-        {
-          "id": 10,
-          "label": "Flyweight Muay Thai",
-          "discipline": "mt",
-          "fighter_a": {
-            "name": "Gingsanglek Wor Kumchamnarn",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/gingsanglek-tor-laksong/",
-            "record": "5-6-0",
-            "finish_rate": 80,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Petmuangsri TDed99",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/petmuangsri/",
-            "record": "6-3-0",
-            "finish_rate": 17,
-            "country_src": "profile"
-          },
-          "result": {
-            "winner": "b",
-            "method": "Decision",
-            "round": 3,
-            "finish": false
-          },
-          "key": "fr3m217",
-          "odds": [
-            2.34,
-            1.58
-          ],
-          "p_a": 0.403
-        },
-        {
-          "id": 11,
-          "label": "Flyweight Muay Thai",
-          "discipline": "mt",
-          "fighter_a": {
-            "name": "Yonis Anane",
-            "country": "France / Thailand",
-            "flag": "🇫🇷",
-            "profile": "https://www.onefc.com/athletes/yonis-anane/",
-            "record": "5-2-0",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Abdessamie Rhenimi",
-            "country": "Morocco",
-            "flag": "🇲🇦",
-            "profile": "https://www.onefc.com/athletes/abdessamie-rhenimi/",
-            "record": "2-4-0",
-            "finish_rate": 100,
-            "country_src": "profile"
-          },
-          "result": {
-            "winner": "a",
-            "method": "Decision",
-            "round": 3,
-            "finish": false
-          },
-          "key": "f67avib",
-          "odds": [
-            1.41,
-            2.87
-          ],
-          "p_a": 0.671
-        },
-        {
-          "id": 12,
-          "label": "Strawweight Muay Thai",
-          "discipline": "mt",
-          "fighter_a": {
-            "name": "Cherry Duangjaiphor",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/cherry-duangjaiphor/",
-            "record": "1-0-0",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Kritpet PK Saenchai",
-            "country": "Thailand",
-            "flag": "🇹🇭",
-            "profile": "https://www.onefc.com/athletes/kritpet-pk-saenchai/",
-            "record": "3-6-0",
-            "finish_rate": 67,
-            "country_src": "profile"
-          },
-          "result": {
-            "winner": "a",
-            "method": "Decision",
-            "round": 3,
-            "finish": false
-          },
-          "key": "f8w2iqp",
-          "odds": [
-            1.87,
-            1.91
-          ],
-          "p_a": 0.505
-        },
-        {
-          "id": 13,
-          "label": "Bantamweight Muay Thai",
-          "discipline": "mt",
-          "fighter_a": {
-            "name": "Ilyas Musaev",
-            "country": "Russia",
-            "flag": "🇷🇺",
-            "profile": "https://www.onefc.com/athletes/ilyas-musaev/",
-            "record": "5-6-0",
-            "finish_rate": 100,
-            "country_src": "profile"
-          },
-          "fighter_b": {
-            "name": "Lauri Suomela",
-            "country": "Finland",
-            "flag": "🇫🇮",
-            "profile": "https://www.onefc.com/athletes/lauri-suomela/",
-            "record": "0-1-0",
-            "finish_rate": 0,
-            "country_src": "profile"
-          },
-          "result": {
-            "winner": "a",
-            "method": "KO/TKO",
-            "round": 2,
-            "finish": true
-          },
-          "key": "fxiwx20",
-          "odds": [
-            1.42,
-            2.82
-          ],
-          "p_a": 0.665
         }
       ]
     }
